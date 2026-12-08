@@ -303,8 +303,10 @@ class ComposerInputBar extends StatelessWidget {
                                         child: MessageLinkShortcuts(
                                           controller: messageController,
                                           enabled: allowLinkFormatting,
-                                          child: _withImagePaste(
-                                            TextField(
+                                          child: DesktopImagePaste(
+                                            onImage: onClipboardImage,
+                                            onError: onClipboardImageError,
+                                            child: TextField(
                                               controller: messageController,
                                               focusNode: messageFocusNode,
                                               style: TextStyle(
@@ -583,13 +585,6 @@ class ComposerInputBar extends StatelessWidget {
     );
 
     return _barSurface(cs, bar);
-  }
-
-  Widget _withImagePaste(Widget field) {
-    final onImage = onClipboardImage;
-    final onError = onClipboardImageError;
-    if (onImage == null || onError == null) return field;
-    return DesktopImagePaste(onImage: onImage, onError: onError, child: field);
   }
 
   bool get _flat => !ComposerChrome.isGlossy(style);

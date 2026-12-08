@@ -95,21 +95,29 @@ class DesktopImagePaste extends StatelessWidget {
     required this.child,
   });
 
-  final ValueChanged<Uint8List> onImage;
-  final ValueChanged<PlatformException> onError;
+  final ValueChanged<Uint8List>? onImage;
+  final ValueChanged<PlatformException>? onError;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     if (!supportsDesktopAttachments) return child;
+    final handleImage = onImage;
     return Shortcuts(
-      shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.keyV, control: true):
-            PasteTextIntent(SelectionChangedCause.keyboard),
-      },
+      shortcuts: handleImage == null
+          ? const {}
+          : const {
+              SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                  PasteTextIntent(SelectionChangedCause.keyboard),
+            },
       child: Actions(
         actions: {
-          PasteTextIntent: _DesktopImagePasteAction(context, onImage, onError),
+          if (handleImage != null)
+            PasteTextIntent: _DesktopImagePasteAction(
+              context,
+              handleImage,
+              onError,
+            ),
         },
         child: child,
       ),
@@ -122,7 +130,7 @@ class _DesktopImagePasteAction extends Action<PasteTextIntent> {
 
   final BuildContext context;
   final ValueChanged<Uint8List> onImage;
-  final ValueChanged<PlatformException> onError;
+  final ValueChanged<PlatformException>? onError;
 
   @override
   bool get isActionEnabled => callingAction?.isActionEnabled ?? false;
@@ -146,7 +154,7 @@ class _DesktopImagePasteAction extends Action<PasteTextIntent> {
     } on MissingPluginException {
       image = null;
     } on PlatformException catch (error) {
-      if (stillFocused()) onError(error);
+      if (stillFocused()) onError?.call(error);
     }
     if (!stillFocused()) return;
     if (image != null && image.isNotEmpty) {

@@ -87,6 +87,7 @@ class MacOSNotifications {
   bool _disposed = false;
   bool _navigationReady = false;
   int _badgeRevision = 0;
+  Future<void> _badgeRefresh = Future.value();
   int? _lastBadge;
 
   void start() {
@@ -247,9 +248,13 @@ class MacOSNotifications {
     }
   }
 
-  void _requestBadgeRefresh() => unawaited(_refreshBadge(++_badgeRevision));
+  void _requestBadgeRefresh() {
+    final revision = ++_badgeRevision;
+    _badgeRefresh = _badgeRefresh.then((_) => _refreshBadge(revision));
+  }
 
   Future<void> _refreshBadge(int revision) async {
+    if (_disposed || revision != _badgeRevision) return;
     try {
       final accountId = await TokenStorage.getActiveAccountId();
       final count = accountId == null
@@ -259,7 +264,7 @@ class MacOSNotifications {
         return;
       }
       await _window.invokeMethod<void>('setBadge', count);
-      if (revision == _badgeRevision) _lastBadge = count;
+      _lastBadge = count;
     } catch (e) {
       logger.w('macOS Dock badge: $e');
     }

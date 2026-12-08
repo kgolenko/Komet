@@ -180,101 +180,118 @@ void main() {
     expect(attachments, [second]);
   });
 
-  testWidgets('pending attachments require send and disable scheduling', (
-    tester,
-  ) async {
-    final reply = ValueNotifier<CachedMessage?>(null);
-    final forwards = ValueNotifier<List<CachedMessage>>([]);
-    final hasText = ValueNotifier(false);
-    final uploadStatus = ValueNotifier(const UploadStatus());
-    final controller = RichMessageController();
-    final focus = FocusNode();
-    late BuildContext composerContext;
-    var sends = 0;
-    var schedules = 0;
-    final voice = VoiceRecordController(
-      contextOf: () => composerContext,
-      isMounted: () => composerContext.mounted,
-      myId: () => 7,
-      onRecorded: (_, _, _) async {},
-    );
-    final note = VideoNoteController(
-      contextOf: () => composerContext,
-      isMounted: () => composerContext.mounted,
-      onRecorded: (_, _) async {},
-      formatElapsed: (milliseconds) => '$milliseconds',
-      bottomInset: () => 0,
-    );
-    addTearDown(() {
-      reply.dispose();
-      forwards.dispose();
-      hasText.dispose();
-      uploadStatus.dispose();
-      controller.dispose();
-      focus.dispose();
-      voice.dispose();
-      note.dispose();
-    });
+  testWidgets(
+    'pending attachments preserve composer focus and require send',
+    (tester) async {
+      final reply = ValueNotifier<CachedMessage?>(null);
+      final forwards = ValueNotifier<List<CachedMessage>>([]);
+      final hasText = ValueNotifier(false);
+      final uploadStatus = ValueNotifier(const UploadStatus());
+      final clipboardReady = ValueNotifier(false);
+      final controller = RichMessageController();
+      final focus = FocusNode();
+      late BuildContext composerContext;
+      var sends = 0;
+      var schedules = 0;
+      final voice = VoiceRecordController(
+        contextOf: () => composerContext,
+        isMounted: () => composerContext.mounted,
+        myId: () => 7,
+        onRecorded: (_, _, _) async {},
+      );
+      final note = VideoNoteController(
+        contextOf: () => composerContext,
+        isMounted: () => composerContext.mounted,
+        onRecorded: (_, _) async {},
+        formatElapsed: (milliseconds) => '$milliseconds',
+        bottomInset: () => 0,
+      );
+      addTearDown(() {
+        reply.dispose();
+        forwards.dispose();
+        hasText.dispose();
+        uploadStatus.dispose();
+        clipboardReady.dispose();
+        controller.dispose();
+        focus.dispose();
+        voice.dispose();
+        note.dispose();
+      });
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(splashFactory: NoSplash.splashFactory),
-        home: Builder(
-          builder: (context) {
-            composerContext = context;
-            return Scaffold(
-              bottomNavigationBar: ComposerInputBar(
-                chatType: 'CHAT',
-                chrome: ChatChromeStyle.color,
-                style: ComposerStyle.materialYou,
-                background: ComposerBackground.standard,
-                attachAnim: kAlwaysDismissedAnimation,
-                replyTo: reply,
-                forwardMessages: forwards,
-                myId: 7,
-                hasText: hasText,
-                uploadStatus: uploadStatus,
-                messageController: controller,
-                messageFocusNode: focus,
-                voiceRec: voice,
-                note: note,
-                attachmentPreview: const Text('Pending attachment'),
-                onToggleStickerPanel: () {},
-                onSendText: () => sends++,
-                onScheduleMessage: () => schedules++,
-                onOpenAttach: () {},
-                onOpenAttachScheduled: () {},
-                onSendHistory: (_) async {},
-                onCancelReply: () {},
-                onCancelForward: () {},
-                formatElapsed: (milliseconds) => '$milliseconds',
-                contextMenuBuilder: (_, _) => const SizedBox.shrink(),
-                isMuted: false,
-                onToggleMute: () {},
-                showStickerButton: false,
-                showAttachButton: false,
-              ),
-            );
-          },
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          home: Builder(
+            builder: (context) {
+              composerContext = context;
+              return Scaffold(
+                bottomNavigationBar: ValueListenableBuilder<bool>(
+                  valueListenable: clipboardReady,
+                  builder: (context, ready, _) => ComposerInputBar(
+                    chatType: 'CHAT',
+                    chrome: ChatChromeStyle.color,
+                    style: ComposerStyle.materialYou,
+                    background: ComposerBackground.standard,
+                    attachAnim: kAlwaysDismissedAnimation,
+                    replyTo: reply,
+                    forwardMessages: forwards,
+                    myId: 7,
+                    hasText: hasText,
+                    uploadStatus: uploadStatus,
+                    messageController: controller,
+                    messageFocusNode: focus,
+                    voiceRec: voice,
+                    note: note,
+                    attachmentPreview: const Text('Pending attachment'),
+                    onClipboardImage: ready ? (_) {} : null,
+                    onClipboardImageError: ready ? (_) {} : null,
+                    onToggleStickerPanel: () {},
+                    onSendText: () => sends++,
+                    onScheduleMessage: () => schedules++,
+                    onOpenAttach: () {},
+                    onOpenAttachScheduled: () {},
+                    onSendHistory: (_) async {},
+                    onCancelReply: () {},
+                    onCancelForward: () {},
+                    formatElapsed: (milliseconds) => '$milliseconds',
+                    contextMenuBuilder: (_, _) => const SizedBox.shrink(),
+                    isMuted: false,
+                    onToggleMute: () {},
+                    showStickerButton: false,
+                    showAttachButton: false,
+                  ),
+                ),
+              );
+            },
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(sends, 0);
-    expect(find.byIcon(Symbols.send), findsOneWidget);
-    await tester.tap(find.byType(TextField));
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    expect(sends, 1);
+      expect(sends, 0);
+      expect(find.byIcon(Symbols.send), findsOneWidget);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      final editor = tester.state<EditableTextState>(find.byType(EditableText));
+      expect(focus.hasPrimaryFocus, isTrue);
+      for (final ready in [true, false]) {
+        clipboardReady.value = ready;
+        await tester.pump();
+        expect(focus.hasPrimaryFocus, isTrue);
+        expect(tester.state(find.byType(EditableText)), same(editor));
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(sends, 1);
 
-    controller.text = 'Sample caption';
-    hasText.value = true;
-    await tester.pump();
-    await tester.longPress(find.byIcon(Symbols.send));
-    expect(schedules, 0);
+      controller.text = 'Sample caption';
+      hasText.value = true;
+      await tester.pump();
+      await tester.longPress(find.byIcon(Symbols.send));
+      expect(schedules, 0);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({TargetPlatform.macOS}),
+  );
 
   for (final modifier in [
     LogicalKeyboardKey.metaLeft,

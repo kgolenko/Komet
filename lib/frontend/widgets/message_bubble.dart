@@ -1514,35 +1514,34 @@ class MessageBubble extends StatelessWidget {
         _contentType == MessageType.attachment ||
         _contentType == MessageType.voice;
     final ctx = makeCtx(metaInFooter: carriesMeta);
-
-    return IntrinsicWidth(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildContent(ctx),
-          Padding(
-            padding: inset,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: _ReactionsWrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    children: chips,
-                  ),
+    final content = _buildContent(ctx);
+    final layout = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        content,
+        Padding(
+          padding: inset,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: _ReactionsWrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: chips,
                 ),
-                if (carriesMeta) ...[
-                  const SizedBox(width: 8),
-                  ctx.footerMeta(),
-                ],
-              ],
-            ),
+              ),
+              if (carriesMeta) ...[const SizedBox(width: 8), ctx.footerMeta()],
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
+
+    return content is PhotoBubble && content.photos.length > 1
+        ? layout
+        : IntrinsicWidth(child: layout);
   }
 
   Widget _buildContent(BubbleContext ctx) {

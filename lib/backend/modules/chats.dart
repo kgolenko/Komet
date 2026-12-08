@@ -500,6 +500,18 @@ class ChatsModule {
     int mark, {
     required int remaining,
   }) async {
+    await _updateChat(accountId, chatId, (chat) {
+      final currentMark = chat.participants[accountId] ?? 0;
+      final next = remaining < 0 ? 0 : remaining;
+      if (mark < currentMark ||
+          (mark == currentMark && chat.unreadCount == next)) {
+        return null;
+      }
+      final participants = Map<int, int>.from(chat.participants)
+        ..[accountId] = mark;
+      return chat.copyWith(unreadCount: next, participants: participants);
+    });
+
     final msgIdNum = int.tryParse(messageId);
     if (msgIdNum != null && !KometSettings.antiRead.value) {
       try {
@@ -511,22 +523,6 @@ class ChatsModule {
         }, silent: true);
       } catch (_) {}
     }
-
-    final rows = await AppDatabase.loadChat(accountId, chatId);
-    if (rows.isEmpty) return;
-    final cached = CachedChat.fromDbRow(rows.first);
-    final next = remaining < 0 ? 0 : remaining;
-    final currentMark = cached.participants[accountId] ?? 0;
-    final nextMark = mark > currentMark ? mark : currentMark;
-    if (cached.unreadCount == next && nextMark == currentMark) return;
-    final participants = Map<int, int>.from(cached.participants)
-      ..[accountId] = nextMark;
-    final updated = cached.copyWith(
-      unreadCount: next,
-      participants: participants,
-    );
-    await AppDatabase.saveChats([updated.toDbRow()]);
-    _bump();
   }
 
   Future<int?> markUnread(Api api, int accountId, int chatId, int mark) async {

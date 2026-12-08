@@ -393,6 +393,7 @@ class _ChatScreenState extends State<ChatScreen>
   bool get _historyAutoloadSuppressed => _historyAutoloadSuppressCount > 0;
   int _readMarkTime = 0;
   Timer? _readMarkTimer;
+  bool _desktopReadViewportVisible = false;
   final GlobalKey _listKey = GlobalKey();
   final GlobalKey _unreadSeparatorKey = GlobalKey();
   final Object _profileHeroTag = UniqueKey();
@@ -913,6 +914,19 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_usesDesktopReadVisibility || _commentsMode) return;
+    final tickersEnabled = TickerMode.valuesOf(context).enabled;
+    final visible = _isRouteCurrent && tickersEnabled;
+    if (visible && !_desktopReadViewportVisible) _scheduleReadMarker();
+    _desktopReadViewportVisible = visible;
+  }
+
+  bool get _usesDesktopReadVisibility =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
+  @override
   void reloadAfterReconnect() {
     if (!_historyKickedOff) return;
     unawaited(_loadHistory());
@@ -1401,8 +1415,7 @@ class _ChatScreenState extends State<ChatScreen>
   void _updateReadMarker() {
     if (_commentsMode) return;
     if (!mounted || _myId == 0 || _messages.isEmpty) return;
-    if (!kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.macOS &&
+    if (_usesDesktopReadVisibility &&
         (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
             !identical(ChatScreen._visibleDesktopChat, this))) {
       return;
@@ -2206,8 +2219,7 @@ class _ChatScreenState extends State<ChatScreen>
       }
     }
     if (state == AppLifecycleState.resumed &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.macOS &&
+        _usesDesktopReadVisibility &&
         !_commentsMode &&
         identical(ChatScreen._visibleDesktopChat, this)) {
       unawaited(PushService.clearChatNotification(widget.chatId));

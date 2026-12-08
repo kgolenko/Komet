@@ -4,17 +4,20 @@ import 'package:komet/backend/modules/messages.dart';
 import 'package:komet/frontend/widgets/message_bubble.dart';
 import 'package:komet/frontend/widgets/photo_viewer.dart';
 import 'package:komet/l10n/app_localizations.dart';
+import 'package:komet/models/animoji.dart';
 import 'package:komet/models/attachment.dart';
 
-CachedMessage _album(List<PhotoAttachment> photos) => CachedMessage(
-  id: '1',
-  accountId: 1,
-  chatId: 2,
-  senderId: 1,
-  time: DateTime(2026, 1, 1).millisecondsSinceEpoch,
-  status: 'sent',
-  attachments: photos,
-);
+CachedMessage _album(List<PhotoAttachment> photos, {String? caption}) =>
+    CachedMessage(
+      id: '1',
+      accountId: 1,
+      chatId: 2,
+      senderId: 1,
+      text: caption,
+      time: DateTime(2026, 1, 1).millisecondsSinceEpoch,
+      status: 'sent',
+      attachments: photos,
+    );
 
 List<PhotoAttachment> _remote(int count) => List.generate(
   count,
@@ -30,9 +33,15 @@ List<PhotoAttachment> _local(int count) => List.generate(
   (i) => PhotoAttachment(localPath: '/tmp/photo$i.jpg', width: 1200, height: 1600),
 );
 
-Future<void> _pumpBubble(WidgetTester tester, CachedMessage message) async {
-  tester.view.physicalSize = const Size(1080, 2400);
-  tester.view.devicePixelRatio = 2.5;
+Future<void> _pumpBubble(
+  WidgetTester tester,
+  CachedMessage message, {
+  Size physicalSize = const Size(1080, 2400),
+  double devicePixelRatio = 2.5,
+  ValueNotifier<Map<String, dynamic>?>? reactions,
+}) async {
+  tester.view.physicalSize = physicalSize;
+  tester.view.devicePixelRatio = devicePixelRatio;
   tester.view.padding = const FakeViewPadding(top: 210, bottom: 120);
   addTearDown(tester.view.reset);
 
@@ -49,6 +58,8 @@ Future<void> _pumpBubble(WidgetTester tester, CachedMessage message) async {
             isMe: true,
             myId: 1,
             chatType: 'DIALOG',
+            reactionsListenable: reactions,
+            reactionAnimojiResolver: (emoji) => Animoji(id: 1, emoji: emoji),
           ),
         ),
       ),
@@ -70,6 +81,38 @@ Size _bubbleSize(WidgetTester tester) => tester.getSize(
 );
 
 void main() {
+  testWidgets(
+    'adding reactions keeps a photo album the same width',
+    (tester) async {
+      final reactions = ValueNotifier<Map<String, dynamic>?>(null);
+      addTearDown(reactions.dispose);
+      await _pumpBubble(
+        tester,
+        _album(const [
+          PhotoAttachment(),
+          PhotoAttachment(),
+        ], caption: 'Caption'),
+        physicalSize: const Size(1400, 800),
+        devicePixelRatio: 1,
+        reactions: reactions,
+      );
+      final tile = find.byType(AspectRatio).first;
+      final initialSize = tester.getSize(tile);
+
+      reactions.value = {
+        'totalCount': 2,
+        'counters': [
+          {'reaction': '🔥', 'count': 2},
+        ],
+      };
+      await tester.pump();
+
+      expect(find.text('2'), findsOneWidget);
+      expect(tester.getSize(tile), initialSize);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
   testWidgets('album grid ignores safe area insets', (tester) async {
     await _pumpBubble(tester, _album(_remote(4)));
 
