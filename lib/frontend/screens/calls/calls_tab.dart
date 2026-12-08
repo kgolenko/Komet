@@ -13,6 +13,7 @@ import '../../widgets/connection_status.dart';
 import '../../widgets/reload_on_reconnect.dart';
 import '../../widgets/custom_notification.dart';
 import '../../widgets/chat_menu_overlay.dart';
+import '../../widgets/overlay_coordinates.dart';
 import '../../widgets/small_spinner.dart';
 import '../../widgets/prompt_dialog.dart';
 import '../../widgets/call_link_handler.dart';
@@ -259,7 +260,7 @@ class _CallsTabState extends State<CallsTab>
   void _showCallMenu(BuildContext anchorContext, CallLogEntry call) {
     final box = anchorContext.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    final anchorRect = box.localToGlobal(Offset.zero) & box.size;
+    final anchorRect = globalBoxRect(box);
     showChatMenu(
       context: context,
       anchorRect: anchorRect,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/utils/haptics.dart';
 import 'lottie_image.dart';
+import 'overlay_coordinates.dart';
 import '../../core/config/app_frost.dart';
 
 class _PeekData {
@@ -186,7 +187,7 @@ class StickerPeekableState extends State<StickerPeekable> {
   Rect? get globalRect {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return null;
-    return box.localToGlobal(Offset.zero) & box.size;
+    return globalBoxRect(box);
   }
 
   @override

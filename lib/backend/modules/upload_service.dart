@@ -398,6 +398,7 @@ class UploadService {
     required File source,
     required String filename,
     required int size,
+    String? caption,
     CachedMessage? placeholder,
     int? scheduledTime,
   }) {
@@ -420,6 +421,7 @@ class UploadService {
           source: source,
           filename: filename,
           size: size,
+          caption: caption,
           scheduledTime: scheduledTime,
         );
         FileHistoryCache.add(
@@ -437,6 +439,12 @@ class UploadService {
         if (scheduledTime != null) return null;
 
         final base = placeholder;
+        final attachment = FileAttachment(
+          fileId: done.fileId,
+          fileToken: done.token,
+          name: filename,
+          size: size,
+        );
         return CachedMessage(
           id: done.messageId == null || done.messageId!.isEmpty
               ? tempId
@@ -444,17 +452,13 @@ class UploadService {
           accountId: accountId,
           chatId: chatId,
           senderId: accountId,
-          text: base?.text,
+          text: caption ?? base?.text,
           time: base?.time ?? DateTime.now().millisecondsSinceEpoch,
           status: 'sent',
-          attachments: [
-            FileAttachment(
-              fileId: done.fileId,
-              fileToken: done.token,
-              name: filename,
-              size: size,
-            ),
-          ],
+          payload: {
+            'attaches': [attachment.toMap()],
+          },
+          attachments: [attachment],
         );
       },
     );
@@ -466,6 +470,7 @@ class UploadService {
     required File source,
     required String filename,
     required int size,
+    String? caption,
     int? scheduledTime,
   }) async {
     final result = Completer<UploadDone>();
@@ -476,6 +481,7 @@ class UploadService {
           file: source,
           filename: filename,
           totalSize: size,
+          caption: caption,
           scheduledTime: scheduledTime,
         )
         .listen(

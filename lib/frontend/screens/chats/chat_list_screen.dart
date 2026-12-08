@@ -14,8 +14,13 @@ import 'folder_action_sheet.dart';
 import 'folder_edit_sheet.dart';
 import '../contacts/add_contact_sheet.dart';
 import '../../widgets/adaptive_shell.dart';
+import '../../widgets/adaptive_panes.dart';
+import '../../widgets/chat_menu_overlay.dart';
 import '../../../core/crypto/message_decryption_cache.dart';
 import '../../widgets/decrypted_text.dart';
+import '../../widgets/desktop_app_tabs.dart';
+import '../../widgets/desktop_settings_pane.dart';
+import '../../widgets/desktop_shortcuts.dart';
 import '../../widgets/encryption_lock_badge.dart';
 import '../../widgets/online_dot.dart';
 import '../../widgets/custom_notification.dart';
@@ -161,6 +166,7 @@ Future<ForwardTarget?> openForwardScreen({
 
 class ChatListScreen extends StatefulWidget {
   final ValueChanged<DesktopChatSelection>? onChatSelected;
+  final ValueChanged<bool>? onSettingsTabChanged;
   final bool forwardMode;
   final int forwardMessageCount;
   final bool archiveMode;
@@ -169,6 +175,7 @@ class ChatListScreen extends StatefulWidget {
   const ChatListScreen({
     super.key,
     this.onChatSelected,
+    this.onSettingsTabChanged,
     this.forwardMode = false,
     this.forwardMessageCount = 1,
     this.archiveMode = false,
@@ -176,6 +183,7 @@ class ChatListScreen extends StatefulWidget {
   });
 
   static _ChatListScreenState? _root;
+  static _ChatListScreenState? _desktopArchive;
 
   static bool selectTab(int index) {
     final root = _root;
@@ -205,6 +213,37 @@ class ChatListScreen extends StatefulWidget {
     return true;
   }
 
+  static bool openNextUnreadChat() {
+    final archive = _desktopArchive;
+    if (archive != null && archive._isActiveDesktopList) {
+      return archive._openNextUnreadChat();
+    }
+    final root = _root;
+    return root != null &&
+        root._isActiveDesktopList &&
+        root._openNextUnreadChat();
+  }
+
+  static void openDesktopSettings() {
+    final root = _root;
+    if (root == null || !root.mounted) return;
+    unawaited(root._showDesktopSettings());
+  }
+
+  static bool selectDesktopChat(DesktopChatSelection selection) {
+    final root = _root;
+    if (root == null ||
+        !root.mounted ||
+        ModalRoute.isCurrentOf(root.context) != true) {
+      return false;
+    }
+    final select = root.widget.onChatSelected;
+    if (select == null) return false;
+    root._onNavTabSelected(0);
+    select(selection);
+    return true;
+  }
+
   @override
   State<ChatListScreen> createState() => _ChatListScreenState();
 }
@@ -219,6 +258,14 @@ class _ChatListScreenState extends State<ChatListScreen>
   Set<int> _contactIds = <int>{};
 
   int _currentNavIndex = 0;
+  bool _searchRouteOpen = false;
+  bool _settingsRouteOpen = false;
+  SwipeRoute<void>? _desktopChatRoute;
+
+  bool get _isActiveDesktopList =>
+      mounted &&
+      (ModalRoute.isCurrentOf(context) == true ||
+          _desktopChatRoute?.isCurrent == true);
 
   static const List<PillNavItem> _chatsNavItems = [
     PillNavItem(icon: Symbols.chat_bubble, label: 'Чаты'),
@@ -479,21 +526,35 @@ class _ChatListScreenState extends State<ChatListScreen>
     final selected = _selectedChatObjects();
     if (selected.isEmpty) return;
     final anyPinned = selected.any((c) => (c.favIndex ?? 0) > 0);
+    await _setPinned(selected, pin: !anyPinned);
+    if (mounted) _clearSelection();
+  }
+
+  Future<void> _setPinned(
+    List<CachedChat> selected, {
+    required bool pin,
+  }) async {
     final err = await chats.togglePin(
       api,
       chatIds: selected.map((c) => c.id).toList(),
-      pin: !anyPinned,
+      pin: pin,
     );
-    if (!mounted) return;
-    if (err != null) showCustomNotification(context, err);
-    _clearSelection();
+    if (mounted && err != null) showCustomNotification(context, err);
   }
 
   Future<void> _onMuteTap() async {
     final selected = _selectedChatObjects();
     if (selected.isEmpty) return;
     final anyMuted = selected.any((c) => c.isMuted);
-    final targetDDU = anyMuted ? ChatsModule.muteOff : ChatsModule.muteForever;
+    await _setMuted(selected, mute: !anyMuted);
+    if (mounted) _clearSelection();
+  }
+
+  Future<void> _setMuted(
+    List<CachedChat> selected, {
+    required bool mute,
+  }) async {
+    final targetDDU = mute ? ChatsModule.muteForever : ChatsModule.muteOff;
 
     final errors = <String>[];
     for (final c in selected) {
@@ -513,20 +574,26 @@ class _ChatListScreenState extends State<ChatListScreen>
             : 'Не удалось изменить ${errors.length} чат(ов): ${errors.first}',
       );
     }
-    _clearSelection();
   }
 
   Future<void> _onArchiveTap() async {
     final selected = _selectedChatObjects();
     if (selected.isEmpty) return;
+    if (_profile == null) return;
+    await _setArchived(selected, archive: !widget.archiveMode);
+    if (mounted) _clearSelection();
+  }
+
+  Future<void> _setArchived(
+    List<CachedChat> selected, {
+    required bool archive,
+  }) async {
     final p = _profile;
     if (p == null) return;
-    final archive = !widget.archiveMode;
     for (final c in selected) {
       await ArchivedChatsStore.instance.setArchived(p.id, c.id, archive);
     }
     if (!mounted) return;
-    _clearSelection();
     final count = selected.length;
     showCustomNotification(
       context,
@@ -534,6 +601,73 @@ class _ChatListScreenState extends State<ChatListScreen>
           ? (count == 1 ? 'Чат в архиве' : 'Чаты в архиве ($count)')
           : (count == 1 ? 'Чат возвращён' : 'Чаты возвращены ($count)'),
     );
+  }
+
+  void _showChatRowMenu(CachedChat chat, Offset position) {
+    final l10n = AppLocalizations.of(context)!;
+    final pinned = (chat.favIndex ?? 0) > 0;
+    final archived = widget.archiveMode;
+    final unread = chat.unreadCount > 0;
+    final accountId = _profile?.id;
+    final messageId = chat.lastMsgId;
+    final mark = chat.lastMsgTime;
+    showChatMenu(
+      context: context,
+      anchorRect: position & Size.zero,
+      compact: true,
+      items: [
+        ChatMenuItem(
+          icon: pinned ? Symbols.keep_off : Symbols.keep,
+          label: pinned ? 'Открепить' : 'Закрепить',
+          onTap: () => unawaited(_setPinned([chat], pin: !pinned)),
+        ),
+        if (accountId != null)
+          ChatMenuItem(
+            icon: archived ? Symbols.unarchive : Symbols.archive,
+            label: archived ? 'Вернуть из архива' : 'В архив',
+            onTap: () => unawaited(_setArchived([chat], archive: !archived)),
+          ),
+        ChatMenuItem(
+          icon: chat.isMuted ? Symbols.volume_up : Symbols.volume_off,
+          label: chat.isMuted
+              ? 'Включить уведомления'
+              : 'Отключить уведомления',
+          onTap: () => unawaited(_setMuted([chat], mute: !chat.isMuted)),
+        ),
+        if (accountId != null &&
+            chat.id != 0 &&
+            messageId != null &&
+            mark != null &&
+            mark > 0)
+          if (unread)
+            ChatMenuItem(
+              icon: Symbols.mark_chat_read,
+              label: 'Отметить прочитанным',
+              onTap: () => unawaited(
+                chats.markRead(
+                  api,
+                  accountId,
+                  chat.id,
+                  messageId.toString(),
+                  mark,
+                ),
+              ),
+            )
+          else if (_sessionState == SessionState.online)
+            ChatMenuItem(
+              icon: Symbols.mark_chat_unread,
+              label: l10n.msgActionsMarkUnread,
+              onTap: () => unawaited(_markChatUnread(accountId, chat.id, mark)),
+            ),
+      ],
+    );
+  }
+
+  Future<void> _markChatUnread(int accountId, int id, int mark) async {
+    final unread = await chats.markUnread(api, accountId, id, mark);
+    if (mounted && unread == null) {
+      showCustomNotification(context, 'Не удалось пометить непрочитанным');
+    }
   }
 
   Future<void> _onDeleteTap() async {
@@ -715,6 +849,9 @@ class _ChatListScreenState extends State<ChatListScreen>
     super.initState();
     if (!widget.forwardMode && !widget.archiveMode && !_shareMode) {
       ChatListScreen._root = this;
+    }
+    if (isDesktopPlatform && widget.archiveMode) {
+      ChatListScreen._desktopArchive = this;
     }
     _initShare();
     _fabController = AnimationController(
@@ -1230,6 +1367,87 @@ class _ChatListScreenState extends State<ChatListScreen>
     return result;
   }
 
+  bool _openNextUnreadChat() {
+    if (_isSelectionMode) return false;
+    final displayedChats = _chatsForPageIndex(_selectedFolderIndex);
+    final activeId = ChatScreen.visibleDesktopChatId;
+    final activeIndex = displayedChats.indexWhere(
+      (chat) => chat.id == activeId,
+    );
+    for (var offset = 1; offset <= displayedChats.length; offset++) {
+      final chat =
+          displayedChats[(activeIndex + offset) % displayedChats.length];
+      if (chat.id == activeId || chat.unreadCount <= 0) continue;
+      if (_currentNavIndex != 0) _onNavTabSelected(0);
+      _openChat(_chatSelection(chat));
+      return true;
+    }
+    return false;
+  }
+
+  int _dialogPeerId(CachedChat chat) {
+    final ownId = _profile?.id;
+    return chat.participants.keys.firstWhere(
+      (id) => id != ownId,
+      orElse: () => ownId ?? 0,
+    );
+  }
+
+  DesktopChatSelection _chatSelection(CachedChat chat) {
+    final int? peerId = chat.type == 'DIALOG' && chat.id != 0
+        ? _dialogPeerId(chat)
+        : null;
+    return DesktopChatSelection(
+      chatId: chat.id,
+      name: switch (peerId) {
+        final id? => ContactCache.get(id) ?? chat.title ?? 'Пользователь',
+        null => chat.id == 0 ? 'Избранное' : chat.title ?? 'Чат',
+      },
+      imageUrl:
+          (peerId == null ? null : ContactCache.getAvatar(peerId)) ??
+          chat.iconUrl ??
+          '',
+      chatType: chat.type,
+    );
+  }
+
+  void _openChat(DesktopChatSelection selection) {
+    if (selection.imageUrl.isNotEmpty) {
+      unawaited(
+        precacheImage(
+          CachedNetworkImageProvider(
+            selection.imageUrl,
+            maxWidth: kAvatarThumbSize,
+            maxHeight: kAvatarThumbSize,
+          ),
+          context,
+        ),
+      );
+    }
+    final onChatSelected = widget.onChatSelected;
+    if (onChatSelected != null) {
+      onChatSelected(selection);
+      return;
+    }
+
+    final navigator = Navigator.of(context);
+    final route = SwipeRoute<void>(
+      builder: (_) => ChatScreen(
+        chatId: selection.chatId,
+        name: selection.name,
+        imageUrl: selection.imageUrl,
+        chatType: selection.chatType,
+      ),
+    );
+    final replace = _desktopChatRoute?.isCurrent == true;
+    if (isDesktopPlatform) _desktopChatRoute = route;
+    if (replace) {
+      unawaited(navigator.pushReplacement<void, void>(route));
+    } else {
+      unawaited(navigator.push<void>(route));
+    }
+  }
+
   void _syncFolderChatScrollControllers() {
     _syncFolderChatScrollControllersForCount(_folderPageCount);
   }
@@ -1465,6 +1683,9 @@ class _ChatListScreenState extends State<ChatListScreen>
   @override
   void dispose() {
     if (ChatListScreen._root == this) ChatListScreen._root = null;
+    if (ChatListScreen._desktopArchive == this) {
+      ChatListScreen._desktopArchive = null;
+    }
     _shareCaption?.dispose();
     appRouteObserver.unsubscribe(this);
     _settleTimer?.cancel();
@@ -1536,6 +1757,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     _navPageAnimStart = fromT;
     _navPageAnimEnd = index.toDouble();
     setState(() => _currentNavIndex = index);
+    widget.onSettingsTabChanged?.call(index == _chatsNavItems.length - 1);
     _navPageAnimController.forward(from: 0);
     if (index == 0) _scheduleInformerPresentation();
   }
@@ -2024,20 +2246,10 @@ class _ChatListScreenState extends State<ChatListScreen>
                       : index;
                   final chat = chats[chatIndex];
                   final isPinned = (chat.favIndex ?? 0) > 0;
+                  final selection = _chatSelection(chat);
 
-                  if (chat.type.isNotEmpty &&
-                      chat.type == "DIALOG" &&
-                      chat.id != 0) {
-                    int secondId = _profile?.id ?? 0;
-                    for (final entry in chat.participants.entries) {
-                      if (entry.key != _profile?.id) {
-                        secondId = entry.key;
-                        break;
-                      }
-                    }
-                    final name = ContactCache.get(secondId) ?? chat.title;
-                    final avatar =
-                        ContactCache.getAvatar(secondId) ?? chat.iconUrl;
+                  if (chat.type == 'DIALOG' && chat.id != 0) {
+                    final secondId = _dialogPeerId(chat);
                     final isVerified =
                         ContactCache.isOfficial(secondId) || chat.isOfficial;
 
@@ -2048,18 +2260,16 @@ class _ChatListScreenState extends State<ChatListScreen>
                     return _animateChatTile(
                       chat.id.toString(),
                       _buildChatItem(
-                        chat.id.toString(),
-                        name ?? "Пользователь",
+                        chat,
+                        selection,
                         previewText,
                         _formatTime(chat.lastMsgTime),
-                        avatar ?? "",
                         presenceUserId: secondId,
                         unreadCount: chat.unreadCount,
                         hasMention: chat.hasUnreadMention,
                         isMuted: chat.isMuted,
                         isVerified: isVerified,
                         isPinned: isPinned,
-                        chatType: "DIALOG",
                         messageItalic: isPlaceholder,
                         draft: _draftFor(chat.id),
                         ownStatus: _ownStatusFor(chat, isPlaceholder),
@@ -2104,19 +2314,15 @@ class _ChatListScreenState extends State<ChatListScreen>
                     return _animateChatTile(
                       chat.id.toString(),
                       _buildChatItem(
-                        chat.id.toString(),
-                        chat.id == 0 ? "Избранное" : chat.title ?? "Чат",
+                        chat,
+                        selection,
                         body,
                         _formatTime(chat.lastMsgTime),
-                        (chat.iconUrl != null && chat.iconUrl!.isNotEmpty)
-                            ? chat.iconUrl!
-                            : '',
                         unreadCount: chat.unreadCount,
                         hasMention: chat.hasUnreadMention,
                         isMuted: chat.isMuted,
                         isVerified: chat.isOfficial,
                         isPinned: isPinned,
-                        chatType: chat.type,
                         messageItalic: isPlaceholder || isSavedWelcome,
                         draft: chat.id == 0 ? null : _draftFor(chat.id),
                         ownStatus: _ownStatusFor(chat, isPlaceholder),
@@ -2275,6 +2481,9 @@ class _ChatListScreenState extends State<ChatListScreen>
               _currentNavIndex = next;
               _navDragging = false;
             });
+            widget.onSettingsTabChanged?.call(
+              next == _chatsNavItems.length - 1,
+            );
             if (next == 0) _scheduleInformerPresentation();
           },
           onHorizontalDragCancel: () {
@@ -2343,6 +2552,12 @@ class _ChatListScreenState extends State<ChatListScreen>
             final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
             final pageW = constraints.maxWidth;
             final pageH = constraints.maxHeight;
+            final tabs = <WidgetBuilder>[
+              (_) => _getChatsBody(),
+              (_) => const CallsTab(),
+              (_) => const ContactsTab(),
+              (_) => const SettingsTab(),
+            ];
             final navInnerW = pageW - 20;
             final totalWeight = 5.2;
             final unitWidth = navInnerW / totalWeight;
@@ -2380,70 +2595,55 @@ class _ChatListScreenState extends State<ChatListScreen>
                       },
                     ),
                   ),
-                ClipRect(
-                  child: SizedBox(
-                    width: pageW,
-                    height: pageH,
-                    child: OverflowBox(
-                      alignment: Alignment.topLeft,
-                      maxWidth: pageW * 4,
-                      maxHeight: pageH,
-                      child: SizedBox(
-                        width: pageW * 4,
-                        height: pageH,
-                        child: AnimatedBuilder(
-                          animation: Listenable.merge([
-                            _navPageAnimController,
-                            _navDragDx,
-                          ]),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              RepaintBoundary(
-                                child: SizedBox(
-                                  width: pageW,
-                                  height: pageH,
-                                  child: _getChatsBody(),
-                                ),
-                              ),
-                              RepaintBoundary(
-                                child: SizedBox(
-                                  width: pageW,
-                                  height: pageH,
-                                  child: const CallsTab(),
-                                ),
-                              ),
-                              RepaintBoundary(
-                                child: SizedBox(
-                                  width: pageW,
-                                  height: pageH,
-                                  child: const ContactsTab(),
-                                ),
-                              ),
-                              RepaintBoundary(
-                                child: SizedBox(
-                                  width: pageW,
-                                  height: pageH,
-                                  child: const SettingsTab(),
-                                ),
-                              ),
-                            ],
+                if (isDesktopPlatform)
+                  Positioned.fill(
+                    child: DesktopAppTabs(index: _currentNavIndex, tabs: tabs),
+                  )
+                else
+                  ClipRect(
+                    child: SizedBox(
+                      width: pageW,
+                      height: pageH,
+                      child: OverflowBox(
+                        alignment: Alignment.topLeft,
+                        maxWidth: pageW * 4,
+                        maxHeight: pageH,
+                        child: SizedBox(
+                          width: pageW * 4,
+                          height: pageH,
+                          child: AnimatedBuilder(
+                            animation: Listenable.merge([
+                              _navPageAnimController,
+                              _navDragDx,
+                            ]),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final tab in tabs)
+                                  RepaintBoundary(
+                                    child: SizedBox(
+                                      width: pageW,
+                                      height: pageH,
+                                      child: Builder(builder: tab),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            builder: (context, child) {
+                              final pageDisplayT = _effectivePageNavRowT(
+                                inactiveWidth: inactiveWidth,
+                                bubbleLeftForIndex: bubbleLeftForPageT,
+                              );
+                              return Transform.translate(
+                                offset: Offset(-pageDisplayT * pageW, 0),
+                                child: child,
+                              );
+                            },
                           ),
-                          builder: (context, child) {
-                            final pageDisplayT = _effectivePageNavRowT(
-                              inactiveWidth: inactiveWidth,
-                              bubbleLeftForIndex: bubbleLeftForPageT,
-                            );
-                            return Transform.translate(
-                              offset: Offset(-pageDisplayT * pageW, 0),
-                              child: child,
-                            );
-                          },
                         ),
                       ),
                     ),
                   ),
-                ),
                 _buildDockedBottomNav(cs, navInnerW, bottomInset),
                 AnimatedBuilder(
                   animation: Listenable.merge([
@@ -2987,11 +3187,10 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   Widget _buildChatItem(
-    String id,
-    String name,
+    CachedChat chat,
+    DesktopChatSelection selection,
     String message,
-    String time,
-    String imageUrl, {
+    String time, {
     int presenceUserId = 0,
     bool isRead = false,
     int unreadCount = 0,
@@ -2999,7 +3198,6 @@ class _ChatListScreenState extends State<ChatListScreen>
     bool isMuted = false,
     bool isVerified = false,
     bool isPinned = false,
-    String chatType = "CHAT",
     bool messageItalic = false,
     String? draft,
     String? ownStatus,
@@ -3012,6 +3210,10 @@ class _ChatListScreenState extends State<ChatListScreen>
     IconData? titleIcon,
     bool hasMiniApp = false,
   }) {
+    final id = chat.id.toString();
+    final name = selection.name;
+    final imageUrl = selection.imageUrl;
+    final chatType = selection.chatType;
     final cs = Theme.of(context).colorScheme;
     final isSelected = _selectedChats.contains(id);
     final isEncrypted = ChatEncryptionStore.instance.isEnabled(
@@ -3126,7 +3328,7 @@ class _ChatListScreenState extends State<ChatListScreen>
           if (widget.forwardMode) {
             Navigator.of(context).pop(
               ForwardTarget(
-                chatId: int.parse(id),
+                chatId: chat.id,
                 name: name,
                 imageUrl: imageUrl,
                 chatType: chatType,
@@ -3142,42 +3344,15 @@ class _ChatListScreenState extends State<ChatListScreen>
             _toggleSelection(id);
             return;
           }
-          if (imageUrl.isNotEmpty) {
-            unawaited(
-              precacheImage(
-                CachedNetworkImageProvider(
-                  imageUrl,
-                  maxWidth: kAvatarThumbSize,
-                  maxHeight: kAvatarThumbSize,
-                ),
-                context,
-              ),
-            );
-          }
-          if (widget.onChatSelected != null) {
-            widget.onChatSelected!(
-              DesktopChatSelection(
-                chatId: int.parse(id),
-                name: name,
-                imageUrl: imageUrl,
-                chatType: chatType,
-              ),
-            );
-          } else {
-            pushSwipeable(
-              context,
-              (context) => ChatScreen(
-                chatId: int.parse(id),
-                name: name,
-                imageUrl: imageUrl,
-                chatType: chatType,
-              ),
-            );
-          }
+          _openChat(selection);
         },
         onLongPress: (widget.forwardMode || _shareMode)
             ? null
             : () => _toggleSelection(id),
+        onSecondaryTapUp:
+            isDesktopPlatform && !widget.forwardMode && !_shareMode
+            ? (details) => _showChatRowMenu(chat, details.globalPosition)
+            : null,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           color: isSelected
@@ -3587,8 +3762,75 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
-  void _openSearch() =>
-      unawaited(pushSwipeable(context, (_) => const SearchScreen()));
+  void _openSearch() => unawaited(_showSearch());
+
+  Future<void> _showSearch() async {
+    if (_searchRouteOpen) return;
+    _searchRouteOpen = true;
+    final selectChat =
+        isDesktopPlatform && ModalRoute.isCurrentOf(context) != false
+        ? widget.onChatSelected
+        : null;
+    try {
+      final result = await pushSwipeable<DesktopChatSelection>(
+        context,
+        (_) => SearchScreen(returnChatSelection: selectChat != null),
+      );
+      if (mounted && result != null) selectChat?.call(result);
+    } finally {
+      _searchRouteOpen = false;
+    }
+  }
+
+  Future<void> _showDesktopSettings() async {
+    if (_settingsRouteOpen) return;
+    _settingsRouteOpen = true;
+    try {
+      await pushSwipeable<void>(
+        context,
+        (routeContext) => DesktopEscapeScope(
+          onDismiss: () => Navigator.of(routeContext).pop(),
+          child: Scaffold(
+            appBar: AppBar(title: Text(_chatsNavItems.last.label)),
+            body: LayoutBuilder(
+              builder: (context, constraints) {
+                const dividerWidth = 1.0;
+                final width = constraints.maxWidth;
+                final split = DesktopSettingsPane.canSplit(width, dividerWidth);
+                final sidebarWidth = split
+                    ? (width * 0.42)
+                          .clamp(
+                            AdaptivePanes.minPrimaryWidth,
+                            min(
+                              380.0,
+                              width -
+                                  DesktopSettingsPane.minSectionWidth -
+                                  dividerWidth,
+                            ),
+                          )
+                          .toDouble()
+                    : width;
+                return DesktopSettingsPane(
+                  active: true,
+                  builder: (context, pane, open) => AdaptivePanes(
+                    split: split,
+                    detailOpen: open,
+                    primaryWidth: sidebarWidth,
+                    dividerWidth: dividerWidth,
+                    primary: const SettingsTab(),
+                    divider: const VerticalDivider(width: 1),
+                    detail: pane,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _settingsRouteOpen = false;
+    }
+  }
 
   void _openSavedMessages() {
     CachedChat? self;

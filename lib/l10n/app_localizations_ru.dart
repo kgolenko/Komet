@@ -750,6 +750,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get notificationsNewSectionTitle => 'Все новые уведомления';
 
   @override
+  String get notificationsNewMessage => 'Новое сообщение';
+
+  @override
   String get notificationsPreviewLabel => 'Предпросмотр сообщений';
 
   @override
@@ -1580,6 +1583,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get sharedLinkCopied => 'Ссылка скопирована';
 
   @override
+  String get composerLinkTitle => 'Ссылка';
+
+  @override
+  String get composerLinkRemove => 'Удалить ссылку';
+
+  @override
+  String get composerLinkInvalid => 'Введите корректную ссылку';
+
+  @override
   String get chatInfoActionLeave => 'Покинуть';
 
   @override
@@ -1767,6 +1779,36 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get chatSendConfirmAction => 'Отправить';
+
+  @override
+  String get chatDesktopAttachmentCaption => 'Добавить подпись';
+
+  @override
+  String get chatDesktopAttachmentScreenshot => 'Снимок экрана.png';
+
+  @override
+  String chatDesktopAttachmentRemove(String name) {
+    return 'Удалить $name';
+  }
+
+  @override
+  String chatDesktopAttachmentLimit(int count) {
+    return 'Можно добавить до $count вложений';
+  }
+
+  @override
+  String get chatDesktopAttachmentReadFailed => 'Не удалось прочитать вложение';
+
+  @override
+  String get chatDesktopAttachmentSendFailed => 'Не удалось отправить вложение';
+
+  @override
+  String get chatDesktopAttachmentImageTooLarge =>
+      'Слишком большое изображение в буфере обмена';
+
+  @override
+  String get chatDesktopAttachmentEncrypted =>
+      'В зашифрованных чатах можно прикреплять только фото';
 
   @override
   String get chatInfoRowDisableForward => 'Пересылка запрещена';

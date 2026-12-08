@@ -12,8 +12,10 @@ import '../../core/utils/format.dart';
 import '../../core/utils/haptics.dart';
 import '../../l10n/app_localizations.dart';
 import 'custom_notification.dart';
+import 'desktop_shortcuts.dart';
 import 'komet_avatar.dart';
 import 'lottie_image.dart';
+import 'overlay_coordinates.dart';
 import 'small_spinner.dart';
 
 class ReactionEmoji {
@@ -112,6 +114,8 @@ void showMessageActions({
   VoidCallback? onDelete,
   bool allowDelete = true,
   bool allowCopy = true,
+  VoidCallback? onSelectAllText,
+  Object? tapRegionGroup,
   VoidCallback? onEdit,
   VoidCallback? onReply,
   VoidCallback? onForward,
@@ -133,40 +137,47 @@ void showMessageActions({
       MessageActionsInteraction.dragAndRelease,
 }) {
   final overlay = Overlay.of(context, rootOverlay: true);
+  final localOrigin = overlayLocalRect(overlay, originRect);
+  final localTapPoint = overlayLocalPoint(overlay, tapPoint);
   late OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (ctx) => _MessageActionsLayer(
-      snapshot: snapshot,
-      originRect: originRect,
-      tapPoint: tapPoint,
-      isMe: isMe,
-      messageText: messageText,
-      copyText: copyText,
-      controller: controller,
-      style: style,
-      interaction: interaction,
-      editHistory: editHistory,
-      loadReadBy: loadReadBy,
-      onReaderTap: onReaderTap,
-      loadReportReasons: loadReportReasons,
-      onReport: onReport,
-      onDelete: onDelete,
-      allowDelete: allowDelete,
-      allowCopy: allowCopy,
-      onEdit: onEdit,
-      onReply: onReply,
-      onForward: onForward,
-      onMarkUnread: onMarkUnread,
-      onPin: onPin,
-      isPinned: isPinned,
-      onReact: onReact,
-      selectedReaction: selectedReaction,
-      quickReactions: quickReactions,
-      loadReactionEmojis: loadReactionEmojis,
-      onDismiss: () {
-        if (entry.mounted) entry.remove();
-        onDispose();
-      },
+    builder: (ctx) => TapRegion(
+      groupId: tapRegionGroup,
+      enabled: tapRegionGroup != null,
+      child: _MessageActionsLayer(
+        snapshot: snapshot,
+        originRect: localOrigin,
+        tapPoint: localTapPoint,
+        isMe: isMe,
+        messageText: messageText,
+        copyText: copyText,
+        controller: controller,
+        style: style,
+        interaction: interaction,
+        editHistory: editHistory,
+        loadReadBy: loadReadBy,
+        onReaderTap: onReaderTap,
+        loadReportReasons: loadReportReasons,
+        onReport: onReport,
+        onDelete: onDelete,
+        allowDelete: allowDelete,
+        allowCopy: allowCopy,
+        onSelectAllText: onSelectAllText,
+        onEdit: onEdit,
+        onReply: onReply,
+        onForward: onForward,
+        onMarkUnread: onMarkUnread,
+        onPin: onPin,
+        isPinned: isPinned,
+        onReact: onReact,
+        selectedReaction: selectedReaction,
+        quickReactions: quickReactions,
+        loadReactionEmojis: loadReactionEmojis,
+        onDismiss: () {
+          if (entry.mounted) entry.remove();
+          onDispose();
+        },
+      ),
     ),
   );
   overlay.insert(entry);
@@ -191,6 +202,7 @@ class _MessageActionsLayer extends StatefulWidget {
   final VoidCallback? onDelete;
   final bool allowDelete;
   final bool allowCopy;
+  final VoidCallback? onSelectAllText;
   final VoidCallback? onEdit;
   final VoidCallback? onReply;
   final VoidCallback? onForward;
@@ -221,6 +233,7 @@ class _MessageActionsLayer extends StatefulWidget {
     this.onDelete,
     this.allowDelete = true,
     this.allowCopy = true,
+    this.onSelectAllText,
     this.onEdit,
     this.onReply,
     this.onForward,
@@ -508,6 +521,8 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
       if (widget.onForward != null)
         _Action(Symbols.forward, l10n.msgActionsForward, _forward),
       if (canCopy) _Action(Symbols.content_copy, l10n.msgActionsCopy, _copy),
+      if (widget.onSelectAllText != null)
+        _Action(Symbols.select_all, l10n.msgActionsSelectAll, _selectAllText),
       if (widget.isMe && widget.onEdit != null)
         _Action(Symbols.edit, l10n.msgActionsEdit, _edit),
       if (widget.onPin != null)
@@ -657,6 +672,12 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
     await _close();
   }
 
+  Future<void> _selectAllText() async {
+    final selectAll = widget.onSelectAllText;
+    await _close();
+    selectAll?.call();
+  }
+
   Future<void> _delete() async {
     final onDelete = widget.onDelete;
     await _close();
@@ -698,7 +719,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
     final size = MediaQuery.sizeOf(context);
     final isClick = widget.interaction == MessageActionsInteraction.click;
     final showReactions = _reactionsEnabled && !isClick;
-    return AnimatedBuilder(
+    final content = AnimatedBuilder(
       animation: Listenable.merge([_animation, _expandController]),
       builder: (ctx, _) {
         final t = _animation.value.clamp(0.0, 1.0);
@@ -793,6 +814,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
         );
       },
     );
+    return DesktopEscapeScope(onDismiss: _close, child: content);
   }
 
   void _toggleReactionsExpanded() {

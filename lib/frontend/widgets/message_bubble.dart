@@ -648,9 +648,11 @@ class MessageBubble extends StatelessWidget {
   final String? peerAvatarUrl;
   final String? senderNameOverride;
   final String? senderAvatarOverride;
-  final ValueListenable<({String id, Offset pos})?>? textSelection;
-  final ValueListenable<Offset?>? textSelectionDrag;
-  final VoidCallback? onExitTextSelection;
+  final ValueListenable<MessageTextSelectionRequest?>? textSelection;
+  final ValueListenable<MessageTextSelectionDrag>? textSelectionDrag;
+  final MessageTextSelectionController? textSelectionController;
+  final ValueChanged<MessageTextSelectionRequest>? onExitTextSelection;
+  final bool allowCopyText;
   final String? commentsLabel;
   final VoidCallback? onCommentsTap;
 
@@ -681,7 +683,9 @@ class MessageBubble extends StatelessWidget {
     this.senderAvatarOverride,
     this.textSelection,
     this.textSelectionDrag,
+    this.textSelectionController,
     this.onExitTextSelection,
+    this.allowCopyText = true,
     this.commentsLabel,
     this.onCommentsTap,
   });
@@ -1074,6 +1078,7 @@ class MessageBubble extends StatelessWidget {
       onForwardedSourceTap: onForwardedSourceTap,
       reactionInfo: _resolveReactionInfo(),
       selectable: _wrapSelectable,
+      showLinkCopyButtons: allowCopyText,
     );
 
     final reactionsInside = contentType != MessageType.text;
@@ -1762,18 +1767,39 @@ class MessageBubble extends StatelessWidget {
     if (listenable == null || message.selectableText == null) {
       return textWidget;
     }
-    return ValueListenableBuilder<({String id, Offset pos})?>(
-      valueListenable: listenable,
-      builder: (context, req, child) {
-        if (req == null || req.id != message.id) return child!;
-        return SelectableMessageText(
-          initialGlobalPosition: req.pos,
-          dragPosition: textSelectionDrag,
-          onExit: onExitTextSelection ?? () {},
-          child: child!,
-        );
-      },
-      child: textWidget,
+    return SelectableTextHitArea(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.text,
+        child: ValueListenableBuilder<MessageTextSelectionRequest?>(
+          valueListenable: listenable,
+          builder: (context, request, child) {
+            if (request == null || request.id != message.id) return child!;
+            final area = request.area;
+            if (area != null &&
+                !identical(
+                  area,
+                  context
+                      .findAncestorRenderObjectOfType<
+                        RenderSelectableTextHitArea
+                      >(),
+                )) {
+              return child!;
+            }
+            return SelectableMessageText(
+              key: ObjectKey(request),
+              initialGlobalPosition: request.position,
+              granularity: request.granularity,
+              showHandles: area == null,
+              allowCopy: allowCopyText,
+              controller: area != null ? textSelectionController : null,
+              dragPosition: textSelectionDrag,
+              onExit: () => onExitTextSelection?.call(request),
+              child: child!,
+            );
+          },
+          child: textWidget,
+        ),
+      ),
     );
   }
 
@@ -1850,19 +1876,11 @@ class MessageBubble extends StatelessWidget {
         ),
       );
     } else if (decryptedText != null) {
-      textWidget = _wrapSelectable(Text(decryptedText, style: textStyle));
+      textWidget = _buildSelectableText(decryptedText, const [], textStyle);
     } else if (isForwarded) {
       textWidget = _buildForwardedInlineText(ctx, forwarded);
-    } else if (FormattedMessageText.isFormatted(message.text, ranges)) {
-      textWidget = _wrapSelectable(
-        FormattedMessageText(
-          text: message.text!,
-          ranges: ranges,
-          style: textStyle,
-        ),
-      );
     } else {
-      textWidget = _wrapSelectable(Text(message.text ?? '', style: textStyle));
+      textWidget = _buildSelectableText(message.text ?? '', ranges, textStyle);
     }
 
     if (hasReactions) {
@@ -1896,6 +1914,21 @@ class MessageBubble extends StatelessWidget {
 
     return _TextWithMeta(text: textWidget, meta: metaRow);
   }
+
+  Widget _buildSelectableText(
+    String text,
+    List<FormatRange> ranges,
+    TextStyle style,
+  ) => _wrapSelectable(
+    FormattedMessageText.isFormatted(text, ranges)
+        ? FormattedMessageText(
+            text: text,
+            ranges: ranges,
+            style: style,
+            showLinkCopyButtons: allowCopyText,
+          )
+        : Text(text, style: style),
+  );
 
   Widget _buildReplyQuote(
     BuildContext context,
@@ -2014,11 +2047,10 @@ class MessageBubble extends StatelessWidget {
           forwardedCtx.caption(),
         ] else ...[
           const SizedBox(height: 2),
-          _wrapSelectable(
-            Text(
-              message.text ?? '',
-              style: TextStyle(color: ctx.text, fontSize: 16, height: 1.3),
-            ),
+          _buildSelectableText(
+            message.text ?? '',
+            message.formatRanges,
+            TextStyle(color: ctx.text, fontSize: 16, height: 1.3),
           ),
         ],
       ],

@@ -178,6 +178,13 @@ class FileBubble extends StatelessWidget {
               ),
             ],
           ),
+          if (ctx.contentText?.isNotEmpty ?? false)
+            Padding(
+              padding: const EdgeInsets.only(
+                top: BubbleContext.captionPaddingTop,
+              ),
+              child: ctx.caption(),
+            ),
           ctx.meta(),
         ],
       ),

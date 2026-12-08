@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:kolibri/kolibri.dart' show initKolibri;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -76,6 +77,7 @@ import 'core/calls/call_controller.dart';
 import 'core/links/deep_link_service.dart';
 import 'frontend/screens/calls/call_screen.dart';
 import 'core/push/fkm_controller.dart';
+import 'core/push/macos_notifications.dart';
 import 'core/push/notification_bridge.dart';
 import 'core/share/share_intent_bridge.dart';
 import 'core/push/push_service.dart';
@@ -89,9 +91,15 @@ import 'core/utils/debug_session_log.dart';
 import 'core/protocol/packet.dart';
 import 'frontend/debug/fps_overlay_layer.dart';
 import 'frontend/screens/auth/login_screen.dart';
+import 'frontend/screens/chats/chat_list_screen.dart';
+import 'frontend/screens/chats/chat_screen.dart';
 import 'frontend/widgets/adaptive_shell.dart';
 import 'frontend/widgets/custom_notification.dart';
+import 'frontend/widgets/desktop_shortcuts.dart';
+import 'frontend/widgets/desktop_zoom.dart';
 import 'frontend/widgets/liquid_glass.dart';
+import 'frontend/widgets/max_link_nav.dart' show openChatById;
+import 'frontend/widgets/overlay_coordinates.dart';
 import 'frontend/widgets/small_spinner.dart';
 import 'frontend/widgets/theme_reveal.dart';
 import 'frontend/widgets/floating_call_badge.dart';
@@ -317,6 +325,9 @@ void main(List<String> args) async {
       initialTlsInsecure: initialTlsInsecure,
       initialFontId: initialFontId,
       initialFontScale: initialFontScale,
+      initialZoomPercent:
+          prefs.getInt(DesktopZoom.preferenceKey) ??
+          DesktopZoom.defaultPercent,
       initialAccentSeed: initialAccentSeed,
     ),
   );
@@ -331,6 +342,7 @@ class KometApp extends StatefulWidget {
     this.initialTlsInsecure = false,
     required this.initialFontId,
     required this.initialFontScale,
+    this.initialZoomPercent = DesktopZoom.defaultPercent,
     this.initialAccentSeed,
   });
 
@@ -340,6 +352,7 @@ class KometApp extends StatefulWidget {
   final bool initialTlsInsecure;
   final String initialFontId;
   final double initialFontScale;
+  final int initialZoomPercent;
   final Color? initialAccentSeed;
   static final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -376,6 +389,7 @@ class KometAppState extends State<KometApp>
   StreamSubscription<IncomingCall>? _callIncomingSub;
   StreamSubscription<String>? _serverErrorSub;
   StreamSubscription<AccountNotice>? _accountNoticeSub;
+  MacOSNotifications? _macOSNotifications;
   Timer? _scheduleTimer;
   String? _lastVpnNotice;
   DateTime _lastVpnNoticeAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -401,6 +415,17 @@ class KometAppState extends State<KometApp>
     super.initState();
     _locale = widget.initialLocale;
     _fontId = widget.initialFontId;
+
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        !DebugTest.enabled) {
+      _macOSNotifications = MacOSNotifications(
+        openChat: _openChatFromMacOSNotification,
+        visibleChatId: () => ChatScreen.visibleDesktopChatId,
+        newMessageLabel: () =>
+            lookupAppLocalizations(_locale).notificationsNewMessage,
+      )..start();
+    }
 
     WidgetsBinding.instance.addObserver(this);
     AppThemeModeConfig.current.addListener(_onThemeModeChanged);
@@ -430,6 +455,7 @@ class KometAppState extends State<KometApp>
       if (status == LoginStatus.success) {
         DeepLinkService.instance.markReady();
         NotificationBridge.instance.markReady();
+        _macOSNotifications?.onLogin();
         ShareIntentBridge.instance.markReady();
         unawaited(_refreshWallpaperSeed());
         CallController.instance.init(api);
@@ -550,7 +576,19 @@ class KometAppState extends State<KometApp>
   void markShellReady() {
     if (_shellReady) return;
     _shellReady = true;
+    _macOSNotifications?.markNavigationReady();
     _presentIncomingCall();
+  }
+
+  Future<void> _openChatFromMacOSNotification(int accountId, int chatId) async {
+    await WidgetsBinding.instance.endOfFrame;
+    final context = KometApp.navigatorKey.currentContext;
+    if (context == null ||
+        !context.mounted ||
+        ChatScreen.visibleDesktopChatId == chatId) {
+      return;
+    }
+    await openChatById(context, chatId, desktopAccountId: accountId);
   }
 
   void _presentIncomingCall() {
@@ -590,6 +628,7 @@ class KometAppState extends State<KometApp>
     _callIncomingSub?.cancel();
     _serverErrorSub?.cancel();
     _accountNoticeSub?.cancel();
+    _macOSNotifications?.dispose();
     _scheduleTimer?.cancel();
     AppThemeModeConfig.current.removeListener(_onThemeModeChanged);
     AppAmoled.current.removeListener(_onAmoledChanged);
@@ -740,7 +779,7 @@ class KometAppState extends State<KometApp>
     );
     final entry = ThemeRevealOverlay.build(
       snapshot: snapshot,
-      center: center,
+      center: overlayLocalPoint(overlay, center),
       animation: controller,
     );
 
@@ -1019,7 +1058,7 @@ class KometAppState extends State<KometApp>
               navigatorKey: KometApp.navigatorKey,
               navigatorObservers: [appRouteObserver],
               builder: (context, child) {
-                return ValueListenableBuilder<double>(
+                final content = ValueListenableBuilder<double>(
                   valueListenable: fontScale,
                   child: child ?? const SizedBox.shrink(),
                   builder: (context, scale, appChild) {
@@ -1056,6 +1095,18 @@ class KometAppState extends State<KometApp>
                       },
                     );
                   },
+                );
+                return DesktopZoom(
+                  initialPercent: widget.initialZoomPercent,
+                  onOpenSettings: ChatListScreen.openDesktopSettings,
+                  child: DesktopShortcuts(
+                    onEscape: ChatScreen.dismissDesktopChat,
+                    onCommandK: ChatListScreen.openSearch,
+                    onChatSearch: ChatScreen.openDesktopSearch,
+                    onNextUnreadChat: ChatListScreen.openNextUnreadChat,
+                    onCopy: ChatScreen.copyDesktopSelection,
+                    child: content,
+                  ),
                 );
               },
               home: const _StartupScreen(),

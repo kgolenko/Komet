@@ -9,6 +9,12 @@ import '../../core/config/debug_test.dart';
 import '../../core/utils/update_checker.dart';
 import '../screens/chats/chat_list_screen.dart';
 import '../screens/chats/chat_screen.dart';
+import 'adaptive_panes.dart';
+import 'desktop_chat_details.dart';
+import 'desktop_detail_pane.dart';
+import 'desktop_settings_pane.dart';
+import 'desktop_shortcuts.dart';
+import 'desktop_zoom.dart';
 import 'update_dialog.dart';
 
 class AdaptiveShell extends StatefulWidget {
@@ -37,9 +43,8 @@ class DesktopChatSelection {
 }
 
 class _AdaptiveShellState extends State<AdaptiveShell> {
-  static const double _breakpoint = 900;
   static const double _defaultListWidth = 380;
-  static const double _minListWidth = 280;
+  static const double _minListWidth = AdaptivePanes.minPrimaryWidth;
   static const double _maxListWidth = 560;
   static const double _minChatPaneWidth = 360;
   static const double _dividerHitWidth = 10;
@@ -48,12 +53,25 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
 
   double _listWidth = _defaultListWidth;
   DesktopChatSelection? _selected;
+  bool _settingsTabActive = false;
+  final _listFocus = FocusScopeNode(debugLabel: 'Desktop chat list');
+  var _chatDetailsKey = GlobalKey<DesktopDetailPaneState>();
+
+  double get _minDetailWidth => _settingsTabActive
+      ? DesktopSettingsPane.minSectionWidth
+      : _minChatPaneWidth;
 
   @override
   void initState() {
     super.initState();
     _loadListWidth();
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeCheckUpdate());
+  }
+
+  @override
+  void dispose() {
+    _listFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _maybeCheckUpdate() async {
@@ -78,6 +96,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   }
 
   void _onChatSelected(DesktopChatSelection chat) {
+    _chatDetailsKey.currentState?.close();
+    if (_settingsTabActive) ChatListScreen.selectTab(0);
     if (chat.imageUrl.isNotEmpty) {
       unawaited(
         precacheImage(
@@ -90,15 +110,25 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
         ),
       );
     }
-    setState(() => _selected = chat);
+    setState(() {
+      if (_selected?.chatId != chat.chatId ||
+          _selected?.initialMessageId != chat.initialMessageId) {
+        _chatDetailsKey = GlobalKey<DesktopDetailPaneState>();
+      }
+      _selected = chat;
+    });
   }
 
   void _closeChat() {
     setState(() => _selected = null);
+    if (!isDesktopPlatform) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _selected == null) _listFocus.requestFocus();
+    });
   }
 
   void _onDrag(double dx, double totalWidth) {
-    final maxAllowedByPane = totalWidth - _minChatPaneWidth - _dividerHitWidth;
+    final maxAllowedByPane = totalWidth - _minDetailWidth - _dividerHitWidth;
     final upperBound = maxAllowedByPane < _maxListWidth
         ? maxAllowedByPane
         : _maxListWidth;
@@ -112,51 +142,84 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < _breakpoint) {
+        final windowWidth =
+            DesktopZoom.windowWidthOf(context) ?? constraints.maxWidth;
+        final totalWidth = constraints.maxWidth;
+        final split = _settingsTabActive
+            ? DesktopSettingsPane.canSplit(totalWidth, _dividerHitWidth)
+            : windowWidth >= AdaptivePanes.desktopBreakpoint;
+        if (!split && !isDesktopPlatform) {
           return const ChatListScreen();
         }
-        final totalWidth = constraints.maxWidth;
         final effectiveListWidth = _listWidth.clamp(
           _minListWidth,
-          (totalWidth - _minChatPaneWidth - _dividerHitWidth).clamp(
+          (totalWidth - _minDetailWidth - _dividerHitWidth).clamp(
             _minListWidth,
             _maxListWidth,
           ),
         );
         final cs = Theme.of(context).colorScheme;
-        return Scaffold(
-          backgroundColor: cs.surface,
-          body: Row(
-            children: [
-              SizedBox(
-                width: effectiveListWidth,
-                child: ChatListScreen(onChatSelected: _onChatSelected),
+        final chat = switch (_selected) {
+          final selected? => ChatScreen(
+            key: ValueKey((selected.chatId, selected.initialMessageId)),
+            chatId: selected.chatId,
+            name: selected.name,
+            imageUrl: selected.imageUrl,
+            chatType: selected.chatType,
+            initialMessageId: selected.initialMessageId,
+            initialMessageTime: selected.initialMessageTime,
+            embedded: true,
+            onClose: _closeChat,
+          ),
+          null => _EmptyChatPane(colorScheme: cs),
+        };
+        return DesktopSettingsPane(
+          active: _settingsTabActive,
+          builder: (context, settingsPane, settingsOpen) => Scaffold(
+            backgroundColor: cs.surface,
+            body: AdaptivePanes(
+              split: split,
+              detailOpen:
+                  settingsOpen || (!_settingsTabActive && _selected != null),
+              primaryWidth: effectiveListWidth,
+              dividerWidth: _dividerHitWidth,
+              primary: FocusScope(
+                node: _listFocus,
+                child: ChatListScreen(
+                  onChatSelected: _onChatSelected,
+                  onSettingsTabChanged: isDesktopPlatform
+                      ? (active) => setState(() => _settingsTabActive = active)
+                      : null,
+                ),
               ),
-              _ResizeDivider(
+              divider: _ResizeDivider(
                 hitWidth: _dividerHitWidth,
                 lineWidth: _dividerLineWidth,
                 color: cs.outlineVariant.withValues(alpha: 0.35),
                 onDrag: (dx) => _onDrag(dx, totalWidth),
                 onDragEnd: _persistListWidth,
               ),
-              Expanded(
-                child: _selected == null
-                    ? _EmptyChatPane(colorScheme: cs)
-                    : ChatScreen(
-                        key: ValueKey(
-                          '${_selected!.chatId}:${_selected!.initialMessageId ?? ''}',
+              detail: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Offstage(
+                    offstage: _settingsTabActive,
+                    child: ExcludeFocus(
+                      excluding: _settingsTabActive,
+                      child: TickerMode(
+                        enabled: !_settingsTabActive,
+                        child: DesktopChatDetails(
+                          paneKey: _chatDetailsKey,
+                          active: _selected != null,
+                          chat: chat,
                         ),
-                        chatId: _selected!.chatId,
-                        name: _selected!.name,
-                        imageUrl: _selected!.imageUrl,
-                        chatType: _selected!.chatType,
-                        initialMessageId: _selected!.initialMessageId,
-                        initialMessageTime: _selected!.initialMessageTime,
-                        embedded: true,
-                        onClose: _closeChat,
                       ),
+                    ),
+                  ),
+                  settingsPane,
+                ],
               ),
-            ],
+            ),
           ),
         );
       },

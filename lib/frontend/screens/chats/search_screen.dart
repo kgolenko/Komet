@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../main.dart';
@@ -10,14 +12,20 @@ import '../../../backend/modules/messages.dart' show ContactCache;
 import '../../../core/storage/app_database.dart';
 import '../../../core/utils/debouncer.dart';
 import '../../../core/utils/names.dart';
+import '../../widgets/adaptive_shell.dart';
+import '../../widgets/desktop_shortcuts.dart';
 import '../../widgets/komet_avatar.dart';
 import '../../widgets/small_spinner.dart';
 import '../../widgets/swipe_route.dart';
 import '../contacts/open_contact_profile.dart';
 import 'chat_screen.dart';
 
+typedef _SearchSection = ({String title, List<_SearchResult> results});
+
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.returnChatSelection = false});
+
+  final bool returnChatSelection;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -26,17 +34,16 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+  final _scrollController = ScrollController(keepScrollOffset: false);
   final _debounce = Debouncer(const Duration(milliseconds: 300));
   int _seq = 0;
   int? _accountId;
+  String _query = '';
 
   bool _loading = false;
-  PhoneLookupResult? _phoneResult;
-  List<Map<String, dynamic>> _contacts = const [];
-  List<Map<String, dynamic>> _chats = const [];
-  List<MessageSearchHit> _messages = const [];
-  Map<int, Map<String, dynamic>> _msgChatMeta = const {};
-  List<ChatSearchHit> _public = const [];
+  List<_SearchSection> _sections = const [];
+  List<_SearchResult> _results = const [];
+  int _selectedIndex = 0;
 
   @override
   void initState() {
@@ -54,36 +61,26 @@ class _SearchScreenState extends State<SearchScreen> {
     _debounce.dispose();
     _controller.dispose();
     _focusNode.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
   void _onChanged(String value) {
-    if (value.trim().isEmpty) {
-      _debounce.cancel();
-      _seq++;
-      setState(() {
-        _loading = false;
-        _phoneResult = null;
-        _contacts = const [];
-        _chats = const [];
-        _messages = const [];
-        _msgChatMeta = const {};
-        _public = const [];
-      });
-      return;
-    }
-    if (_phoneResult != null) {
-      setState(() => _phoneResult = null);
-    }
-    _debounce.run(_runSearch);
+    final query = value.trim();
+    if (_query == query) return;
+    final token = ++_seq;
+    _debounce.cancel();
+    setState(() {
+      _query = query;
+      _loading = query.isNotEmpty;
+      _sections = const [];
+      _results = const [];
+      _selectedIndex = 0;
+    });
+    if (query.isNotEmpty) _debounce.run(() => _runSearch(query, token));
   }
 
-  Future<void> _runSearch() async {
-    final query = _controller.text.trim();
-    if (query.isEmpty) return;
-    final token = ++_seq;
-    setState(() => _loading = true);
-
+  Future<void> _runSearch(String query, int token) async {
     final accountId = _accountId;
     final phoneQuery = _phoneCandidate(query);
     final results = await Future.wait([
@@ -117,15 +114,120 @@ class _SearchScreenState extends State<SearchScreen> {
       if (!mounted || token != _seq) return;
     }
 
+    final phoneResult = results[4] as PhoneLookupResult?;
+    final contacts = results[0] as List<Map<String, dynamic>>;
+    final sections = <_SearchSection>[
+      if (phoneResult != null)
+        (
+          title: 'По номеру',
+          results: [
+            _SearchResult(
+              name: _phoneResultName(phoneResult),
+              imageUrl: phoneResult.avatarUrl,
+              subtitle: query,
+              onTap: () => _openPhoneResult(phoneResult),
+            ),
+          ],
+        ),
+      if (contacts.isNotEmpty)
+        (
+          title: 'Контакты',
+          results: [
+            for (final row in contacts)
+              _SearchResult(
+                name: _contactName(row),
+                imageUrl: row['base_url'] as String?,
+                subtitle: '+${row['phone']}',
+                onTap: () => _openContact(row),
+              ),
+          ],
+        ),
+      if (localChats.isNotEmpty)
+        (title: 'Чаты', results: localChats.map(_localChatResult).toList()),
+      if (messages.isNotEmpty)
+        (
+          title: 'Сообщения',
+          results: [
+            for (final hit in messages) _messageResult(hit, meta[hit.chatId]),
+          ],
+        ),
+      if (public.isNotEmpty)
+        (title: 'Глобальный поиск', results: public.map(_chatResult).toList()),
+    ];
     setState(() {
-      _phoneResult = results[4] as PhoneLookupResult?;
-      _contacts = results[0] as List<Map<String, dynamic>>;
-      _chats = localChats;
-      _messages = messages;
-      _msgChatMeta = meta;
-      _public = public;
+      _sections = sections;
+      _results = sections.expand((section) => section.results).toList();
       _loading = false;
     });
+  }
+
+  KeyEventResult _handleNavigation(FocusNode node, KeyEvent event) {
+    if (!_focusNode.hasFocus ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    final composing = _controller.value.composing;
+    if (keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed ||
+        !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyDownEvent &&
+          _results.isNotEmpty &&
+          ModalRoute.isCurrentOf(context) != false) {
+        _results[_selectedIndex].onTap();
+      }
+      return KeyEventResult.handled;
+    }
+    if (_results.isEmpty) return KeyEventResult.ignored;
+    final direction = switch (key) {
+      LogicalKeyboardKey.arrowDown => 1,
+      LogicalKeyboardKey.arrowUp => -1,
+      _ => 0,
+    };
+    if (direction == 0) return KeyEventResult.ignored;
+
+    final selected = (_selectedIndex + direction).clamp(0, _results.length - 1);
+    if (_selectedIndex != selected) setState(() => _selectedIndex = selected);
+    _revealSelection();
+    return KeyEventResult.handled;
+  }
+
+  double get _headerHeight => 22 + MediaQuery.textScalerOf(context).scale(16);
+
+  double get _resultHeight {
+    final textScaler = MediaQuery.textScalerOf(context);
+    return max(64, 18 + textScaler.scale(20) + textScaler.scale(18));
+  }
+
+  void _revealSelection() {
+    if (!_scrollController.hasClients) return;
+    var rows = 0;
+    var headers = 0;
+    for (final section in _sections) {
+      headers++;
+      rows += section.results.length;
+      if (_selectedIndex < rows) break;
+    }
+    final position = _scrollController.position;
+    final top = _headerHeight * headers + _resultHeight * _selectedIndex;
+    final bottom = top + _resultHeight;
+    final offset = position.pixels;
+    final target = top < offset
+        ? top
+        : max(offset, bottom - position.viewportDimension);
+    if (target != offset) {
+      position.jumpTo(
+        target.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+    }
   }
 
   String _contactName(Map<String, dynamic> row) {
@@ -172,7 +274,27 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  void _openChat(int chatId, String name, String? avatarUrl, String type) {
+  void _openChat(
+    int chatId,
+    String name,
+    String? avatarUrl,
+    String type, {
+    String? messageId,
+    int? messageTime,
+  }) {
+    if (widget.returnChatSelection) {
+      Navigator.of(context).pop(
+        DesktopChatSelection(
+          chatId: chatId,
+          name: name,
+          imageUrl: avatarUrl ?? '',
+          chatType: type,
+          initialMessageId: messageId,
+          initialMessageTime: messageTime,
+        ),
+      );
+      return;
+    }
     pushSwipeable(
       context,
       (_) => ChatScreen(
@@ -180,6 +302,8 @@ class _SearchScreenState extends State<SearchScreen> {
         name: name,
         imageUrl: avatarUrl ?? '',
         chatType: type,
+        initialMessageId: messageId,
+        initialMessageTime: messageTime,
       ),
     );
   }
@@ -216,15 +340,7 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final query = _controller.text.trim();
-    final hasResults =
-        _phoneResult != null ||
-        _contacts.isNotEmpty ||
-        _chats.isNotEmpty ||
-        _messages.isNotEmpty ||
-        _public.isNotEmpty;
-
-    return Scaffold(
+    final content = Scaffold(
       backgroundColor: cs.surface,
       appBar: AppBar(
         backgroundColor: cs.surface,
@@ -249,7 +365,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ),
         actions: [
-          if (query.isNotEmpty)
+          if (_query.isNotEmpty)
             IconButton(
               icon: Icon(Symbols.close, color: cs.onSurfaceVariant),
               onPressed: () {
@@ -260,69 +376,73 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
         ],
       ),
-      body: _buildBody(cs, query, hasResults),
+      body: _buildBody(cs),
+    );
+    return DesktopShortcuts(
+      onEscape: () {
+        Navigator.of(context).pop();
+        return true;
+      },
+      child: isDesktopPlatform
+          ? Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: _handleNavigation,
+              child: content,
+            )
+          : content,
     );
   }
 
-  Widget _buildBody(ColorScheme cs, String query, bool hasResults) {
-    if (query.isEmpty) {
+  Widget _buildBody(ColorScheme cs) {
+    if (_query.isEmpty) {
       return _buildHint(cs, Symbols.search, 'Начните вводить запрос');
     }
-    if (!hasResults) {
-      if (_loading) {
-        return const Center(child: SmallSpinner(size: 36));
-      }
+    if (_loading) return const Center(child: SmallSpinner(size: 36));
+    if (_results.isEmpty) {
       return _buildHint(cs, Symbols.search_off, 'Ничего не найдено');
     }
-    final phoneResult = _phoneResult;
-    return ListView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        if (_loading) const LinearProgressIndicator(minHeight: 2),
-        if (phoneResult != null) ...[
-          _sectionHeader(cs, 'По номеру'),
+    final desktop = isDesktopPlatform;
+    final headerHeight = _headerHeight;
+    final resultHeight = _resultHeight;
+    final children = <Widget>[];
+    var index = 0;
+    for (final section in _sections) {
+      children.add(_sectionHeader(cs, section.title));
+      for (final result in section.results) {
+        children.add(
           _ResultTile(
-            name: _phoneResultName(phoneResult),
-            imageUrl: phoneResult.avatarUrl,
-            subtitle: query,
-            onTap: () => _openPhoneResult(phoneResult),
+            result: result,
+            selected: desktop && index == _selectedIndex,
           ),
-        ],
-        if (_contacts.isNotEmpty) ...[
-          _sectionHeader(cs, 'Контакты'),
-          for (final row in _contacts)
-            _ResultTile(
-              name: _contactName(row),
-              imageUrl: row['base_url'] as String?,
-              subtitle: '+${row['phone']}',
-              onTap: () => _openContact(row),
-            ),
-        ],
-        if (_chats.isNotEmpty) ...[
-          _sectionHeader(cs, 'Чаты'),
-          for (final row in _chats) _localChatTile(row),
-        ],
-        if (_messages.isNotEmpty) ...[
-          _sectionHeader(cs, 'Сообщения'),
-          for (final hit in _messages) _messageTile(hit),
-        ],
-        if (_public.isNotEmpty) ...[
-          _sectionHeader(cs, 'Глобальный поиск'),
-          for (final hit in _public) _chatTile(hit),
-        ],
-        const SizedBox(height: 16),
-      ],
+        );
+        index++;
+      }
+    }
+    return ListView.builder(
+      key: ValueKey(_query),
+      controller: desktop ? _scrollController : null,
+      padding: const EdgeInsets.only(bottom: 16),
+      keyboardDismissBehavior: desktop
+          ? ScrollViewKeyboardDismissBehavior.manual
+          : ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: children.length,
+      itemExtentBuilder: desktop
+          ? (index, _) =>
+                children[index] is _ResultTile ? resultHeight : headerHeight
+          : null,
+      itemBuilder: (context, index) => children[index],
     );
   }
 
-  Widget _chatTile(ChatSearchHit hit) => _ResultTile(
+  _SearchResult _chatResult(ChatSearchHit hit) => _SearchResult(
     name: hit.title ?? '',
     imageUrl: hit.avatarUrl,
     subtitle: hit.subtitle,
     onTap: () => _openChat(hit.id, hit.title ?? '', hit.avatarUrl, hit.type),
   );
 
-  Widget _localChatTile(Map<String, dynamic> row) {
+  _SearchResult _localChatResult(Map<String, dynamic> row) {
     final chatId = row['id'] as int;
     final identity = _chatIdentity(
       chatId,
@@ -330,7 +450,7 @@ class _SearchScreenState extends State<SearchScreen> {
       row['title'] as String?,
       row['icon_url'] as String?,
     );
-    return _ResultTile(
+    return _SearchResult(
       name: identity.name,
       imageUrl: identity.avatar,
       onTap: () =>
@@ -338,8 +458,10 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _messageTile(MessageSearchHit hit) {
-    final meta = _msgChatMeta[hit.chatId];
+  _SearchResult _messageResult(
+    MessageSearchHit hit,
+    Map<String, dynamic>? meta,
+  ) {
     final identity = _chatIdentity(
       hit.chatId,
       meta?['type'] as String?,
@@ -347,11 +469,18 @@ class _SearchScreenState extends State<SearchScreen> {
       meta?['icon_url'] as String?,
     );
     final name = identity.name.isEmpty ? 'Чат' : identity.name;
-    return _ResultTile(
+    return _SearchResult(
       name: name,
       imageUrl: identity.avatar,
       subtitle: hit.text?.trim(),
-      onTap: () => _openChat(hit.chatId, name, identity.avatar, identity.type),
+      onTap: () => _openChat(
+        hit.chatId,
+        name,
+        identity.avatar,
+        identity.type,
+        messageId: isDesktopPlatform ? hit.messageId : null,
+        messageTime: isDesktopPlatform ? hit.time : null,
+      ),
     );
   }
 
@@ -379,62 +508,80 @@ class _SearchScreenState extends State<SearchScreen> {
   );
 }
 
-class _ResultTile extends StatelessWidget {
+class _SearchResult {
   final String name;
   final String? imageUrl;
   final String? subtitle;
   final VoidCallback onTap;
 
-  const _ResultTile({
+  const _SearchResult({
     required this.name,
     required this.onTap,
     this.imageUrl,
     this.subtitle,
   });
+}
+
+class _ResultTile extends StatelessWidget {
+  final _SearchResult result;
+  final bool selected;
+
+  const _ResultTile({required this.result, required this.selected});
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final sub = subtitle?.trim();
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        child: Row(
-          children: [
-            KometAvatar(name: name, size: 48, imageUrl: imageUrl),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    name.isEmpty ? 'Без названия' : name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: cs.onSurface,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  if (sub != null && sub.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: cs.onSurfaceVariant,
-                        fontSize: 14,
+    final name = result.name;
+    final sub = result.subtitle?.trim();
+    return Semantics(
+      selected: isDesktopPlatform ? selected : null,
+      child: Ink(
+        color: selected ? cs.primaryContainer : null,
+        child: InkWell(
+          onTap: result.onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: Row(
+              children: [
+                KometAvatar(name: name, size: 48, imageUrl: result.imageUrl),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        name.isEmpty ? 'Без названия' : name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected
+                              ? cs.onPrimaryContainer
+                              : cs.onSurface,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
-                    ),
-                  ],
-                ],
-              ),
+                      if (sub != null && sub.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          sub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: selected
+                                ? cs.onPrimaryContainer
+                                : cs.onSurfaceVariant,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

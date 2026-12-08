@@ -16,7 +16,9 @@ const List<TextFormat> composerFormats = [
 class _Interval {
   int start;
   int end;
-  _Interval(this.start, this.end);
+  final String? url;
+
+  _Interval(this.start, this.end, {this.url});
 }
 
 class _MentionEntity {
@@ -148,12 +150,7 @@ class RichMessageController extends TextEditingController {
       final from = glyphOffset(range.start);
       final to = glyphOffset(range.end);
       if (to <= from) continue;
-      elements.add({
-        'type': textFormatToServer(range.format),
-        'from': from,
-        'length': to - from,
-        if (range.entityId != null) 'entityId': range.entityId,
-      });
+      elements.add({...range.toServer(), 'from': from, 'length': to - from});
     }
     return (text: glyphText, elements: elements);
   }
@@ -188,6 +185,18 @@ class RichMessageController extends TextEditingController {
         }
         continue;
       }
+      if (range.format == TextFormat.link) {
+        final url = range.url;
+        if (url == null ||
+            url.isEmpty ||
+            !_validRange(range.start, range.end)) {
+          continue;
+        }
+        _intervals
+            .putIfAbsent(TextFormat.link, () => [])
+            .add(_Interval(range.start, range.end, url: url));
+        continue;
+      }
       if (!composerFormats.contains(range.format)) continue;
       _intervals
           .putIfAbsent(range.format, () => [])
@@ -213,6 +222,7 @@ class RichMessageController extends TextEditingController {
             format: format,
             start: interval.start,
             length: interval.end - interval.start,
+            attributes: interval.url == null ? null : {'url': interval.url},
           ),
         );
       }
@@ -234,6 +244,48 @@ class RichMessageController extends TextEditingController {
     final selection = value.selection;
     if (!selection.isValid || selection.isCollapsed) return false;
     return _isCovered(_intervals[format], selection.start, selection.end);
+  }
+
+  bool _validRange(int start, int end) =>
+      start >= 0 && end > start && end <= text.length;
+
+  TextSelection? get linkSelection {
+    final selected = selection;
+    if (!selected.isValid || selected.end > text.length) return null;
+    if (!selected.isCollapsed) {
+      return selected.textInside(text).trim().isEmpty ? null : selected;
+    }
+    final links = _intervals[TextFormat.link];
+    if (links == null) return null;
+    for (final link in links) {
+      if (selected.start >= link.start && selected.start < link.end) {
+        return TextSelection(baseOffset: link.start, extentOffset: link.end);
+      }
+    }
+    return null;
+  }
+
+  String? linkForSelection(TextSelection selected) {
+    final links = _intervals[TextFormat.link];
+    if (links == null) return null;
+    for (final link in links) {
+      if (link.start <= selected.start && link.end >= selected.end) {
+        return link.url;
+      }
+    }
+    return null;
+  }
+
+  void setLink(TextSelection selected, String? url) {
+    if (!_validRange(selected.start, selected.end)) return;
+    final links = _intervals.putIfAbsent(TextFormat.link, () => []);
+    _subtract(links, selected.start, selected.end);
+    if (url != null) {
+      links.add(_Interval(selected.start, selected.end, url: url));
+      _normalize(links);
+    }
+    if (links.isEmpty) _intervals.remove(TextFormat.link);
+    notifyListeners();
   }
 
   void toggleFormat(TextFormat format) {
@@ -342,10 +394,10 @@ class RichMessageController extends TextEditingController {
         continue;
       }
       if (interval.start < start) {
-        result.add(_Interval(interval.start, start));
+        result.add(_Interval(interval.start, start, url: interval.url));
       }
       if (interval.end > end) {
-        result.add(_Interval(end, interval.end));
+        result.add(_Interval(end, interval.end, url: interval.url));
       }
     }
     list
@@ -361,7 +413,7 @@ class RichMessageController extends TextEditingController {
     for (var i = 1; i < list.length; i++) {
       final current = list[i];
       final last = merged.last;
-      if (current.start <= last.end) {
+      if (current.url == last.url && current.start <= last.end) {
         if (current.end > last.end) last.end = current.end;
       } else {
         merged.add(current);

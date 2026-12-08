@@ -12,6 +12,30 @@ final RegExp linkPattern = RegExp(
 
 String linkTarget(String raw) => raw.contains('://') ? raw : 'https://$raw';
 
+String trimAutoLink(String raw) {
+  var trailing = raw.length;
+  var round = 0;
+  var square = 0;
+  for (final char in raw.codeUnits) {
+    if (char == 0x28) round++;
+    if (char == 0x29) round--;
+    if (char == 0x5b) square++;
+    if (char == 0x5d) square--;
+  }
+  while (trailing > 0) {
+    final last = raw[trailing - 1];
+    if (last == ')' && round < 0) {
+      round++;
+    } else if (last == ']' && square < 0) {
+      square++;
+    } else if (!".,;:!?\"'»”".contains(last)) {
+      break;
+    }
+    trailing--;
+  }
+  return raw.substring(0, trailing);
+}
+
 class LinkText extends StatefulWidget {
   final String text;
   final TextStyle style;
@@ -49,7 +73,7 @@ class _LinkTextState extends State<LinkText> {
       if (match.start > cursor) {
         spans.add(TextSpan(text: widget.text.substring(cursor, match.start)));
       }
-      final url = match.group(0)!;
+      final url = trimAutoLink(match.group(0)!);
       final target = linkTarget(url);
       final recognizer = TapGestureRecognizer()
         ..onTap = () => openExternalUrl(context, target);
@@ -61,7 +85,7 @@ class _LinkTextState extends State<LinkText> {
           recognizer: recognizer,
         ),
       );
-      cursor = match.end;
+      cursor = match.start + url.length;
     }
     if (cursor < widget.text.length) {
       spans.add(TextSpan(text: widget.text.substring(cursor)));

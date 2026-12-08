@@ -11,6 +11,7 @@ import '../../core/utils/format.dart';
 import '../../core/utils/save_file_as.dart';
 import '../../l10n/app_localizations.dart';
 import '../widgets/chat_menu_overlay.dart';
+import '../widgets/overlay_coordinates.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/custom_notification.dart';
 import '../widgets/small_spinner.dart';
@@ -258,7 +259,7 @@ class _DownloadTile extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     showChatMenu(
       context: context,
-      anchorRect: box.localToGlobal(Offset.zero) & box.size,
+      anchorRect: globalBoxRect(box),
       items: [
         if (onGoToMessage != null)
           ChatMenuItem(

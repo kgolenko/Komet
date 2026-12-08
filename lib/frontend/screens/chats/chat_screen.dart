@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:convert' show base64Encode;
-import 'dart:io' show File;
+import 'dart:convert' show base64Encode, jsonEncode;
+import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:komet/backend/modules/chat_preview.dart';
 import 'package:komet/backend/modules/chats.dart';
 import 'package:komet/backend/modules/comments.dart';
@@ -65,6 +66,7 @@ import '../../../core/config/app_message_actions_style.dart';
 import '../../../core/config/app_swipe_back_desktop.dart';
 import 'chat/chat_prank_controller.dart';
 import 'chat/chat_controller.dart';
+import 'chat/desktop_attachments.dart';
 import 'chat/voice_record_controller.dart';
 import 'chat/video_note_controller.dart';
 import 'chat/command_panel_controller.dart';
@@ -75,6 +77,7 @@ import 'chat/typing_label.dart';
 import 'chat/upload_status.dart';
 import 'chat/view/search_view.dart';
 import 'chat/view/composer_input.dart';
+import 'chat/view/desktop_attachment_preview.dart';
 import 'chat/view/sticker_panel_view.dart';
 import 'chat/view/command_panel_view.dart';
 import 'chat/view/mention_panel_view.dart';
@@ -95,10 +98,15 @@ import '../../../models/sticker.dart';
 import '../../commands/command_registry.dart';
 import '../../commands/slash_command.dart';
 import '../../widgets/rich_message_controller.dart';
+import '../../widgets/desktop_shortcuts.dart';
+import '../../widgets/desktop_detail_pane.dart';
+import '../../widgets/message_link_editor.dart';
 import '../../../core/utils/text_format.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/connection_status.dart';
+import '../../widgets/desktop_message_text_gesture.dart';
 import '../../widgets/message_bubble.dart';
+import '../../widgets/selectable_message_text.dart';
 import '../../widgets/photo_viewer.dart';
 import '../../widgets/message_actions_overlay.dart';
 import '../../widgets/lottie_image.dart';
@@ -115,6 +123,7 @@ import '../../widgets/chat_wallpaper_sheet.dart';
 import '../../widgets/chat_wallpaper_view.dart';
 import '../../widgets/glossy_pill.dart';
 import '../../widgets/liquid_glass.dart';
+import '../../widgets/overlay_coordinates.dart';
 import 'scheduled_messages_screen.dart';
 import 'chat_encryption_screen.dart';
 import 'chat_wallpaper_preview_screen.dart';
@@ -289,9 +298,68 @@ class ChatScreen extends StatefulWidget {
 
   static final List<_ChatScreenState> _open = [];
 
+  static _ChatScreenState? get _visibleDesktopChat {
+    for (final screen in _open.reversed) {
+      if (screen._isRouteCurrent && TickerMode.valuesOf(screen.context).enabled) {
+        return screen;
+      }
+    }
+    return null;
+  }
+
+  static Future<bool> _handleDesktopFileDrop(
+    Offset position,
+    List<String> paths,
+  ) async {
+    final screen = _visibleDesktopChat;
+    if (screen == null || !screen._canStageDesktopAttachments) return false;
+    final target = screen._desktopAttachmentDropKey.currentContext;
+    if (target == null) return false;
+    final hit = HitTestResult();
+    RendererBinding.instance.hitTestInView(
+      hit,
+      position,
+      View.of(target).viewId,
+    );
+    final renderObject = target.findRenderObject();
+    if (!hit.path.any((entry) => identical(entry.target, renderObject))) {
+      return false;
+    }
+    return screen._stageDesktopFiles(paths);
+  }
+
+  static int? get visibleDesktopChatId {
+    final screen = _visibleDesktopChat;
+    return screen == null || screen._commentsMode ? null : screen.widget.chatId;
+  }
+
+  static bool openDesktopSearch() {
+    final screen = _visibleDesktopChat;
+    if (screen == null || screen._selectionMode) return false;
+    if (screen._search.searchMode.value) {
+      screen._searchFocusNode.requestFocus();
+    } else {
+      screen._openSearch();
+    }
+    return true;
+  }
+
+  static bool dismissDesktopChat() =>
+      _visibleDesktopChat?._dismissDesktopLayer() ?? false;
+
+  static bool copyDesktopSelection() {
+    final screen = _visibleDesktopChat;
+    if (screen == null ||
+        screen._messageFocusNode.hasFocus ||
+        screen._searchFocusNode.hasFocus) {
+      return false;
+    }
+    return screen._copySelectedMessageText();
+  }
+
   static bool startBotInVisibleChat(int chatId, String startPayload) {
     for (final screen in _open.reversed) {
-      if (screen.widget.chatId != chatId) continue;
+      if (screen._commentsMode || screen.widget.chatId != chatId) continue;
       if (!screen.mounted || !screen._isRouteCurrent) continue;
       unawaited(screen._sendBotStart(startPayload));
       return true;
@@ -332,6 +400,9 @@ class _ChatScreenState extends State<ChatScreen>
   bool _isLoading = true;
   bool _encryptionEnabled = false;
   final ValueNotifier<bool> _showAttachmentPanel = ValueNotifier(false);
+  final GlobalKey _desktopAttachmentDropKey = GlobalKey();
+  final List<DesktopAttachment> _desktopAttachments = [];
+  bool _preparingDesktopAttachments = false;
   late final StickerPanelController _stickers;
   final ValueNotifier<UploadStatus> _uploadStatus = ValueNotifier(
     const UploadStatus(),
@@ -665,9 +736,12 @@ class _ChatScreenState extends State<ChatScreen>
   final ValueNotifier<bool> _animojiHold = ValueNotifier(true);
 
   final ValueNotifier<Set<String>> _selectedIds = ValueNotifier(const {});
-  final ValueNotifier<Offset?> _textSelectionDrag = ValueNotifier(null);
-  final ValueNotifier<({String id, Offset pos})?> _textSelection =
+  final ValueNotifier<MessageTextSelectionDrag> _textSelectionDrag =
+      ValueNotifier((position: null, active: false));
+  final ValueNotifier<MessageTextSelectionRequest?> _textSelection =
       ValueNotifier(null);
+  final MessageTextSelectionController _textSelectionController =
+      MessageTextSelectionController();
   late final AnimationController _selectionAnim;
 
   bool get _selectionMode => _selectedIds.value.isNotEmpty;
@@ -694,7 +768,10 @@ class _ChatScreenState extends State<ChatScreen>
     _previewChat = widget.channelSubscribed == false;
     _chatController.chatId = widget.chatId;
     _chatController.isMounted = () => mounted;
-    if (!_commentsMode) ChatScreen._open.add(this);
+    ChatScreen._open.add(this);
+    if (supportsDesktopAttachments) {
+      setDesktopFileDropHandler(ChatScreen._handleDesktopFileDrop);
+    }
     unawaited(PushService.clearChatNotification(widget.chatId));
     if (!_commentsMode) {
       unawaited(NotificationBridge.instance.setActiveChat(widget.chatId));
@@ -1003,6 +1080,12 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _onFirstFrameRendered(Duration _) {
     if (!mounted) return;
+    if (isDesktopPlatform &&
+        _isRouteCurrent &&
+        TickerMode.valuesOf(context).enabled &&
+        _messageFocusNode.context != null) {
+      _messageFocusNode.requestFocus();
+    }
     if (widget.embedded) {
       _routeSettle.settleNow();
     } else {
@@ -1218,27 +1301,46 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _openChatInfo({ChatInfoTab? initialTab}) {
+    final pane = DesktopDetailPane.maybeOf(context, DesktopDetailKind.chatInfo);
+    if (pane != null && pane.isOpen && initialTab == null) {
+      pane.close();
+      return;
+    }
     final navigator = Navigator.of(context);
     final chatRoute = ModalRoute.of(context);
-    navigator.push(
-      MaterialPageRoute(
-        builder: (_) => ChatInfoScreen(
-          chatId: widget.chatId,
-          name: _headerName(),
-          imageUrl: _headerAvatarUrl(),
-          chatType: widget.chatType,
-          heroTag: _profileHeroTag,
-          initialTab: initialTab,
-          openedFromChat: true,
-          onJumpToMessage: (chatRoute == null || widget.embedded)
-              ? null
-              : (messageId, time) {
+    final route = MaterialPageRoute<void>(
+      builder: (_) => ChatInfoScreen(
+        chatId: widget.chatId,
+        name: _headerName(),
+        imageUrl: _headerAvatarUrl(),
+        chatType: widget.chatType,
+        heroTag: pane == null ? _profileHeroTag : null,
+        initialTab: initialTab,
+        openedFromChat: true,
+        inDesktopPane: pane != null,
+        onChatRemoved: pane == null
+            ? null
+            : () {
+                pane.close();
+                widget.onClose?.call();
+              },
+        onJumpToMessage: chatRoute == null && pane == null
+            ? null
+            : (messageId, time) {
+                if (pane != null) {
+                  pane.close();
+                } else {
                   navigator.popUntil((r) => r == chatRoute);
-                  _requestGoToMessage(messageId, time);
-                },
-        ),
+                }
+                if (mounted) _requestGoToMessage(messageId, time);
+              },
       ),
     );
+    if (pane == null) {
+      navigator.push(route);
+    } else {
+      unawaited(pane.open(route));
+    }
   }
 
   late final PhotoViewerActions _photoActions = PhotoViewerActions(
@@ -1299,6 +1401,12 @@ class _ChatScreenState extends State<ChatScreen>
   void _updateReadMarker() {
     if (_commentsMode) return;
     if (!mounted || _myId == 0 || _messages.isEmpty) return;
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+            !identical(ChatScreen._visibleDesktopChat, this))) {
+      return;
+    }
     if (_awaitingPosition || !_initialPositionDone) return;
     if (!_scrollController.hasClients) return;
     final listBox = _listKey.currentContext?.findRenderObject();
@@ -2097,6 +2205,14 @@ class _ChatScreenState extends State<ChatScreen>
         unawaited(_note.stop(cancel: true));
       }
     }
+    if (state == AppLifecycleState.resumed &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        !_commentsMode &&
+        identical(ChatScreen._visibleDesktopChat, this)) {
+      unawaited(PushService.clearChatNotification(widget.chatId));
+      _scheduleReadMarker();
+    }
     if (state != AppLifecycleState.resumed) _saveDraft();
     super.didChangeAppLifecycleState(state);
   }
@@ -2252,23 +2368,30 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     final shared = widget.initialText?.trim();
-    final draft = (shared != null && shared.isNotEmpty)
-        ? shared
-        : DraftStore.instance.get(_myId, widget.chatId);
-    if (draft == null || draft.isEmpty) return;
-    _messageController.text = draft;
+    final draft = DraftStore.instance.getDraft(_myId, widget.chatId);
+    final useSharedText = shared != null && shared.isNotEmpty;
+    final text = useSharedText ? shared : draft?.text;
+    if (text == null || text.isEmpty) return;
+    _messageController.text = text;
+    if (!useSharedText && draft != null) {
+      _messageController.setFormatRanges(draft.links);
+    }
     _messageController.selection = TextSelection.collapsed(
-      offset: draft.length,
+      offset: text.length,
     );
   }
 
   void _saveDraft() {
     if (_myId == 0 || _commentsMode) return;
+    final content = _messageController.buildContent();
     unawaited(
       DraftStore.instance.set(
         _myId,
         widget.chatId,
-        _messageController.buildContent().text,
+        content.text,
+        links: parseFormatElements(content.elements)
+            .where((range) => range.format == TextFormat.link)
+            .toList(),
       ),
     );
   }
@@ -2354,6 +2477,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _enterSelection(CachedMessage message) {
     if (message.isControl) return;
+    _exitTextSelection();
     Haptics.medium();
     if (_selectedIds.value.contains(message.id)) return;
     _selectedIds.value = {..._selectedIds.value, message.id};
@@ -2377,10 +2501,38 @@ class _ChatScreenState extends State<ChatScreen>
     _syncSelectionAnim();
   }
 
-  void _startTextSelection(CachedMessage message, Offset globalPosition) {
+  void _startTextSelection(
+    CachedMessage message,
+    Offset globalPosition,
+    MessageTextSelectionGranularity granularity,
+    RenderSelectableTextHitArea? area,
+  ) {
     if (message.isControl || message.selectableText == null) return;
-    _textSelectionDrag.value = null;
-    _textSelection.value = (id: message.id, pos: globalPosition);
+    if (area != null) {
+      _messageFocusNode.unfocus();
+      _searchFocusNode.unfocus();
+    }
+    _textSelection.value = MessageTextSelectionRequest(
+      id: message.id,
+      position: globalPosition,
+      granularity: granularity,
+      area: area,
+    );
+    _textSelectionDrag.value = (position: null, active: true);
+  }
+
+  void _updateTextSelection(String messageId, MessageTextSelectionDrag drag) {
+    if (_textSelection.value?.id == messageId) _textSelectionDrag.value = drag;
+  }
+
+  bool _copySelectedMessageText() {
+    return _textSelection.value?.area != null &&
+        !(chat?.copyDisabled ?? false) &&
+        _textSelectionController.copy();
+  }
+
+  void _exitTextSelectionRequest(MessageTextSelectionRequest request) {
+    if (identical(request, _textSelection.value)) _exitTextSelection();
   }
 
   void _exitTextSelection([String? onlyId]) {
@@ -2717,10 +2869,28 @@ class _ChatScreenState extends State<ChatScreen>
                   onSendHistory: _sendHistoryFile,
                   onCancelReply: _cancelReply,
                   onCancelForward: _cancelForward,
+                  attachmentPreview: _desktopAttachments.isEmpty
+                      ? null
+                      : DesktopAttachmentPreview(
+                          attachments: List.unmodifiable(_desktopAttachments),
+                          onRemove: (attachment) {
+                            setState(
+                              () => _desktopAttachments.remove(attachment),
+                            );
+                            _messageFocusNode.requestFocus();
+                          },
+                        ),
+                  onClipboardImage: _canComposeDesktopAttachments
+                      ? _stageDesktopClipboardImage
+                      : null,
+                  onClipboardImageError: _canComposeDesktopAttachments
+                      ? _showDesktopClipboardError
+                      : null,
                   onPickReplyChat: _commentsMode || !_crossChatReplySupported
                       ? null
                       : () => unawaited(_pickReplyChat()),
                   formatElapsed: formatVoiceElapsed,
+                  allowLinkFormatting: !_encryptionEnabled,
                   contextMenuBuilder: (ctx, state) =>
                       _formatContextMenu(_messageController, ctx, state),
                   isMuted: chat?.isMuted ?? false,
@@ -2731,7 +2901,13 @@ class _ChatScreenState extends State<ChatScreen>
                   showStickerButton: !_commentsMode,
                   showAttachButton: !_commentsMode,
                   forceSend: _commentsMode,
-                  hintText: _commentsMode ? 'Комментарий' : 'Message',
+                  hintText: _desktopAttachments.isNotEmpty
+                      ? AppLocalizations.of(
+                          context,
+                        )!.chatDesktopAttachmentCaption
+                      : _commentsMode
+                      ? 'Комментарий'
+                      : 'Message',
                 ),
               ),
               StickerPanelView(
@@ -2838,6 +3014,7 @@ class _ChatScreenState extends State<ChatScreen>
           builder: (sheetContext) => _EditMessageSheet(
             text: message.text ?? '',
             formatRanges: message.formatRanges,
+            allowLinkFormatting: !_encryptionEnabled,
             contextMenuBuilder: _formatContextMenu,
           ),
         );
@@ -2846,11 +3023,12 @@ class _ChatScreenState extends State<ChatScreen>
 
     final rawText = content.text;
     final newText = rawText.trim();
-    final elements = _trimmedElements(content.elements, rawText, newText);
+    final elements = trimFormatElements(content.elements, rawText, newText);
 
-    final oldElements = serializeFormatElements(
-      message.formatRanges.where((r) => composerFormats.contains(r.format)),
-    );
+    final original = RichMessageController(text: message.text ?? '')
+      ..setFormatRanges(message.formatRanges);
+    final oldElements = original.elementsForSend();
+    original.dispose();
     if (newText == (message.text ?? '') &&
         _sameElements(elements, oldElements)) {
       return;
@@ -3307,7 +3485,7 @@ class _ChatScreenState extends State<ChatScreen>
   void _openChatMenu(BuildContext btnContext) {
     final box = btnContext.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    final anchorRect = box.localToGlobal(Offset.zero) & box.size;
+    final anchorRect = globalBoxRect(box);
     showChatMenu(
       context: context,
       anchorRect: anchorRect,
@@ -3795,6 +3973,20 @@ class _ChatScreenState extends State<ChatScreen>
         );
       }
     }
+    final linkSelection = _encryptionEnabled ? null : controller.linkSelection;
+    if (linkSelection != null) {
+      buttonItems.add(
+        ContextMenuButtonItem(
+          label: AppLocalizations.of(context)!.composerLinkTitle,
+          onPressed: () {
+            editableState.hideToolbar();
+            unawaited(
+              editMessageLink(editableState.context, controller, linkSelection),
+            );
+          },
+        ),
+      );
+    }
     buttonItems.addAll(editableState.contextMenuButtonItems);
     return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: editableState.contextMenuAnchors,
@@ -3807,41 +3999,18 @@ class _ChatScreenState extends State<ChatScreen>
     List<Map<String, dynamic>> b,
   ) {
     if (a.length != b.length) return false;
-    String canon(List<Map<String, dynamic>> els) {
-      final copy = [...els]
-        ..sort((x, y) {
-          final t = (x['type'] as String).compareTo(y['type'] as String);
-          return t != 0 ? t : (x['from'] as int).compareTo(y['from'] as int);
-        });
-      return copy
-          .map((e) => '${e['type']}:${e['from']}:${e['length']}')
-          .join(',');
-    }
+    List<String> canon(List<Map<String, dynamic>> elements) => [
+      for (final element in elements)
+        jsonEncode([
+          element['type'],
+          element['from'],
+          element['length'],
+          element['entityId'],
+          (element['attributes'] as Map?)?['url'],
+        ]),
+    ]..sort();
 
-    return canon(a) == canon(b);
-  }
-
-  List<Map<String, dynamic>> _trimmedElements(
-    List<Map<String, dynamic>> raw,
-    String rawText,
-    String text,
-  ) {
-    if (raw.isEmpty) return const [];
-    final leading = rawText.length - rawText.trimLeft().length;
-    final result = <Map<String, dynamic>>[];
-    for (final element in raw) {
-      var from = (element['from'] as int) - leading;
-      var length = element['length'] as int;
-      if (from < 0) {
-        length += from;
-        from = 0;
-      }
-      if (from >= text.length || length <= 0) continue;
-      if (from + length > text.length) length = text.length - from;
-      if (length <= 0) continue;
-      result.add({...element, 'from': from, 'length': length});
-    }
-    return result;
+    return listEquals(canon(a), canon(b));
   }
 
   Future<String?> _encryptOutgoing(String text) async {
@@ -3876,7 +4045,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _sendMessage() async {
     if (_forwardRequest == null) {
-      await _sendTextMessage();
+      await _sendComposerContent();
       return;
     }
     if (_forwardSending || _myId == 0) return;
@@ -3884,12 +4053,15 @@ class _ChatScreenState extends State<ChatScreen>
     try {
       final forwarded = await _sendForwardRequest();
       if (!forwarded || !mounted) return;
-      if (_messageController.text.trim().isEmpty) return;
-      await _sendTextMessage();
+      await _sendComposerContent();
     } finally {
       _forwardSending = false;
     }
   }
+
+  Future<void> _sendComposerContent() => _desktopAttachments.isEmpty
+      ? _sendTextMessage()
+      : _sendDesktopAttachments();
 
   Future<void> _sendTextMessage() async {
     final content = _messageController.buildContent();
@@ -3956,7 +4128,7 @@ class _ChatScreenState extends State<ChatScreen>
 
     final elements = encrypted
         ? const <Map<String, dynamic>>[]
-        : _trimmedElements(content.elements, rawText, text);
+        : trimFormatElements(content.elements, rawText, text);
     final Map<String, dynamic>? composedPayload =
         (replyPayload == null && elements.isEmpty)
         ? null
@@ -4281,7 +4453,9 @@ class _ChatScreenState extends State<ChatScreen>
   );
 
   Future<void> _scheduleMessage() async {
-    final text = _messageController.text.trim();
+    if (_desktopAttachments.isNotEmpty) return;
+    final content = _messageController.buildContent();
+    final text = content.text.trim();
     if (text.isEmpty || _myId == 0) return;
 
     final when = await _pickScheduleTime();
@@ -4293,6 +4467,9 @@ class _ChatScreenState extends State<ChatScreen>
         widget.chatId,
         text,
         scheduledTime: when.millisecondsSinceEpoch,
+        elements: _encryptionEnabled
+            ? const []
+            : trimFormatElements(content.elements, content.text, text),
       );
       if (!mounted) return;
       _hasText.value = false;
@@ -4764,6 +4941,30 @@ class _ChatScreenState extends State<ChatScreen>
     _searchFocusNode.unfocus();
     _searchAnim.reverse();
     _search.reset();
+  }
+
+  bool _dismissDesktopLayer() {
+    final pane = DesktopDetailPane.maybeOf(context, DesktopDetailKind.chatInfo);
+    if (pane?.dismiss() == true) {
+      return true;
+    } else if (_search.searchMode.value) {
+      _closeSearch();
+    } else if (_textSelection.value != null) {
+      _exitTextSelection();
+    } else if (_selectionMode) {
+      _clearSelection();
+    } else if (_showAttachmentPanel.value) {
+      _showAttachmentPanel.value = false;
+    } else if (_stickers.showPanel.value) {
+      _stickers.hide();
+    } else if (widget.onClose case final onClose?) {
+      onClose();
+    } else {
+      final navigator = Navigator.of(context);
+      if (!navigator.canPop()) return false;
+      unawaited(navigator.maybePop());
+    }
+    return true;
   }
 
   Future<void> _navigateToInitialMessage() async {
@@ -5375,12 +5576,20 @@ class _ChatScreenState extends State<ChatScreen>
                   isHeld: _animojiHold,
                   child: underlap ? _buildUnderlapBody() : _buildColorBody(),
                 ),
-                builder: (context, body) => Scaffold(
-                  backgroundColor: cs.surface,
-                  extendBodyBehindAppBar: underlap,
-                  appBar: _buildAppBar(cs),
-                  body: body,
-                ),
+                builder: (context, body) {
+                  final chat = Scaffold(
+                    backgroundColor: cs.surface,
+                    extendBodyBehindAppBar: underlap,
+                    appBar: _buildAppBar(cs),
+                    body: body,
+                  );
+                  if (!supportsDesktopAttachments) return chat;
+                  return Listener(
+                    key: _desktopAttachmentDropKey,
+                    behavior: HitTestBehavior.opaque,
+                    child: chat,
+                  );
+                },
               ),
             ),
           ),
@@ -5807,7 +6016,10 @@ class _ChatScreenState extends State<ChatScreen>
                                     : null,
                                 textSelection: _textSelection,
                                 textSelectionDrag: _textSelectionDrag,
-                                onExitTextSelection: _exitTextSelection,
+                                textSelectionController:
+                                    _textSelectionController,
+                                onExitTextSelection: _exitTextSelectionRequest,
+                                allowCopyText: !(chat?.copyDisabled ?? false),
                                 commentsLabel: isChannelPost
                                     ? _commentsLabelFor(message.id)
                                     : null,
@@ -5831,10 +6043,21 @@ class _ChatScreenState extends State<ChatScreen>
                                     _toggleSelection(message),
                                 onEnterSelection: () =>
                                     _enterSelection(message),
-                                onStartTextSelection: (pos) =>
-                                    _startTextSelection(message, pos),
-                                onDragTextSelection: (pos) =>
-                                    _textSelectionDrag.value = pos,
+                                onStartTextSelection: (pos, granularity, area) =>
+                                    _startTextSelection(
+                                      message,
+                                      pos,
+                                      granularity,
+                                      area,
+                                    ),
+                                onDragTextSelection: (drag) =>
+                                    _updateTextSelection(message.id, drag),
+                                onExitTextSelection: _exitTextSelection,
+                                isDesktopTextSelectionActive: () =>
+                                    _textSelection.value?.id == message.id &&
+                                    _textSelection.value?.area != null,
+                                textSelectionController:
+                                    _textSelectionController,
                                 onDelete: () =>
                                     _confirmDeleteMessage(message.id, isMe),
                                 onEdit: _canEditMessage(message)
@@ -6162,7 +6385,10 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
-  CachedMessage _addOptimisticMediaMessage(MessageAttachment attachment) {
+  CachedMessage _addOptimisticMediaMessage(
+    MessageAttachment attachment, {
+    String? caption,
+  }) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final tempId = _nextTempId();
     final msg = CachedMessage(
@@ -6170,6 +6396,7 @@ class _ChatScreenState extends State<ChatScreen>
       accountId: _myId,
       chatId: widget.chatId,
       senderId: _myId,
+      text: caption,
       time: now,
       status: 'sending',
       attachments: [attachment],
@@ -6267,6 +6494,241 @@ class _ChatScreenState extends State<ChatScreen>
     await _openAttachmentSheet(scheduledTime: when.millisecondsSinceEpoch);
   }
 
+  bool get _canComposeDesktopAttachments =>
+      supportsDesktopAttachments &&
+      _myId != 0 &&
+      !_commentsMode &&
+      !_previewChat &&
+      widget.chatType != 'CHANNEL' &&
+      !_selectionMode &&
+      !_search.searchMode.value &&
+      !_voiceRec.isRecording.value &&
+      !_note.isRecording.value;
+
+  bool get _canStageDesktopAttachments =>
+      _canComposeDesktopAttachments && !_preparingDesktopAttachments;
+
+  bool _desktopAttachmentAllowed(DesktopAttachment attachment) =>
+      !_encryptionEnabled || attachment.kind == DesktopAttachmentKind.photo;
+
+  Future<bool> _stageDesktopFiles(List<String> paths) async {
+    if (paths.isEmpty) return false;
+    final knownPaths = _desktopAttachments
+        .map((item) => item.file?.path)
+        .toSet();
+    final freshPaths = paths.toSet().difference(
+      knownPaths.whereType<String>().toSet(),
+    );
+    if (freshPaths.isEmpty) return true;
+    final candidates = await DesktopAttachment.fromPaths(
+      freshPaths,
+      maxItems: DesktopAttachment.limit + 1,
+    );
+    if (!mounted ||
+        !_canStageDesktopAttachments ||
+        !identical(ChatScreen._visibleDesktopChat, this)) {
+      return false;
+    }
+    final currentPaths = _desktopAttachments
+        .map((item) => item.file?.path)
+        .toSet();
+    final allowed = candidates.where(_desktopAttachmentAllowed).toList();
+    final added = allowed
+        .where((item) => !currentPaths.contains(item.file?.path))
+        .take(DesktopAttachment.limit - _desktopAttachments.length)
+        .toList();
+    if (added.isNotEmpty) {
+      setState(() => _desktopAttachments.addAll(added));
+      _messageFocusNode.requestFocus();
+    }
+
+    final l10n = AppLocalizations.of(context)!;
+    if (candidates.length != allowed.length) {
+      showCustomNotification(context, l10n.chatDesktopAttachmentEncrypted);
+    } else if (_desktopAttachments.length == DesktopAttachment.limit &&
+        allowed.length > added.length) {
+      showCustomNotification(
+        context,
+        l10n.chatDesktopAttachmentLimit(DesktopAttachment.limit),
+      );
+    } else if (freshPaths.length != candidates.length) {
+      showCustomNotification(context, l10n.chatDesktopAttachmentReadFailed);
+    }
+    return true;
+  }
+
+  void _stageDesktopClipboardImage(Uint8List bytes) {
+    if (!_canStageDesktopAttachments ||
+        !identical(ChatScreen._visibleDesktopChat, this)) {
+      return;
+    }
+    final l10n = AppLocalizations.of(context)!;
+    if (_desktopAttachments.length >= DesktopAttachment.limit) {
+      showCustomNotification(
+        context,
+        l10n.chatDesktopAttachmentLimit(DesktopAttachment.limit),
+      );
+      return;
+    }
+    setState(
+      () => _desktopAttachments.add(
+        DesktopAttachment.clipboardImage(
+          l10n.chatDesktopAttachmentScreenshot,
+          bytes,
+        ),
+      ),
+    );
+  }
+
+  void _showDesktopClipboardError(PlatformException error) {
+    final l10n = AppLocalizations.of(context)!;
+    showCustomNotification(
+      context,
+      error.code == 'image_too_large'
+          ? l10n.chatDesktopAttachmentImageTooLarge
+          : l10n.chatDesktopAttachmentReadFailed,
+    );
+  }
+
+  Future<void> _sendDesktopAttachments() async {
+    if (!_canStageDesktopAttachments) return;
+    _preparingDesktopAttachments = true;
+    final selected = List.of(_desktopAttachments);
+    final l10n = AppLocalizations.of(context)!;
+    Directory? temporary;
+    try {
+      if (chat?.confirmBeforeSend ?? false) {
+        final confirmed = await showConfirmDialog(
+          context,
+          message: l10n.chatSendConfirmMessage,
+          confirmLabel: l10n.chatSendConfirmAction,
+        );
+        if (!confirmed) return;
+      }
+      if (!mounted || !_isRouteCurrent) return;
+      if (!selected.every(_desktopAttachmentAllowed)) {
+        showCustomNotification(context, l10n.chatDesktopAttachmentEncrypted);
+        return;
+      }
+
+      final prepared =
+          <({DesktopAttachment attachment, File file, int size})>[];
+      for (final attachment in selected) {
+        var file = attachment.file;
+        if (file == null) {
+          temporary ??= await (await getTemporaryDirectory()).createTemp(
+            'komet-clipboard-',
+          );
+          file = File('${temporary.path}/${prepared.length}.png');
+          await file.writeAsBytes(attachment.image!);
+        } else if (!await attachment.canRead()) {
+          if (mounted) {
+            showCustomNotification(
+              context,
+              l10n.chatDesktopAttachmentReadFailed,
+            );
+          }
+          return;
+        }
+        prepared.add((
+          attachment: attachment,
+          file: file,
+          size: await file.length(),
+        ));
+      }
+      if (!mounted ||
+          !_isRouteCurrent ||
+          !_canComposeDesktopAttachments ||
+          !listEquals(selected, _desktopAttachments)) {
+        return;
+      }
+      if (!selected.every(_desktopAttachmentAllowed)) {
+        showCustomNotification(context, l10n.chatDesktopAttachmentEncrypted);
+        return;
+      }
+
+      final caption = _messageController.buildContent().text.trim();
+      setState(_desktopAttachments.clear);
+      _messageController.clear();
+      if (DraftStore.instance.get(_myId, widget.chatId) != null) {
+        unawaited(DraftStore.instance.clear(_myId, widget.chatId));
+      }
+
+      final files = prepared.where(
+        (item) => item.attachment.kind == DesktopAttachmentKind.file,
+      );
+      final media = prepared.where(
+        (item) => item.attachment.kind != DesktopAttachmentKind.file,
+      );
+      final captionOnFile = selected.first.kind == DesktopAttachmentKind.file;
+      final uploads = <Future<void>>[
+        if (media.isNotEmpty)
+          _sendPhotos(
+            media
+                .map(
+                  (item) => PickedPhoto(item: GalleryItem.fromFile(item.file)),
+                )
+                .toList(),
+            captionOnFile ? '' : caption,
+            waitForUpload: true,
+          ),
+        for (final item in files)
+          _uploadAsFile(
+            source: item.file,
+            filename: item.attachment.name,
+            size: item.size,
+            caption:
+                captionOnFile &&
+                    identical(item.attachment, selected.first) &&
+                    caption.isNotEmpty
+                ? caption
+                : null,
+          ),
+      ];
+      unawaited(_finishDesktopAttachmentUploads(uploads, temporary));
+      temporary = null;
+    } on Exception {
+      if (mounted) {
+        showCustomNotification(context, l10n.chatDesktopAttachmentReadFailed);
+      }
+    } finally {
+      _preparingDesktopAttachments = false;
+      await _deleteDesktopTemporaryFiles(temporary);
+    }
+  }
+
+  Future<void> _finishDesktopAttachmentUploads(
+    List<Future<void>> uploads,
+    Directory? temporary,
+  ) async {
+    try {
+      await Future.wait(uploads);
+    } catch (error, stack) {
+      logger.w(
+        'Desktop attachment upload failed',
+        error: error,
+        stackTrace: stack,
+      );
+      if (mounted) {
+        showCustomNotification(
+          context,
+          AppLocalizations.of(context)!.chatDesktopAttachmentSendFailed,
+        );
+      }
+    } finally {
+      await _deleteDesktopTemporaryFiles(temporary);
+    }
+  }
+
+  Future<void> _deleteDesktopTemporaryFiles(Directory? directory) async {
+    if (directory == null) return;
+    try {
+      await directory.delete(recursive: true);
+    } on FileSystemException catch (error) {
+      logger.w('Desktop attachment cleanup failed', error: error);
+    }
+  }
+
   Future<void> _openAttachmentSheet({int? scheduledTime}) async {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final hadKeyboard = keyboard > 0;
@@ -6302,7 +6764,11 @@ class _ChatScreenState extends State<ChatScreen>
     if (mounted) setState(() => _keyboardReserve = 0);
   }
 
-  Future<void> _sendPhotos(List<PickedPhoto> picked, String caption) async {
+  Future<void> _sendPhotos(
+    List<PickedPhoto> picked,
+    String caption, {
+    bool waitForUpload = false,
+  }) async {
     if (_myId == 0) return;
     if (_encryptionEnabled) return _sendEncryptedPhotos(picked, caption);
     final videos = picked.where((ph) => ph.item.isVideo).toList();
@@ -6350,16 +6816,19 @@ class _ChatScreenState extends State<ChatScreen>
     Haptics.send();
     _scrollToBottom();
 
-    unawaited(
-      UploadService.instance.sendPhotos(
-        accountId: _myId,
-        chatId: widget.chatId,
-        tempId: tempId,
-        jobs: jobs,
-        caption: caption,
-        placeholder: placeholder,
-      ),
+    final uploading = UploadService.instance.sendPhotos(
+      accountId: _myId,
+      chatId: widget.chatId,
+      tempId: tempId,
+      jobs: jobs,
+      caption: caption,
+      placeholder: placeholder,
     );
+    if (waitForUpload) {
+      await uploading;
+    } else {
+      unawaited(uploading);
+    }
   }
 
   Future<void> _sendVideo(
@@ -6837,6 +7306,7 @@ class _ChatScreenState extends State<ChatScreen>
     required File source,
     required String filename,
     required int size,
+    String? caption,
     int? scheduledTime,
   }) async {
     if (_myId == 0) return;
@@ -6847,6 +7317,7 @@ class _ChatScreenState extends State<ChatScreen>
         ? null
         : _addOptimisticMediaMessage(
             FileAttachment(name: filename, size: size),
+            caption: caption,
           );
 
     final sending = UploadService.instance.sendFile(
@@ -6856,6 +7327,7 @@ class _ChatScreenState extends State<ChatScreen>
       source: source,
       filename: filename,
       size: size,
+      caption: caption,
       placeholder: placeholder,
       scheduledTime: scheduledTime,
     );
@@ -6944,6 +7416,7 @@ class _SwipeToReplyState extends State<_SwipeToReply>
               () => LeftwardDragRecognizer(debugOwner: this),
               (instance) {
                 instance
+                  ..acceptPointer = allowsMessageSwipe
                   ..onUpdate = _onDragUpdate
                   ..onEnd = _onDragEnd
                   ..onCancel = _onDragCancel;
@@ -7173,8 +7646,16 @@ class _SelectableMessageRow extends StatefulWidget {
   final bool Function() isSelectionActive;
   final VoidCallback onToggleSelection;
   final VoidCallback onEnterSelection;
-  final void Function(Offset globalPosition) onStartTextSelection;
-  final void Function(Offset? globalPosition) onDragTextSelection;
+  final void Function(
+    Offset globalPosition,
+    MessageTextSelectionGranularity granularity,
+    RenderSelectableTextHitArea? area,
+  )
+  onStartTextSelection;
+  final ValueChanged<MessageTextSelectionDrag> onDragTextSelection;
+  final VoidCallback onExitTextSelection;
+  final bool Function() isDesktopTextSelectionActive;
+  final MessageTextSelectionController textSelectionController;
   final VoidCallback onDelete;
   final VoidCallback? onEdit;
   final VoidCallback? onReply;
@@ -7201,6 +7682,9 @@ class _SelectableMessageRow extends StatefulWidget {
     required this.onEnterSelection,
     required this.onStartTextSelection,
     required this.onDragTextSelection,
+    required this.onExitTextSelection,
+    required this.isDesktopTextSelectionActive,
+    required this.textSelectionController,
     required this.onDelete,
     this.onEdit,
     this.onReply,
@@ -7226,6 +7710,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
 
   final GlobalKey _boundaryKey = GlobalKey();
   Offset? _lastTapDown;
+  bool _tapOnDesktopText = false;
   Timer? _openTimer;
 
   bool _isPinnedNow() => widget.isPinned();
@@ -7242,8 +7727,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     final renderObject = ctx.findRenderObject();
     if (renderObject is! RenderRepaintBoundary) return;
 
-    final origin = renderObject.localToGlobal(Offset.zero);
-    final rect = origin & renderObject.size;
+    final rect = globalBoxRect(renderObject);
     final rawDpr = MediaQuery.of(ctx).devicePixelRatio;
     final dpr = rawDpr > 2.0 ? 2.0 : rawDpr;
 
@@ -7324,8 +7808,12 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     final renderObject = ctx.findRenderObject();
     if (renderObject is! RenderRepaintBoundary) return;
 
-    final origin = renderObject.localToGlobal(Offset.zero);
-    final rect = origin & renderObject.size;
+    final rect = globalBoxRect(renderObject);
+    final textSelection = widget.isDesktopTextSelectionActive()
+        ? widget.textSelectionController
+        : null;
+    if (textSelection == null) widget.onExitTextSelection();
+    final selected = textSelection?.selectedText;
 
     final controller = MessageActionsController();
     showMessageActions(
@@ -7334,7 +7822,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       tapPoint: details.globalPosition,
       isMe: widget.isMe,
       messageText: widget.message.text,
-      copyText: widget.message.selectableText,
+      copyText: selected ?? widget.message.selectableText,
       controller: controller,
       style: MessageActionsStyle.list,
       interaction: MessageActionsInteraction.click,
@@ -7348,6 +7836,8 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       onReply: widget.onReply,
       onForward: widget.onForward,
       allowCopy: widget.allowCopy,
+      onSelectAllText: selected == null ? null : textSelection?.selectAll,
+      tapRegionGroup: textSelection,
       onMarkUnread: widget.onMarkUnread,
       onPin: widget.onPin,
       isPinned: _isPinnedNow(),
@@ -7356,6 +7846,10 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
   }
 
   void _handleTap() {
+    if (_tapOnDesktopText) {
+      _tapOnDesktopText = false;
+      return;
+    }
     if (widget.isSelectionActive()) {
       widget.onToggleSelection();
       return;
@@ -7378,13 +7872,13 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
 
   void _handleLongPressMove(Offset globalPosition) {
     if (!_textSelectionPress) return;
-    widget.onDragTextSelection(globalPosition);
+    widget.onDragTextSelection((position: globalPosition, active: true));
   }
 
   void _handleLongPressEnd() {
     if (!_textSelectionPress) return;
     _textSelectionPress = false;
-    widget.onDragTextSelection(null);
+    widget.onDragTextSelection((position: null, active: false));
   }
 
   void _handleLongPressStart(Offset globalPosition) {
@@ -7397,7 +7891,11 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     final hasText = widget.message.selectableText != null;
     if (selected && hasText && !widget.message.isControl) {
       _textSelectionPress = true;
-      widget.onStartTextSelection(globalPosition);
+      widget.onStartTextSelection(
+        globalPosition,
+        MessageTextSelectionGranularity.word,
+        null,
+      );
     } else {
       widget.onToggleSelection();
     }
@@ -7440,16 +7938,18 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
             final isSelected = selected.contains(widget.message.id);
             final active = selected.isNotEmpty;
 
-            return GestureDetector(
+            final pressable = GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTapDown: (d) => _lastTapDown = d.globalPosition,
-              onTap: _handleTap,
+              supportedDevices: const {
+                ui.PointerDeviceKind.touch,
+                ui.PointerDeviceKind.stylus,
+                ui.PointerDeviceKind.invertedStylus,
+              },
               onLongPressStart: (d) => _handleLongPressStart(d.globalPosition),
               onLongPressMoveUpdate: (d) =>
                   _handleLongPressMove(d.globalPosition),
               onLongPressEnd: (_) => _handleLongPressEnd(),
               onLongPressCancel: _handleLongPressEnd,
-              onSecondaryTapDown: active ? null : _onSecondaryTapDown,
               child: ColoredBox(
                 color: isSelected
                     ? cs.primary.withValues(alpha: 0.10)
@@ -7477,6 +7977,36 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
                       ),
                   ],
                 ),
+              ),
+            );
+            return DesktopMessageTextGesture(
+              enabled: () => !widget.isSelectionActive(),
+              onStart: (event, area, granularity) {
+                _openTimer?.cancel();
+                _openTimer = null;
+                widget.onStartTextSelection(event.position, granularity, area);
+              },
+              onUpdate: widget.onDragTextSelection,
+              onTextTap: widget.onExitTextSelection,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (details) {
+                  _lastTapDown = details.globalPosition;
+                  _tapOnDesktopText =
+                      isDesktopMessagePointer(details.kind) &&
+                      selectableMessageTextAt(
+                        details.globalPosition,
+                        View.of(context).viewId,
+                      ) != null;
+                  if (_tapOnDesktopText) {
+                    _openTimer?.cancel();
+                    _openTimer = null;
+                  }
+                },
+                onTap: _handleTap,
+                onTapCancel: () => _tapOnDesktopText = false,
+                onSecondaryTapDown: active ? null : _onSecondaryTapDown,
+                child: pressable,
               ),
             );
           },
@@ -7638,6 +8168,7 @@ class _ChatMessageListState extends State<_ChatMessageList> {
 class _EditMessageSheet extends StatefulWidget {
   final String text;
   final Iterable<FormatRange> formatRanges;
+  final bool allowLinkFormatting;
   final Widget Function(
     RichMessageController controller,
     BuildContext context,
@@ -7648,6 +8179,7 @@ class _EditMessageSheet extends StatefulWidget {
   const _EditMessageSheet({
     required this.text,
     required this.formatRanges,
+    required this.allowLinkFormatting,
     required this.contextMenuBuilder,
   });
 
@@ -7695,22 +8227,26 @@ class _EditMessageSheetState extends State<_EditMessageSheet> {
             ),
           ),
           const SizedBox(height: 16),
-          TextField(
+          MessageLinkShortcuts(
             controller: _controller,
-            autofocus: true,
-            minLines: 1,
-            maxLines: 6,
-            textCapitalization: TextCapitalization.sentences,
-            style: TextStyle(color: cs.onSurface),
-            contextMenuBuilder: (ctx, state) =>
-                widget.contextMenuBuilder(_controller, ctx, state),
-            decoration: InputDecoration(
-              hintText: 'Текст сообщения',
-              filled: true,
-              fillColor: cs.surfaceContainerHighest,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
+            enabled: widget.allowLinkFormatting,
+            child: TextField(
+              controller: _controller,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 6,
+              textCapitalization: TextCapitalization.sentences,
+              style: TextStyle(color: cs.onSurface),
+              contextMenuBuilder: (ctx, state) =>
+                  widget.contextMenuBuilder(_controller, ctx, state),
+              decoration: InputDecoration(
+                hintText: 'Текст сообщения',
+                filled: true,
+                fillColor: cs.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
               ),
             ),
           ),

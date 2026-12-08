@@ -17,7 +17,9 @@ import 'package:komet/frontend/screens/chats/chat/voice_record_controller.dart';
 import 'package:komet/frontend/widgets/composer_morph_icon.dart';
 import 'package:komet/frontend/widgets/glossy_pill.dart';
 import 'package:komet/frontend/widgets/liquid_glass.dart';
+import 'package:komet/frontend/widgets/message_link_editor.dart';
 import 'package:komet/frontend/widgets/rich_message_controller.dart';
+import '../desktop_attachments.dart';
 
 class ComposerInputBar extends StatelessWidget {
   const ComposerInputBar({
@@ -46,8 +48,12 @@ class ComposerInputBar extends StatelessWidget {
     required this.onCancelReply,
     required this.onCancelForward,
     this.onPickReplyChat,
+    this.attachmentPreview,
+    this.onClipboardImage,
+    this.onClipboardImageError,
     required this.formatElapsed,
     required this.contextMenuBuilder,
+    this.allowLinkFormatting = true,
     required this.isMuted,
     required this.onToggleMute,
     this.channelSubscribed = true,
@@ -85,8 +91,12 @@ class ComposerInputBar extends StatelessWidget {
   final VoidCallback onCancelReply;
   final VoidCallback onCancelForward;
   final VoidCallback? onPickReplyChat;
+  final Widget? attachmentPreview;
+  final ValueChanged<Uint8List>? onClipboardImage;
+  final ValueChanged<PlatformException>? onClipboardImageError;
   final String Function(int ms) formatElapsed;
   final Widget Function(BuildContext, EditableTextState) contextMenuBuilder;
+  final bool allowLinkFormatting;
   final bool isMuted;
   final VoidCallback onToggleMute;
   final bool channelSubscribed;
@@ -98,6 +108,8 @@ class ComposerInputBar extends StatelessWidget {
   final String hintText;
   final bool bottomSafe;
   final bool vignette;
+
+  bool get _hasAttachments => attachmentPreview != null;
 
   @override
   Widget build(BuildContext context) {
@@ -196,6 +208,7 @@ class ComposerInputBar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _messagePreview(cs, forwards),
+          ?attachmentPreview,
           Padding(
             padding: EdgeInsets.symmetric(
               horizontal: _barSideInset,
@@ -278,6 +291,7 @@ class ComposerInputBar extends StatelessWidget {
                                                   .instance
                                                   .isShiftPressed) {
                                             if (hasText.value ||
+                                                _hasAttachments ||
                                                 hasForward ||
                                                 forceSend) {
                                               onSendText();
@@ -286,33 +300,40 @@ class ComposerInputBar extends StatelessWidget {
                                           }
                                           return KeyEventResult.ignored;
                                         },
-                                        child: TextField(
+                                        child: MessageLinkShortcuts(
                                           controller: messageController,
-                                          focusNode: messageFocusNode,
-                                          style: TextStyle(
-                                            color: cs.onSurface,
-                                            fontSize: 16,
-                                          ),
-                                          maxLines: null,
-                                          keyboardType: TextInputType.multiline,
-                                          textCapitalization:
-                                              TextCapitalization.sentences,
-                                          textAlignVertical:
-                                              TextAlignVertical.center,
-                                          contextMenuBuilder:
-                                              contextMenuBuilder,
-                                          decoration: InputDecoration(
-                                            hintText: hintText,
-                                            hintStyle: TextStyle(
-                                              color: cs.onSurfaceVariant,
-                                              fontSize: 16,
-                                            ),
-                                            border: InputBorder.none,
-                                            isDense: true,
-                                            contentPadding:
-                                                const EdgeInsets.symmetric(
-                                                  vertical: 10,
+                                          enabled: allowLinkFormatting,
+                                          child: _withImagePaste(
+                                            TextField(
+                                              controller: messageController,
+                                              focusNode: messageFocusNode,
+                                              style: TextStyle(
+                                                color: cs.onSurface,
+                                                fontSize: 16,
+                                              ),
+                                              maxLines: null,
+                                              keyboardType:
+                                                  TextInputType.multiline,
+                                              textCapitalization:
+                                                  TextCapitalization.sentences,
+                                              textAlignVertical:
+                                                  TextAlignVertical.center,
+                                              contextMenuBuilder:
+                                                  contextMenuBuilder,
+                                              decoration: InputDecoration(
+                                                hintText: hintText,
+                                                hintStyle: TextStyle(
+                                                  color: cs.onSurfaceVariant,
+                                                  fontSize: 16,
                                                 ),
+                                                border: InputBorder.none,
+                                                isDense: true,
+                                                contentPadding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 10,
+                                                    ),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -452,6 +473,7 @@ class ComposerInputBar extends StatelessWidget {
                                                   : voiceLocked;
                                               final sendMode =
                                                   hasText ||
+                                                  _hasAttachments ||
                                                   hasForward ||
                                                   locked ||
                                                   forceSend;
@@ -465,6 +487,7 @@ class ComposerInputBar extends StatelessWidget {
                                                     : cs.surfaceContainerHighest,
                                                 onTap:
                                                     (hasText ||
+                                                        _hasAttachments ||
                                                         hasForward ||
                                                         forceSend)
                                                     ? onSendText
@@ -479,6 +502,7 @@ class ComposerInputBar extends StatelessWidget {
                                                     : null,
                                                 onLongPress:
                                                     (hasText &&
+                                                        !_hasAttachments &&
                                                         !forceSend &&
                                                         !hasForward)
                                                     ? onScheduleMessage
@@ -559,6 +583,13 @@ class ComposerInputBar extends StatelessWidget {
     );
 
     return _barSurface(cs, bar);
+  }
+
+  Widget _withImagePaste(Widget field) {
+    final onImage = onClipboardImage;
+    final onError = onClipboardImageError;
+    if (onImage == null || onError == null) return field;
+    return DesktopImagePaste(onImage: onImage, onError: onError, child: field);
   }
 
   bool get _flat => !ComposerChrome.isGlossy(style);

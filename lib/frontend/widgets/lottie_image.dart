@@ -355,31 +355,32 @@ class _LottiePlayerState extends State<LottiePlayer>
   @override
   Widget build(BuildContext context) {
     if (!_native) return _nativeFallback();
+    final size = widget.size;
+    if (size != null) return _buildNativeFrame(size);
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final box =
-            widget.size ??
-            (constraints.hasBoundedWidth
-                ? constraints.biggest.shortestSide
-                : 96.0);
-        _ensure(box);
-        final clip = _clip;
-        if (clip == null ||
-            clip.ready.value == 0 ||
-            (_isScrolling && !_showedFrames)) {
-          return _staticFallback(box);
-        }
-        _showedFrames = true;
-        return ValueListenableBuilder<int>(
-          valueListenable: _frameIndex,
-          builder: (_, index, _) => RawImage(
-            image: clip.frameAt(index),
-            width: box,
-            height: box,
-            fit: BoxFit.contain,
-          ),
-        );
-      },
+      builder: (_, constraints) => _buildNativeFrame(
+        constraints.hasBoundedWidth ? constraints.biggest.shortestSide : 96.0,
+      ),
+    );
+  }
+
+  Widget _buildNativeFrame(double box) {
+    _ensure(box);
+    final clip = _clip;
+    if (clip == null ||
+        clip.ready.value == 0 ||
+        (_isScrolling && !_showedFrames)) {
+      return _staticFallback(box);
+    }
+    _showedFrames = true;
+    return ValueListenableBuilder<int>(
+      valueListenable: _frameIndex,
+      builder: (_, index, _) => RawImage(
+        image: clip.frameAt(index),
+        width: box,
+        height: box,
+        fit: BoxFit.contain,
+      ),
     );
   }
 

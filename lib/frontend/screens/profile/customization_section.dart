@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../core/utils/haptics.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/glossy_pill.dart';
 import '../../widgets/settings_card.dart';
 import 'app_icon_screen.dart';
@@ -73,7 +74,7 @@ class _CustomizationSectionState extends State<CustomizationSection> {
 
   void _open(_CustomizationCategory category) {
     Haptics.tap();
-    Navigator.push(context, MaterialPageRoute(builder: category.builder));
+    openSettingsSection<void>(context, category.builder);
   }
 
   @override

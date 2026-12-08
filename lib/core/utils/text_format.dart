@@ -110,6 +110,25 @@ List<Map<String, dynamic>> serializeFormatElements(
   Iterable<FormatRange> ranges,
 ) => [for (final range in ranges) range.toServer()];
 
+List<Map<String, dynamic>> trimFormatElements(
+  List<Map<String, dynamic>> raw,
+  String rawText,
+  String text,
+) {
+  if (raw.isEmpty) return const [];
+  final leading = rawText.length - rawText.trimLeft().length;
+  final result = <Map<String, dynamic>>[];
+  for (final element in raw) {
+    final start = (element['from'] as int) - leading;
+    final end = start + (element['length'] as int);
+    final from = start.clamp(0, text.length);
+    final to = end.clamp(0, text.length);
+    if (to <= from) continue;
+    result.add({...element, 'from': from, 'length': to - from});
+  }
+  return result;
+}
+
 List<String>? animojiOnlyLottieUrls(
   String? text,
   List<FormatRange> ranges, {

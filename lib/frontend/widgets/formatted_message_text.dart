@@ -11,6 +11,7 @@ import '../../core/utils/text_format.dart';
 import '../screens/contacts/open_contact_profile.dart';
 import 'link_text.dart';
 import 'lottie_image.dart';
+import 'message_link_copy_button.dart';
 import 'text_entity_actions.dart';
 
 Color mentionTextColor(ColorScheme cs) => cs.primary;
@@ -25,6 +26,7 @@ class FormattedMessageText extends StatefulWidget {
   final TextEntityMode entityMode;
   final int? maxLines;
   final TextOverflow? overflow;
+  final bool showLinkCopyButtons;
 
   const FormattedMessageText({
     super.key,
@@ -35,6 +37,7 @@ class FormattedMessageText extends StatefulWidget {
     this.entityMode = TextEntityMode.menu,
     this.maxLines,
     this.overflow,
+    this.showLinkCopyButtons = false,
   });
 
   static bool isFormatted(String? text, List<FormatRange> ranges) =>
@@ -131,17 +134,21 @@ class _FormattedMessageTextState extends State<FormattedMessageText> {
 
   List<FormatRange> _withAutoLinks() {
     final ranges = List<FormatRange>.from(widget.ranges);
-    final hasExplicitLink = ranges.any((r) => r.format == TextFormat.link);
-    if (hasExplicitLink) return ranges;
+    final explicitLinks = ranges
+        .where((r) => r.format == TextFormat.link)
+        .toList();
     for (final match in linkPattern.allMatches(widget.text)) {
-      final raw = match.group(0)!;
-      final target = linkTarget(raw);
+      final raw = trimAutoLink(match.group(0)!);
+      final end = match.start + raw.length;
+      if (explicitLinks.any((r) => r.start < end && r.end > match.start)) {
+        continue;
+      }
       ranges.add(
         FormatRange(
           format: TextFormat.link,
           start: match.start,
-          length: match.end - match.start,
-          attributes: {'url': target},
+          length: raw.length,
+          attributes: {'url': linkTarget(raw)},
         ),
       );
     }
@@ -245,6 +252,15 @@ class _FormattedMessageTextState extends State<FormattedMessageText> {
   Widget build(BuildContext context) {
     _disposeRecognizers();
     final ranges = _withAutoLinks();
+    final copyLinksByEnd = <int, String>{
+      if (widget.showLinkCopyButtons)
+        for (final range in ranges)
+          if (range case FormatRange(
+            format: TextFormat.link,
+            url: final String url,
+          ))
+            range.end.clamp(0, widget.text.length): url,
+    };
     final entities = detectTextEntities(
       widget.text,
       skip: _claimedRanges(ranges),
@@ -347,12 +363,21 @@ class _FormattedMessageTextState extends State<FormattedMessageText> {
           TextSpan(
             text: content,
             style: style,
+            mouseCursor: SystemMouseCursors.click,
             recognizer: _track(
               TapGestureRecognizer()
                 ..onTap = () => openExternalUrl(context, url),
             ),
           ),
         );
+        if (url.isNotEmpty && copyLinksByEnd[segment.end] == url) {
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: MessageLinkCopyButton(url: url, color: baseColor),
+            ),
+          );
+        }
         continue;
       }
 

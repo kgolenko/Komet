@@ -19,6 +19,7 @@ import '../../../main.dart';
 import '../../widgets/animated_slash_icon.dart';
 import '../../widgets/avatar_history_screen.dart';
 import '../../widgets/connection_status.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/info_action_sheet.dart';
 import '../../widgets/komet_avatar.dart';
 import '../../widgets/profile_header_scroll.dart';
@@ -260,10 +261,7 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
       seenKey: 'cloud_storage_intro_seen',
     );
     if (!ok || !context.mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const CloudStorageScreen()),
-    );
+    await openSettingsSection<void>(context, (_) => const CloudStorageScreen());
   }
 
   Future<void> _confirmLogout() async {
@@ -441,11 +439,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                                 icon: Symbols.info,
                                 label: 'Info',
                                 onTap: () {
-                                  Navigator.push(
+                                  openSettingsSection<void>(
                                     context,
-                                    MaterialPageRoute(
-                                      builder: (context) => const InfoScreen(),
-                                    ),
+                                    (_) => const InfoScreen(),
                                   );
                                 },
                               ),
@@ -471,12 +467,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                           icon: Symbols.notifications_active,
                           label: 'Уведомления',
                           onTap: () {
-                            Navigator.push(
+                            openSettingsSection<void>(
                               context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const NotificationsScreen(),
-                              ),
+                              (_) => const NotificationsScreen(),
                             );
                           },
                         ),
@@ -507,11 +500,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                           icon: Symbols.shield_lock,
                           label: AppLocalizations.of(context)!.profileMenuSpoof,
                           onTap: () {
-                            Navigator.push(
+                            openSettingsSection<void>(
                               context,
-                              MaterialPageRoute(
-                                builder: (context) => const SpoofScreen(),
-                              ),
+                              (_) => const SpoofScreen(),
                             );
                           },
                         ),
@@ -519,13 +510,11 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                           icon: Symbols.lock,
                           label: 'Безопасность',
                           onTap: () {
-                            Navigator.push(
+                            openSettingsSection<void>(
                               context,
-                              MaterialPageRoute(
-                                settings: const RouteSettings(
-                                  name: 'SecurityScreen',
-                                ),
-                                builder: (context) => const SecurityScreen(),
+                              (_) => const SecurityScreen(),
+                              settings: const RouteSettings(
+                                name: 'SecurityScreen',
                               ),
                             );
                           },
@@ -534,11 +523,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                           icon: Symbols.devices,
                           label: 'Устройства',
                           onTap: () {
-                            Navigator.push(
+                            openSettingsSection<void>(
                               context,
-                              MaterialPageRoute(
-                                builder: (context) => const DevicesScreen(),
-                              ),
+                              (_) => const DevicesScreen(),
                             );
                           },
                         ),
@@ -582,12 +569,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                                     icon: Symbols.construction,
                                     label: 'Для разработчиков',
                                     onTap: () {
-                                      Navigator.push(
+                                      openSettingsSection<void>(
                                         context,
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              const DebugMenuScreen(),
-                                        ),
+                                        (_) => const DebugMenuScreen(),
                                       );
                                     },
                                   ),
@@ -624,12 +608,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                           ),
                           label: 'Komet',
                           onTap: () {
-                            Navigator.push(
+                            openSettingsSection<void>(
                               context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const KometSettingsScreen(),
-                              ),
+                              (_) => const KometSettingsScreen(),
                             );
                           },
                         ),
@@ -808,11 +789,9 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                         weight: 400,
                       ),
                       onPressed: () {
-                        Navigator.push(
+                        openSettingsSection<void>(
                           context,
-                          MaterialPageRoute(
-                            builder: (context) => const EditProfileScreen(),
-                          ),
+                          (_) => const EditProfileScreen(),
                         );
                       },
                     ),

@@ -13,10 +13,16 @@ class DirectionalDragRecognizer extends HorizontalDragGestureRecognizer {
   final double direction;
   final double minAcceptDistance;
   final double? minAcceptVelocity;
+  bool Function(PointerDownEvent event)? acceptPointer;
 
   final Map<int, Offset> _initialPositions = {};
   final Map<int, VelocityTracker> _velocityTrackers = {};
   final Map<int, double> _currentDeltaX = {};
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      super.isPointerAllowed(event) &&
+      (event is! PointerDownEvent || (acceptPointer?.call(event) ?? true));
 
   @override
   void addAllowedPointer(PointerDownEvent event) {

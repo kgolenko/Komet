@@ -95,8 +95,10 @@ class ChatInfoScreen extends StatefulWidget {
   final ChatInfoTab? initialTab;
   final Object? heroTag;
   final bool openedFromChat;
+  final bool inDesktopPane;
 
   final void Function(String messageId, int time)? onJumpToMessage;
+  final VoidCallback? onChatRemoved;
 
   const ChatInfoScreen({
     super.key,
@@ -108,7 +110,9 @@ class ChatInfoScreen extends StatefulWidget {
     this.initialTab,
     this.heroTag,
     this.openedFromChat = false,
+    this.inDesktopPane = false,
     this.onJumpToMessage,
+    this.onChatRemoved,
   });
 
   @override
@@ -846,7 +850,15 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
                 child: Row(
                   children: [
                     IconButton(
-                      icon: Icon(Symbols.arrow_back, color: iconColor),
+                      icon: Icon(
+                        widget.inDesktopPane
+                            ? Symbols.close
+                            : Symbols.arrow_back,
+                        color: iconColor,
+                      ),
+                      tooltip: widget.inDesktopPane
+                          ? MaterialLocalizations.of(context).closeButtonTooltip
+                          : MaterialLocalizations.of(context).backButtonTooltip,
                       onPressed: () => Navigator.pop(context),
                     ),
                     Expanded(
@@ -1584,7 +1596,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
     );
     if (!mounted || !choice.confirmed) return;
 
-    final navigator = Navigator.of(context);
+    final navigator = Navigator.of(
+      context,
+      rootNavigator: widget.inDesktopPane,
+    );
     final avatarUrl = widget.imageUrl.isNotEmpty ? widget.imageUrl : null;
     final active = CallController.instance.activeSession;
     if (active != null) {
@@ -1640,7 +1655,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       showCustomNotification(context, l10n.chatInfoLeaveFailed);
       return;
     }
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    _closeRemovedChat();
   }
 
   Future<void> _clearHistory() async {
@@ -1688,7 +1703,16 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       showCustomNotification(context, error);
       return;
     }
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    _closeRemovedChat();
+  }
+
+  void _closeRemovedChat() {
+    final onChatRemoved = widget.onChatRemoved;
+    if (onChatRemoved != null) {
+      onChatRemoved();
+    } else {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   Future<void> _toggleBlock() async {
@@ -2190,15 +2214,16 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       jumpInParent(messageId, time);
       return;
     }
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
-        chatId: _mediaChatId,
-        name: widget.name,
-        imageUrl: widget.imageUrl,
-        chatType: widget.chatType,
-        initialMessageId: messageId,
-        initialMessageTime: time,
+    Navigator.of(context, rootNavigator: widget.inDesktopPane).push(
+      SwipeRoute<void>(
+        builder: (_) => ChatScreen(
+          chatId: _mediaChatId,
+          name: widget.name,
+          imageUrl: widget.imageUrl,
+          chatType: widget.chatType,
+          initialMessageId: messageId,
+          initialMessageTime: time,
+        ),
       ),
     );
   }

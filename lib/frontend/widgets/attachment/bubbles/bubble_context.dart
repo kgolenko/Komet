@@ -94,6 +94,7 @@ class BubbleContext {
   final BubblePresentation? presentation;
   final bool metaInFooter;
   final Widget Function(Widget)? selectable;
+  final bool showLinkCopyButtons;
 
   BubbleContext({
     required this.context,
@@ -119,6 +120,7 @@ class BubbleContext {
     this.presentation,
     this.metaInFooter = false,
     this.selectable,
+    this.showLinkCopyButtons = false,
   }) : dim = text.withValues(alpha: 0.7);
 
   String? get contentText =>
@@ -155,6 +157,7 @@ class BubbleContext {
     presentation: value,
     metaInFooter: metaInFooter,
     selectable: selectable,
+    showLinkCopyButtons: showLinkCopyButtons,
   );
 
   String get clockText {
@@ -181,6 +184,7 @@ class BubbleContext {
         text: captionText!,
         ranges: ranges,
         style: style,
+        showLinkCopyButtons: showLinkCopyButtons,
       );
     } else {
       body = Text(captionText ?? '', style: style);

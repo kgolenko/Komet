@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class TokenStorage {
   static const _tokenPrefix = 'auth_token_';
   static const _activeAccountKey = 'active_account_id';
+  static final _activeAccountChanges = StreamController<void>.broadcast();
+
+  static Stream<void> get activeAccountChanges => _activeAccountChanges.stream;
 
   static const _secure = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -75,11 +80,13 @@ class TokenStorage {
   static Future<void> setActiveAccount(int accountId) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_activeAccountKey, accountId.toString());
+    _activeAccountChanges.add(null);
   }
 
   static Future<void> clearActiveAccount() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_activeAccountKey);
+    _activeAccountChanges.add(null);
   }
 
   static Future<int?> getActiveAccountId() async {
@@ -98,8 +105,7 @@ class TokenStorage {
     await deleteToken(accountId);
     final activeId = await getActiveAccountId();
     if (activeId == accountId) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_activeAccountKey);
+      await clearActiveAccount();
     }
   }
 }

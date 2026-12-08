@@ -26,6 +26,7 @@ import 'animated_slash_icon.dart';
 import 'chat_menu_overlay.dart';
 import 'custom_notification.dart';
 import 'liquid_glass.dart';
+import 'overlay_coordinates.dart';
 import 'small_spinner.dart';
 
 class PhotoViewerActions {
@@ -624,7 +625,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
 
     showChatMenu(
       context: context,
-      anchorRect: box.localToGlobal(Offset.zero) & box.size,
+      anchorRect: globalBoxRect(box),
       items: [
         if (actions?.goToMessage != null)
           ChatMenuItem(
@@ -680,6 +681,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(1),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(-1),
+          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+              () => Navigator.of(context).maybePop(),
         },
         child: Focus(
           autofocus: true,

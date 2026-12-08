@@ -13,6 +13,7 @@ import '../../../core/utils/haptics.dart';
 import '../../../main.dart' show storiesModule;
 import '../../../models/story.dart';
 import '../../widgets/komet_avatar.dart';
+import '../../widgets/overlay_coordinates.dart';
 import '../../widgets/small_spinner.dart';
 import 'story_owner_info.dart';
 import '../../../core/config/app_frost.dart';
@@ -36,7 +37,12 @@ Future<void> openStoryViewer(
   Map<int, StoryOwnerInfo> ownerOverrides = const {},
   Offset? origin,
 }) {
-  return Navigator.of(context).push(
+  final navigator = Navigator.of(context);
+  final overlay = navigator.overlay;
+  final localOrigin = origin == null || overlay == null
+      ? null
+      : overlayLocalPoint(overlay, origin);
+  return navigator.push(
     PageRouteBuilder(
       opaque: false,
       transitionDuration: const Duration(milliseconds: 420),
@@ -56,10 +62,10 @@ Future<void> openStoryViewer(
                 animation.status == AnimationStatus.dismissed;
             // Круговое раскрытие — только на открытии; закрытие всегда
             // мягким fade + scale (круг «схлопыванием» резал кадр).
-            if (origin != null && !closing) {
+            if (localOrigin != null && !closing) {
               final f = Curves.easeOutCubic.transform(animation.value);
               return ClipPath(
-                clipper: _CircleRevealClipper(center: origin, fraction: f),
+                clipper: _CircleRevealClipper(center: localOrigin, fraction: f),
                 child: child,
               );
             }

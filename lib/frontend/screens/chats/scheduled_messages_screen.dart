@@ -11,10 +11,13 @@ import '../../../models/attachment.dart';
 import '../../../core/protocol/packet.dart';
 import '../../../core/utils/format.dart';
 import '../../../core/utils/haptics.dart';
+import '../../../core/utils/text_format.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../main.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/custom_notification.dart';
+import '../../widgets/message_link_editor.dart';
+import '../../widgets/rich_message_controller.dart';
 import '../../widgets/schedule_time_picker.dart';
 import '../../widgets/sheet_helpers.dart';
 import '../../widgets/small_spinner.dart';
@@ -89,7 +92,8 @@ class _ScheduledMessagesScreenState extends State<ScheduledMessagesScreen>
 
   Future<void> _edit(CachedMessage msg) async {
     final l10n = AppLocalizations.of(context)!;
-    final controller = TextEditingController(text: msg.text ?? '');
+    final controller = RichMessageController(text: msg.text ?? '')
+      ..setFormatRanges(msg.formatRanges);
     var when = DateTime.fromMillisecondsSinceEpoch(
       msg.delayedTimeToFire ?? msg.time,
     );
@@ -122,19 +126,22 @@ class _ScheduledMessagesScreenState extends State<ScheduledMessagesScreen>
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
+              MessageLinkShortcuts(
                 controller: controller,
-                autofocus: true,
-                minLines: 1,
-                maxLines: 5,
-                style: TextStyle(color: cs.onSurface),
-                decoration: InputDecoration(
-                  hintText: l10n.scheduledMessageTextHint,
-                  filled: true,
-                  fillColor: cs.surfaceContainerHighest,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
+                child: TextField(
+                  controller: controller,
+                  autofocus: true,
+                  minLines: 1,
+                  maxLines: 5,
+                  style: TextStyle(color: cs.onSurface),
+                  decoration: InputDecoration(
+                    hintText: l10n.scheduledMessageTextHint,
+                    filled: true,
+                    fillColor: cs.surfaceContainerHighest,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
                   ),
                 ),
               ),
@@ -189,11 +196,14 @@ class _ScheduledMessagesScreenState extends State<ScheduledMessagesScreen>
       return;
     }
 
+    final content = controller.buildContent();
+    final text = content.text.trim();
     final ok = await messagesModule.editScheduledMessage(
       widget.chatId,
       msg.id,
-      text: controller.text.trim(),
+      text: text,
       timeToFire: when.millisecondsSinceEpoch,
+      elements: trimFormatElements(content.elements, content.text, text),
     );
     controller.dispose();
     if (!mounted) return;

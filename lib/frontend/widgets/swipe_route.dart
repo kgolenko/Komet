@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 
+import 'desktop_message_text_gesture.dart';
 import 'directional_drag_recognizer.dart';
 
 class SwipeRoute<T> extends PageRoute<T> {
@@ -163,6 +164,7 @@ class _SwipeBackGestureDetectorState<T>
               () => RightwardDragRecognizer(debugOwner: this),
               (instance) {
                 instance
+                  ..acceptPointer = allowsMessageSwipe
                   ..onStart = _handleStart
                   ..onUpdate = _handleUpdate
                   ..onEnd = _handleEnd

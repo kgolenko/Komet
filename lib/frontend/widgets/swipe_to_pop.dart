@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'desktop_message_text_gesture.dart';
 import 'directional_drag_recognizer.dart';
 
 class SwipeToPop extends StatefulWidget {
@@ -107,6 +108,7 @@ class _SwipeToPopState extends State<SwipeToPop>
                   () => RightwardDragRecognizer(debugOwner: this),
                   (instance) {
                     instance
+                      ..acceptPointer = allowsMessageSwipe
                       ..onStart = _onDragStart
                       ..onUpdate = _onDragUpdate
                       ..onEnd = _onDragEnd

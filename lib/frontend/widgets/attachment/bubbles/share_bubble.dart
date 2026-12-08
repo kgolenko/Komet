@@ -125,6 +125,7 @@ class ShareBubble extends StatelessWidget {
                   child: FormattedMessageText(
                     text: text!,
                     ranges: ctx.contentFormatRanges,
+                    showLinkCopyButtons: ctx.showLinkCopyButtons,
                     style: TextStyle(
                       color: ctx.text,
                       fontSize: 16,

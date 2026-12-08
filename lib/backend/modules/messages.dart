@@ -1207,6 +1207,7 @@ class MessagesModule {
     String messageId, {
     required String text,
     required int timeToFire,
+    List<Map<String, dynamic>> elements = const [],
   }) async {
     final id = int.tryParse(messageId);
     if (id == null) return false;
@@ -1214,7 +1215,7 @@ class MessagesModule {
     final payload = {
       'messageId': id,
       'chatId': chatId,
-      'elements': <dynamic>[],
+      'elements': elements,
       'text': text,
       'delayedAttributes': {'timeToFire': timeToFire, 'notifySender': true},
     };
@@ -1467,6 +1468,7 @@ class MessagesModule {
     int chatId,
     int fileId, {
     String? token,
+    String? caption,
     bool notify = true,
     int? scheduledTime,
     int maxAttempts = 20,
@@ -1484,6 +1486,7 @@ class MessagesModule {
           {'_type': 'FILE', 'fileId': fileId},
       ],
     };
+    if (caption != null && caption.isNotEmpty) message['text'] = caption;
     if (scheduledTime != null) {
       message['delayedAttributes'] = {
         'timeToFire': scheduledTime,

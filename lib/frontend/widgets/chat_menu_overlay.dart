@@ -5,6 +5,8 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/utils/haptics.dart';
 import 'animated_overlay_popup.dart';
+import 'desktop_shortcuts.dart';
+import 'overlay_coordinates.dart';
 
 class ChatMenuItem {
   final IconData icon;
@@ -33,10 +35,11 @@ void showChatMenu({
   bool compact = false,
 }) {
   final overlay = Overlay.of(context, rootOverlay: true);
+  final localAnchor = overlayLocalRect(overlay, anchorRect);
   late OverlayEntry entry;
   entry = OverlayEntry(
     builder: (ctx) => _ChatMenuLayer(
-      anchorRect: anchorRect,
+      anchorRect: localAnchor,
       items: items,
       header: header,
       footer: footer,
@@ -150,7 +153,7 @@ class _ChatMenuLayerState extends State<_ChatMenuLayer>
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final safeArea = MediaQuery.paddingOf(context);
-    return AnimatedBuilder(
+    final content = AnimatedBuilder(
       animation: overlayAnimation,
       builder: (ctx, child) {
         final t = overlayAnimation.value.clamp(0.0, 1.0);
@@ -231,6 +234,7 @@ class _ChatMenuLayerState extends State<_ChatMenuLayer>
         ),
       ),
     );
+    return DesktopEscapeScope(onDismiss: closeOverlay, child: content);
   }
 }
 

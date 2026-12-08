@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,55 @@ import 'package:flutter/services.dart';
 import '../../core/utils/haptics.dart';
 import '../../l10n/app_localizations.dart';
 import 'custom_notification.dart';
+import 'message_link_copy_button.dart';
+import 'overlay_coordinates.dart';
+
+bool isDesktopMessagePointer(PointerDeviceKind? kind) =>
+    kind == PointerDeviceKind.mouse || kind == PointerDeviceKind.trackpad;
+
+enum MessageTextSelectionGranularity { character, word, paragraph }
+
+typedef MessageTextSelectionDrag = ({Offset? position, bool active});
+
+class MessageTextSelectionRequest {
+  final String id;
+  final Offset position;
+  final MessageTextSelectionGranularity granularity;
+  final RenderSelectableTextHitArea? area;
+
+  const MessageTextSelectionRequest({
+    required this.id,
+    required this.position,
+    required this.granularity,
+    this.area,
+  });
+}
+
+class SelectableTextHitArea extends SingleChildRenderObjectWidget {
+  const SelectableTextHitArea({super.key, required super.child});
+
+  @override
+  RenderSelectableTextHitArea createRenderObject(BuildContext context) =>
+      RenderSelectableTextHitArea();
+}
+
+class RenderSelectableTextHitArea extends RenderProxyBox {}
+
+class MessageTextSelectionController {
+  _SelectableMessageTextState? _state;
+
+  String? get selectedText => _state?._selectedText;
+
+  bool copy() => _state?._copy() ?? false;
+
+  void selectAll() => _state?._selectAll();
+
+  void _attach(_SelectableMessageTextState state) => _state = state;
+
+  void _detach(_SelectableMessageTextState state) {
+    if (identical(_state, state)) _state = null;
+  }
+}
 
 void _collectParagraphs(RenderObject ro, List<RenderParagraph> out) {
   if (ro is RenderParagraph) {
@@ -36,18 +86,18 @@ bool _isGlyphOnly(String text) {
 
 class _ParaSlice {
   final RenderParagraph rp;
+  final InlineSpan span;
   final int start;
   final String text;
 
-  const _ParaSlice({required this.rp, required this.start, required this.text});
+  _ParaSlice({required this.rp, required this.start, required this.text})
+    : span = rp.text;
 
   int get end => start + text.length;
 
   bool get usable => rp.attached && rp.hasSize;
 
-  Offset get origin => rp.localToGlobal(Offset.zero);
-
-  Rect get globalRect => origin & rp.size;
+  Rect get globalRect => globalBoxRect(rp);
 
   TextSelection? clip(TextSelection selection) {
     final s = selection.start.clamp(start, end) - start;
@@ -55,13 +105,27 @@ class _ParaSlice {
     if (e <= s) return null;
     return TextSelection(baseOffset: s, extentOffset: e);
   }
+
+  List<Rect> boxesIn(RenderBox root, TextSelection selection) {
+    final selected = clip(selection);
+    if (selected == null) return const [];
+    final transform = rp.getTransformTo(root);
+    return [
+      for (final box in rp.getBoxesForSelection(selected))
+        MatrixUtils.transformRect(transform, box.toRect()),
+    ];
+  }
 }
 
 class SelectableMessageText extends StatefulWidget {
   final Widget child;
   final Offset initialGlobalPosition;
   final VoidCallback onExit;
-  final ValueListenable<Offset?>? dragPosition;
+  final ValueListenable<MessageTextSelectionDrag>? dragPosition;
+  final MessageTextSelectionGranularity granularity;
+  final bool showHandles;
+  final bool allowCopy;
+  final MessageTextSelectionController? controller;
 
   const SelectableMessageText({
     super.key,
@@ -69,6 +133,10 @@ class SelectableMessageText extends StatefulWidget {
     required this.initialGlobalPosition,
     required this.onExit,
     this.dragPosition,
+    this.granularity = MessageTextSelectionGranularity.word,
+    this.showHandles = true,
+    this.allowCopy = true,
+    this.controller,
   });
 
   @override
@@ -104,7 +172,9 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
 
   List<_ParaSlice> get _slices {
     final cached = _cachedSlices;
-    if (cached != null && cached.isNotEmpty && cached.every((s) => s.usable)) {
+    if (cached != null &&
+        cached.isNotEmpty &&
+        cached.every((s) => s.usable && identical(s.rp.text, s.span))) {
       return cached;
     }
     final root = _textKey.currentContext?.findRenderObject();
@@ -115,7 +185,7 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
     var offset = 0;
     for (final rp in paragraphs) {
       if (!rp.attached || !rp.hasSize) continue;
-      final text = rp.text.toPlainText();
+      final text = rp.text.toPlainText(includeSemanticsLabels: false);
       if (_isGlyphOnly(text)) continue;
       slices.add(_ParaSlice(rp: rp, start: offset, text: text));
       offset += text.length + 1;
@@ -170,24 +240,17 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
     if (!selection.isValid || selection.isCollapsed) return const [];
     final root = _rootBox;
     if (root == null) return const [];
-    final rootOrigin = root.localToGlobal(Offset.zero);
-    final out = <Rect>[];
-    for (final slice in _slices) {
-      final local = slice.clip(selection);
-      if (local == null) continue;
-      final delta = slice.origin - rootOrigin;
-      for (final box in slice.rp.getBoxesForSelection(local)) {
-        out.add(box.toRect().shift(delta));
-      }
-    }
-    return out;
+    return [for (final slice in _slices) ...slice.boxesIn(root, selection)];
   }
 
   List<Rect> _globalBoxes(TextSelection selection) {
     final root = _rootBox;
     if (root == null) return const [];
-    final rootOrigin = root.localToGlobal(Offset.zero);
-    return [for (final rect in _localBoxes(selection)) rect.shift(rootOrigin)];
+    final transform = root.getTransformTo(null);
+    return [
+      for (final rect in _localBoxes(selection))
+        MatrixUtils.transformRect(transform, rect),
+    ];
   }
 
   @override
@@ -197,6 +260,7 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
       vsync: this,
       duration: const Duration(milliseconds: 260),
     )..addListener(() => _overlay?.markNeedsBuild());
+    widget.controller?._attach(this);
     widget.dragPosition?.addListener(_onDragPosition);
     WidgetsBinding.instance.addPostFrameCallback((_) => _init(4));
   }
@@ -204,31 +268,33 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
   @override
   void didUpdateWidget(SelectableMessageText oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._detach(this);
+      widget.controller?._attach(this);
+    }
     if (oldWidget.dragPosition == widget.dragPosition) return;
     oldWidget.dragPosition?.removeListener(_onDragPosition);
     widget.dragPosition?.addListener(_onDragPosition);
   }
 
   void _onDragPosition() {
-    if (!mounted) return;
-    final pos = widget.dragPosition?.value;
-    if (pos == null) {
-      if (_anchor != null) _toolbarVisible.value = true;
-      return;
-    }
     final anchor = _anchor;
-    if (anchor == null) return;
-    final off = _offsetAt(pos);
-    if (off == null) return;
-    _toolbarVisible.value = false;
-    if (off > anchor.end) {
-      _applySelection(
-        TextSelection(baseOffset: anchor.start, extentOffset: off),
-      );
-    } else if (off < anchor.start) {
-      _applySelection(TextSelection(baseOffset: off, extentOffset: anchor.end));
-    } else {
-      _applySelection(anchor);
+    if (!mounted || anchor == null) return;
+    final drag = widget.dragPosition?.value;
+    final pos = drag?.position;
+    if (pos != null) {
+      final off = _offsetAt(pos);
+      if (off != null) {
+        _applySelection(
+          _normalize(math.min(anchor.start, off), math.max(anchor.end, off)),
+        );
+      }
+    }
+    final active = drag?.active ?? false;
+    if (widget.showHandles) {
+      _toolbarVisible.value = !active;
+    } else if (!active && _selection.isCollapsed) {
+      _requestExit();
     }
   }
 
@@ -246,6 +312,7 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
   @override
   void dispose() {
     _settle?.cancel();
+    widget.controller?._detach(this);
     widget.dragPosition?.removeListener(_onDragPosition);
     _scrollPosition?.removeListener(_onScroll);
     _entrance.dispose();
@@ -265,11 +332,28 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
       }
       return;
     }
-    _selectWordAt(widget.initialGlobalPosition);
+    final pos = widget.initialGlobalPosition;
+    switch (widget.granularity) {
+      case MessageTextSelectionGranularity.character:
+        final offset = _offsetAt(pos) ?? 0;
+        _applySelection(TextSelection.collapsed(offset: offset));
+      case MessageTextSelectionGranularity.word:
+        if (widget.showHandles) {
+          _selectWordAt(pos);
+        } else {
+          final range = _renderedWordRange(pos);
+          _applySelection(_normalize(range.start, range.end));
+        }
+      case MessageTextSelectionGranularity.paragraph:
+        final range = _paragraphRange(pos);
+        _applySelection(_normalize(range.start, range.end));
+    }
     _anchor = _selection;
-    Haptics.selection();
-    _ensureOverlay();
-    _toolbarVisible.value = true;
+    if (widget.showHandles) {
+      Haptics.selection();
+      _ensureOverlay();
+    }
+    _onDragPosition();
   }
 
   void _ensureOverlay() {
@@ -285,12 +369,14 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.onExit();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   TextSelection _normalize(int a, int b) =>
       TextSelection(baseOffset: math.min(a, b), extentOffset: math.max(a, b));
 
   void _applySelection(TextSelection sel, {bool animate = false}) {
+    if (_selection == sel && !animate) return;
     _selection = sel;
     if (animate) _entrance.forward(from: 0);
     if (mounted) setState(() {});
@@ -314,6 +400,32 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
       e++;
     }
     return TextRange(start: s, end: e);
+  }
+
+  TextRange _renderedWordRange(Offset globalPos) {
+    final slice = _sliceAt(globalPos);
+    if (slice == null) return const TextRange.collapsed(0);
+    final local = slice.rp.globalToLocal(globalPos);
+    final position = slice.rp.getPositionForOffset(local);
+    final range = slice.rp.getWordBoundary(position);
+    return TextRange(
+      start: slice.start + range.start,
+      end: slice.start + range.end,
+    );
+  }
+
+  TextRange _paragraphRange(Offset globalPos) {
+    final text = _joined;
+    final offset = _offsetAt(globalPos) ?? 0;
+    var start = offset;
+    var end = offset;
+    while (start > 0 && text.codeUnitAt(start - 1) != 0x0A) {
+      start--;
+    }
+    while (end < text.length && text.codeUnitAt(end) != 0x0A) {
+      end++;
+    }
+    return TextRange(start: start, end: end);
   }
 
   void _selectWordAt(Offset globalPos) {
@@ -393,29 +505,57 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
     });
   }
 
-  void _copy() {
-    if (_selection.isValid && !_selection.isCollapsed) {
-      final text = _joined;
-      final sub = text.substring(
-        _selection.start.clamp(0, text.length),
-        _selection.end.clamp(0, text.length),
-      );
-      if (sub.isNotEmpty) {
-        Clipboard.setData(ClipboardData(text: sub));
-        Haptics.tap();
-        showCustomNotification(
-          context,
-          AppLocalizations.of(context)!.msgActionsCopied,
-        );
+  String? get _selectedText {
+    if (_exiting || !_selection.isValid || _selection.isCollapsed) return null;
+    final text = _joined;
+    final start = _selection.start.clamp(0, text.length);
+    final end = _selection.end.clamp(0, text.length);
+    var selected = text.substring(start, end);
+    if (selected.contains('\uFFFC')) {
+      final buffer = StringBuffer();
+      var cursor = start;
+      for (final slice in _slices) {
+        if (slice.start >= end || slice.end <= start) continue;
+        var offset = slice.start;
+        slice.span.visitChildren((span) {
+          if (span is TextSpan) {
+            offset += span.text?.length ?? 0;
+          } else if (span is PlaceholderSpan) {
+            if (offset >= cursor &&
+                offset < end &&
+                span is WidgetSpan &&
+                span.child is MessageLinkCopyButton) {
+              buffer.write(text.substring(cursor, offset));
+              cursor = offset + 1;
+            }
+            offset++;
+          }
+          return offset < end;
+        });
       }
+      selected = (buffer..write(text.substring(cursor, end))).toString();
     }
-    _requestExit();
+    return selected.isEmpty ? null : selected;
+  }
+
+  bool _copy() {
+    if (!widget.allowCopy) return false;
+    final selected = _selectedText;
+    if (selected == null) return false;
+    unawaited(Clipboard.setData(ClipboardData(text: selected)));
+    if (widget.showHandles) Haptics.tap();
+    showCustomNotification(
+      context,
+      AppLocalizations.of(context)!.msgActionsCopied,
+    );
+    if (widget.showHandles) _requestExit();
+    return true;
   }
 
   void _selectAll() {
     if (_slices.isEmpty) return;
-    Haptics.tap();
-    _applySelection(_normalize(0, _joined.length), animate: true);
+    if (widget.showHandles) Haptics.tap();
+    _applySelection(_normalize(0, _joined.length), animate: widget.showHandles);
     _toolbarVisible.value = true;
   }
 
@@ -518,7 +658,13 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
   Widget _toolbar(BuildContext ctx, Rect first, Rect last) {
     final media = MediaQuery.of(ctx);
     final size = media.size;
-    final rootOrigin = _rootBox?.localToGlobal(Offset.zero) ?? Offset.zero;
+    final root = _rootBox;
+    final rootOrigin = root == null
+        ? Offset.zero
+        : overlayLocalPoint(
+            Overlay.of(ctx, rootOverlay: true),
+            root.localToGlobal(Offset.zero),
+          );
     final safeTop = media.padding.top + 8;
     final safeBottom = size.height - media.padding.bottom - 8;
     const height = 48.0;
@@ -563,12 +709,14 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _toolbarButton(cs, l10n.msgActionsCopy, _copy),
-          Container(
-            width: 1,
-            height: 24,
-            color: cs.outlineVariant.withValues(alpha: 0.4),
-          ),
+          if (widget.allowCopy) ...[
+            _toolbarButton(cs, l10n.msgActionsCopy, _copy),
+            Container(
+              width: 1,
+              height: 24,
+              color: cs.outlineVariant.withValues(alpha: 0.4),
+            ),
+          ],
           _toolbarButton(cs, l10n.msgActionsSelectAll, _selectAll),
         ],
       ),
@@ -595,19 +743,29 @@ class _SelectableMessageTextState extends State<SelectableMessageText>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return CompositedTransformTarget(
-      link: _link,
-      child: CustomPaint(
-        painter: _HighlightPainter(
-          rootKey: _textKey,
-          slices: _slices,
-          selection: _selection,
-          animation: _entrance,
-          fill: cs.primary.withValues(alpha: 0.28),
-          stem: cs.primary,
-        ),
-        child: KeyedSubtree(key: _textKey, child: widget.child),
+    final text = CustomPaint(
+      painter: _HighlightPainter(
+        rootKey: _textKey,
+        slices: _slices,
+        selection: _selection,
+        animation: widget.showHandles ? _entrance : kAlwaysCompleteAnimation,
+        fill: cs.primary.withValues(alpha: 0.28),
+        stem: widget.showHandles ? cs.primary : null,
       ),
+      child: KeyedSubtree(key: _textKey, child: widget.child),
+    );
+    if (widget.showHandles) {
+      return CompositedTransformTarget(link: _link, child: text);
+    }
+    return TapRegion(
+      groupId: widget.controller,
+      onTapOutside: (event) {
+        if (isDesktopMessagePointer(event.kind) &&
+            event.buttons == kPrimaryMouseButton) {
+          widget.onExit();
+        }
+      },
+      child: text,
     );
   }
 }
@@ -618,7 +776,7 @@ class _HighlightPainter extends CustomPainter {
   final TextSelection selection;
   final Animation<double> animation;
   final Color fill;
-  final Color stem;
+  final Color? stem;
 
   _HighlightPainter({
     required this.rootKey,
@@ -634,18 +792,10 @@ class _HighlightPainter extends CustomPainter {
     if (!selection.isValid || selection.isCollapsed) return;
     final root = rootKey.currentContext?.findRenderObject();
     if (root is! RenderBox || !root.attached || !root.hasSize) return;
-    final rootOrigin = root.localToGlobal(Offset.zero);
-
-    final rects = <Rect>[];
-    for (final slice in slices) {
-      if (!slice.usable) continue;
-      final local = slice.clip(selection);
-      if (local == null) continue;
-      final delta = slice.origin - rootOrigin;
-      for (final box in slice.rp.getBoxesForSelection(local)) {
-        rects.add(box.toRect().shift(delta));
-      }
-    }
+    final rects = [
+      for (final slice in slices)
+        if (slice.usable) ...slice.boxesIn(root, selection),
+    ];
     if (rects.isEmpty) return;
 
     final t = animation.value.clamp(0.0, 1.0);
@@ -666,8 +816,10 @@ class _HighlightPainter extends CustomPainter {
       );
     }
 
+    final stemColor = stem;
+    if (stemColor == null) return;
     final stemPaint = Paint()
-      ..color = stem.withValues(alpha: stem.a * eased)
+      ..color = stemColor.withValues(alpha: stemColor.a * eased)
       ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
     final first = rects.first;

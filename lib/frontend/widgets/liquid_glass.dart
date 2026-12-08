@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import '../../core/config/app_frost.dart';
 import '../../core/config/app_liquid_glass.dart';
 import '../../core/config/app_visual_style.dart';
+import 'overlay_coordinates.dart';
 
 class LiquidGlass {
   static const String _asset = 'shaders/liquid_glass.frag';
@@ -326,12 +327,13 @@ class _RenderLiquidGlass extends RenderProxyBox {
 
     final shader = _shader ??= program.fragmentShader();
     final dpr = _devicePixelRatio;
-    final topLeft = localToGlobal(Offset.zero);
-    final left = (topLeft.dx * dpr).roundToDouble();
-    final top = (topLeft.dy * dpr).roundToDouble();
-    final width = (size.width * dpr).roundToDouble();
-    final height = (size.height * dpr).roundToDouble();
-    final radius = _borderRadius.topLeft.x * dpr;
+    final bounds = globalBoxRect(this);
+    final pixelsPerUnit = dpr * bounds.width / size.width;
+    final left = (bounds.left * dpr).roundToDouble();
+    final top = (bounds.top * dpr).roundToDouble();
+    final width = (bounds.width * dpr).roundToDouble();
+    final height = (bounds.height * dpr).roundToDouble();
+    final radius = _borderRadius.topLeft.x * pixelsPerUnit;
 
     shader
       ..setFloat(2, left)
@@ -340,7 +342,7 @@ class _RenderLiquidGlass extends RenderProxyBox {
       ..setFloat(5, height)
       ..setFloat(6, radius)
       ..setFloat(7, _spread)
-      ..setFloat(8, _refraction * dpr)
+      ..setFloat(8, _refraction * pixelsPerUnit)
       ..setFloat(9, _chroma)
       ..setFloat(10, _specular)
       ..setFloat(11, _tint.r)
@@ -349,8 +351,8 @@ class _RenderLiquidGlass extends RenderProxyBox {
       ..setFloat(14, _tint.a)
       ..setFloat(15, _light.dx)
       ..setFloat(16, _light.dy)
-      ..setFloat(17, _tintFeather * dpr)
-      ..setFloat(18, _rimWidth * dpr);
+      ..setFloat(17, _tintFeather * pixelsPerUnit)
+      ..setFloat(18, _rimWidth * pixelsPerUnit);
 
     return ui.ImageFilter.shader(shader);
   }

@@ -13,6 +13,7 @@ import '../screens/chats/chat_screen.dart';
 import '../screens/contacts/open_contact_profile.dart';
 import '../screens/webapp/web_app_bridge.dart';
 import '../screens/webapp/web_app_screen.dart';
+import 'adaptive_shell.dart';
 import 'custom_notification.dart';
 import 'sticker_pack_sheet.dart';
 import 'swipe_route.dart';
@@ -47,12 +48,14 @@ Future<bool> openChatById(
   int? messageId,
   int? messageTime,
   String? initialText,
+  int? desktopAccountId,
 }) => openChatAtMessage(
   context,
   chatId,
   messageId: messageId?.toString(),
   messageTime: messageTime,
   initialText: initialText,
+  desktopAccountId: desktopAccountId,
 );
 
 Future<bool> openChatAtMessage(
@@ -61,10 +64,16 @@ Future<bool> openChatAtMessage(
   String? messageId,
   int? messageTime,
   String? initialText,
+  int? desktopAccountId,
 }) async {
   final myId = await currentAccountId();
-  if (myId == 0) return false;
+  if (myId == 0 || (desktopAccountId != null && myId != desktopAccountId)) {
+    return false;
+  }
   final chat = await resolveChat(myId, chatId);
+  if (desktopAccountId != null && await currentAccountId() != myId) {
+    return false;
+  }
   if (!context.mounted) return false;
   if (chat == null) {
     showCustomNotification(context, 'Чат не найден');
@@ -80,6 +89,21 @@ Future<bool> openChatAtMessage(
       (peerId > 0 ? ContactCache.getAvatar(peerId) : null) ??
       chat.iconUrl ??
       '';
+
+  if (desktopAccountId != null &&
+      initialText == null &&
+      ChatListScreen.selectDesktopChat(
+        DesktopChatSelection(
+          chatId: chatId,
+          name: name,
+          imageUrl: imageUrl,
+          chatType: chat.type,
+          initialMessageId: messageId,
+          initialMessageTime: messageTime,
+        ),
+      )) {
+    return true;
+  }
 
   await pushSwipeable(
     context,

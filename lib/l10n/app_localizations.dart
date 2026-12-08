@@ -1502,6 +1502,12 @@ abstract class AppLocalizations {
   /// **'New notifications'**
   String get notificationsNewSectionTitle;
 
+  /// No description provided for @notificationsNewMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'New message'**
+  String get notificationsNewMessage;
+
   /// No description provided for @notificationsPreviewLabel.
   ///
   /// In en, this message translates to:
@@ -3038,6 +3044,24 @@ abstract class AppLocalizations {
   /// **'Link copied'**
   String get sharedLinkCopied;
 
+  /// No description provided for @composerLinkTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Link'**
+  String get composerLinkTitle;
+
+  /// No description provided for @composerLinkRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove link'**
+  String get composerLinkRemove;
+
+  /// No description provided for @composerLinkInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid link'**
+  String get composerLinkInvalid;
+
   /// No description provided for @chatInfoActionLeave.
   ///
   /// In en, this message translates to:
@@ -3397,6 +3421,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Send'**
   String get chatSendConfirmAction;
+
+  /// No description provided for @chatDesktopAttachmentCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a caption'**
+  String get chatDesktopAttachmentCaption;
+
+  /// No description provided for @chatDesktopAttachmentScreenshot.
+  ///
+  /// In en, this message translates to:
+  /// **'Screenshot.png'**
+  String get chatDesktopAttachmentScreenshot;
+
+  /// No description provided for @chatDesktopAttachmentRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name}'**
+  String chatDesktopAttachmentRemove(String name);
+
+  /// No description provided for @chatDesktopAttachmentLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You can add up to {count} attachments'**
+  String chatDesktopAttachmentLimit(int count);
+
+  /// No description provided for @chatDesktopAttachmentReadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read an attachment'**
+  String get chatDesktopAttachmentReadFailed;
+
+  /// No description provided for @chatDesktopAttachmentSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send an attachment'**
+  String get chatDesktopAttachmentSendFailed;
+
+  /// No description provided for @chatDesktopAttachmentImageTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'The clipboard image is too large'**
+  String get chatDesktopAttachmentImageTooLarge;
+
+  /// No description provided for @chatDesktopAttachmentEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Only photos can be attached in encrypted chats'**
+  String get chatDesktopAttachmentEncrypted;
 
   /// No description provided for @chatInfoRowDisableForward.
   ///

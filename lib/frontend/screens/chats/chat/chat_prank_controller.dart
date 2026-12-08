@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import '../../../../backend/modules/messages.dart';
 import '../../../../core/config/app_pranks.dart';
 import '../../../../core/utils/haptics.dart';
+import '../../../widgets/overlay_coordinates.dart';
 import '../../../widgets/theme_reveal.dart';
 
 class ChatPrankController {
@@ -75,7 +76,10 @@ class ChatPrankController {
     final bubbleBox =
         bubbleKey.currentContext?.findRenderObject() as RenderBox?;
     if (bubbleBox != null && bubbleBox.attached) {
-      center = bubbleBox.localToGlobal(bubbleBox.size.center(Offset.zero));
+      center = overlayLocalPoint(
+        overlay,
+        bubbleBox.localToGlobal(bubbleBox.size.center(Offset.zero)),
+      );
     } else {
       final size = MediaQuery.sizeOf(context);
       center = Offset(size.width / 2, size.height / 2);

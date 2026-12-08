@@ -747,6 +747,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationsNewSectionTitle => 'New notifications';
 
   @override
+  String get notificationsNewMessage => 'New message';
+
+  @override
   String get notificationsPreviewLabel => 'Message preview';
 
   @override
@@ -1574,6 +1577,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sharedLinkCopied => 'Link copied';
 
   @override
+  String get composerLinkTitle => 'Link';
+
+  @override
+  String get composerLinkRemove => 'Remove link';
+
+  @override
+  String get composerLinkInvalid => 'Enter a valid link';
+
+  @override
   String get chatInfoActionLeave => 'Leave';
 
   @override
@@ -1760,6 +1772,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatSendConfirmAction => 'Send';
+
+  @override
+  String get chatDesktopAttachmentCaption => 'Add a caption';
+
+  @override
+  String get chatDesktopAttachmentScreenshot => 'Screenshot.png';
+
+  @override
+  String chatDesktopAttachmentRemove(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String chatDesktopAttachmentLimit(int count) {
+    return 'You can add up to $count attachments';
+  }
+
+  @override
+  String get chatDesktopAttachmentReadFailed => 'Could not read an attachment';
+
+  @override
+  String get chatDesktopAttachmentSendFailed => 'Could not send an attachment';
+
+  @override
+  String get chatDesktopAttachmentImageTooLarge =>
+      'The clipboard image is too large';
+
+  @override
+  String get chatDesktopAttachmentEncrypted =>
+      'Only photos can be attached in encrypted chats';
 
   @override
   String get chatInfoRowDisableForward => 'Forwarding disabled';
