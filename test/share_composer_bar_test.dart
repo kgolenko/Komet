@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:komet/backend/modules/share_sender.dart';
 import 'package:komet/frontend/screens/chats/share_composer_bar.dart';
@@ -40,6 +43,53 @@ Future<RichMessageController> _pump(
 }
 
 void main() {
+  testWidgets('a photo preview uses the shared file without a thumbnail', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('komet-share-test-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/photo.png');
+    file.writeAsBytesSync(img.encodePng(img.Image(width: 3, height: 2)));
+    await _pump(
+      tester,
+      share: PreparedShare(
+        files: [
+          PreparedShareFile(
+            source: SharedFile(
+              path: file.path,
+              name: 'photo.png',
+              mime: 'image/png',
+              size: file.lengthSync(),
+            ),
+          ),
+        ],
+      ),
+      recipients: const ['Test chat'],
+    );
+
+    final preview = find.byType(Image);
+    expect(preview, findsOneWidget);
+    final provider = tester.widget<Image>(preview).image as ResizeImage;
+    expect((provider.imageProvider as FileImage).file.path, file.path);
+  });
+
+  testWidgets('the one-line caption aligns with emoji and send', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      share: PreparedShare(files: [_file('doc.pdf', 'application/pdf')]),
+      recipients: const ['Test chat'],
+    );
+
+    final sendCenter = tester.getCenter(find.byIcon(Symbols.send)).dy;
+    expect(
+      tester.getCenter(find.byIcon(Symbols.mood)).dy,
+      closeTo(sendCenter, 1),
+    );
+    expect(tester.getCenter(find.byType(TextField)).dy, closeTo(sendCenter, 1));
+  });
+
   testWidgets('a single photo names itself and lists the recipient', (
     tester,
   ) async {

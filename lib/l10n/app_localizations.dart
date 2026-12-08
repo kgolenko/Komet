@@ -3044,6 +3044,48 @@ abstract class AppLocalizations {
   /// **'Link copied'**
   String get sharedLinkCopied;
 
+  /// No description provided for @composerFormatMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Formatting'**
+  String get composerFormatMenu;
+
+  /// No description provided for @composerFormatBold.
+  ///
+  /// In en, this message translates to:
+  /// **'Bold'**
+  String get composerFormatBold;
+
+  /// No description provided for @composerFormatItalic.
+  ///
+  /// In en, this message translates to:
+  /// **'Italic'**
+  String get composerFormatItalic;
+
+  /// No description provided for @composerFormatUnderline.
+  ///
+  /// In en, this message translates to:
+  /// **'Underline'**
+  String get composerFormatUnderline;
+
+  /// No description provided for @composerFormatStrikethrough.
+  ///
+  /// In en, this message translates to:
+  /// **'Strikethrough'**
+  String get composerFormatStrikethrough;
+
+  /// No description provided for @composerFormatQuote.
+  ///
+  /// In en, this message translates to:
+  /// **'Quote'**
+  String get composerFormatQuote;
+
+  /// No description provided for @composerFormatMonospace.
+  ///
+  /// In en, this message translates to:
+  /// **'Monospace'**
+  String get composerFormatMonospace;
+
   /// No description provided for @composerLinkTitle.
   ///
   /// In en, this message translates to:

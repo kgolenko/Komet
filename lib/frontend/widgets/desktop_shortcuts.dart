@@ -17,6 +17,7 @@ class DesktopShortcuts extends StatelessWidget {
     this.onEscape,
     this.onCommandK,
     this.onCommandKey,
+    this.onShiftCommandKey,
     this.onChatSearch,
     this.onNextUnreadChat,
     this.onCopy,
@@ -26,6 +27,7 @@ class DesktopShortcuts extends StatelessWidget {
   final bool Function()? onEscape;
   final bool Function()? onCommandK;
   final bool Function(LogicalKeyboardKey)? onCommandKey;
+  final bool Function(LogicalKeyboardKey)? onShiftCommandKey;
   final bool Function()? onChatSearch;
   final bool Function()? onNextUnreadChat;
   final bool Function()? onCopy;
@@ -46,8 +48,9 @@ class DesktopShortcuts extends StatelessWidget {
     if (keyboard.isShiftPressed) {
       handled =
           command &&
-          key == LogicalKeyboardKey.keyJ &&
-          onNextUnreadChat?.call() == true;
+          ((key == LogicalKeyboardKey.keyJ &&
+                  onNextUnreadChat?.call() == true) ||
+              onShiftCommandKey?.call(key) == true);
     } else if (command) {
       handled = switch (key) {
         LogicalKeyboardKey.keyK => onCommandK?.call(),

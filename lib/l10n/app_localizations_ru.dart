@@ -1583,6 +1583,27 @@ class AppLocalizationsRu extends AppLocalizations {
   String get sharedLinkCopied => 'Ссылка скопирована';
 
   @override
+  String get composerFormatMenu => 'Форматирование';
+
+  @override
+  String get composerFormatBold => 'Жирный';
+
+  @override
+  String get composerFormatItalic => 'Курсив';
+
+  @override
+  String get composerFormatUnderline => 'Подчёркнутый';
+
+  @override
+  String get composerFormatStrikethrough => 'Зачёркнутый';
+
+  @override
+  String get composerFormatQuote => 'Цитата';
+
+  @override
+  String get composerFormatMonospace => 'Моноширинный';
+
+  @override
   String get composerLinkTitle => 'Ссылка';
 
   @override

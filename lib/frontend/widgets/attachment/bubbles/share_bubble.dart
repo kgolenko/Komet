@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../../../../core/utils/haptics.dart';
 import '../../../../core/utils/link_opener.dart';
 import '../../../../models/attachment.dart';
-import '../../formatted_message_text.dart';
 import 'bubble_context.dart';
 
 class ShareBubble extends StatelessWidget {
@@ -16,8 +15,7 @@ class ShareBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMe = ctx.isMe;
-    final text = ctx.contentText;
-    final hasText = text?.isNotEmpty ?? false;
+    final hasText = ctx.contentText?.isNotEmpty ?? false;
     final image = share.image;
     final imageUrl = image?.baseUrl ?? image?.previewData ?? '';
     final cardColor = isMe
@@ -122,16 +120,7 @@ class ShareBubble extends StatelessWidget {
               if (hasText) ...[
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: FormattedMessageText(
-                    text: text!,
-                    ranges: ctx.contentFormatRanges,
-                    showLinkCopyButtons: ctx.showLinkCopyButtons,
-                    style: TextStyle(
-                      color: ctx.text,
-                      fontSize: 16,
-                      height: 1.3,
-                    ),
-                  ),
+                  child: ctx.caption(),
                 ),
                 const SizedBox(height: 6),
               ],

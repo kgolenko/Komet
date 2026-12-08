@@ -172,35 +172,47 @@ class _ShareComposerBarState extends State<ShareComposerBar> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          IconButton(
-            onPressed: _toggleEmoji,
-            icon: Icon(
-              Symbols.mood,
-              color: _emojiOpen ? cs.primary : cs.onSurfaceVariant,
-              size: 26,
-              fill: _emojiOpen ? 1 : 0,
+          SizedBox(
+            height: _SendButton.size,
+            child: Center(
+              child: IconButton(
+                onPressed: _toggleEmoji,
+                icon: Icon(
+                  Symbols.mood,
+                  color: _emojiOpen ? cs.primary : cs.onSurfaceVariant,
+                  size: 26,
+                  fill: _emojiOpen ? 1 : 0,
+                ),
+              ),
             ),
           ),
           Expanded(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 120),
-              child: TextField(
-                controller: _controller,
-                focusNode: _focus,
-                minLines: 1,
-                maxLines: null,
-                textCapitalization: TextCapitalization.sentences,
-                keyboardType: TextInputType.multiline,
-                style: TextStyle(color: cs.onSurface, fontSize: 16),
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  hintText: widget.share.isTextOnly
-                      ? 'Сообщение'
-                      : 'Добавить подпись...',
-                  hintStyle: TextStyle(
-                    color: cs.onSurfaceVariant,
-                    fontSize: 16,
+              constraints: const BoxConstraints(
+                minHeight: _SendButton.size,
+                maxHeight: 120,
+              ),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                heightFactor: 1,
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  minLines: 1,
+                  maxLines: null,
+                  textCapitalization: TextCapitalization.sentences,
+                  keyboardType: TextInputType.multiline,
+                  style: TextStyle(color: cs.onSurface, fontSize: 16),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    hintText: widget.share.isTextOnly
+                        ? 'Сообщение'
+                        : 'Добавить подпись...',
+                    hintStyle: TextStyle(
+                      color: cs.onSurfaceVariant,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
               ),
@@ -267,20 +279,39 @@ class _ShareThumb extends StatelessWidget {
         border: Border.all(color: cs.surfaceContainerHigh, width: 2),
       ),
       clipBehavior: Clip.antiAlias,
-      child: provider != null
-          ? Image(image: provider, fit: BoxFit.cover)
-          : Icon(
-              file.kind == SharedFileKind.video
-                  ? Symbols.movie
-                  : Symbols.description,
-              size: 20,
-              color: cs.onSurfaceVariant,
+      child: provider == null
+          ? _fallback()
+          : Image(
+              image: provider,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _fallback(),
             ),
+    );
+  }
+
+  Widget _fallback() {
+    final icon = Icon(
+      switch (file.kind) {
+        SharedFileKind.photo => Symbols.image,
+        SharedFileKind.video => Symbols.movie,
+        SharedFileKind.file => Symbols.description,
+      },
+      size: 20,
+      color: cs.onSurfaceVariant,
+    );
+    if (file.kind != SharedFileKind.photo) return icon;
+    return Image.file(
+      file.file,
+      fit: BoxFit.cover,
+      cacheWidth: 128,
+      errorBuilder: (_, _, _) => icon,
     );
   }
 }
 
 class _SendButton extends StatelessWidget {
+  static const double size = 52;
+
   const _SendButton({
     required this.count,
     required this.sending,
@@ -303,8 +334,8 @@ class _SendButton extends StatelessWidget {
           clipBehavior: Clip.none,
           children: [
             Container(
-              width: 52,
-              height: 52,
+              width: size,
+              height: size,
               decoration: BoxDecoration(
                 color: enabled ? cs.primary : cs.surfaceContainerHighest,
                 shape: BoxShape.circle,

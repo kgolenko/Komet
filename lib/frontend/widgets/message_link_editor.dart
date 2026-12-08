@@ -21,6 +21,12 @@ class MessageLinkShortcuts extends StatelessWidget {
   final bool enabled;
   final Widget child;
 
+  bool _applyFormat(TextFormat? format) {
+    if (format == null) return false;
+    controller.toggleFormat(format);
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     return DesktopShortcuts(
@@ -32,17 +38,19 @@ class MessageLinkShortcuts extends StatelessWidget {
               return true;
             }
           : null,
-      onCommandKey: (key) {
-        final format = switch (key) {
-          LogicalKeyboardKey.keyB => TextFormat.strong,
-          LogicalKeyboardKey.keyI => TextFormat.emphasized,
-          LogicalKeyboardKey.keyU => TextFormat.underline,
-          _ => null,
-        };
-        if (format == null) return false;
-        controller.toggleFormat(format);
-        return true;
-      },
+      onCommandKey: (key) => _applyFormat(switch (key) {
+        LogicalKeyboardKey.keyB => TextFormat.strong,
+        LogicalKeyboardKey.keyI => TextFormat.emphasized,
+        LogicalKeyboardKey.keyU => TextFormat.underline,
+        _ => null,
+      }),
+      onShiftCommandKey: (key) => _applyFormat(switch (key) {
+        LogicalKeyboardKey.keyX => TextFormat.strikethrough,
+        LogicalKeyboardKey.period ||
+        LogicalKeyboardKey.greater => TextFormat.quote,
+        LogicalKeyboardKey.keyM => TextFormat.monospaced,
+        _ => null,
+      }),
       child: child,
     );
   }

@@ -11,6 +11,7 @@ const List<TextFormat> composerFormats = [
   TextFormat.underline,
   TextFormat.strikethrough,
   TextFormat.quote,
+  TextFormat.monospaced,
 ];
 
 class _Interval {

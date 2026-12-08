@@ -1577,6 +1577,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sharedLinkCopied => 'Link copied';
 
   @override
+  String get composerFormatMenu => 'Formatting';
+
+  @override
+  String get composerFormatBold => 'Bold';
+
+  @override
+  String get composerFormatItalic => 'Italic';
+
+  @override
+  String get composerFormatUnderline => 'Underline';
+
+  @override
+  String get composerFormatStrikethrough => 'Strikethrough';
+
+  @override
+  String get composerFormatQuote => 'Quote';
+
+  @override
+  String get composerFormatMonospace => 'Monospace';
+
+  @override
   String get composerLinkTitle => 'Link';
 
   @override

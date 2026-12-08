@@ -164,14 +164,21 @@ void main() {
       const selection = TextSelection(baseOffset: 0, extentOffset: 9);
       composer.selection = selection;
 
-      final modifier =
+      final macOS =
           Theme.of(tester.element(find.byType(TextField))).platform ==
-              TargetPlatform.macOS
+          TargetPlatform.macOS;
+      final modifier = macOS
           ? LogicalKeyboardKey.metaLeft
           : LogicalKeyboardKey.controlLeft;
-      Future<void> press(LogicalKeyboardKey key) async {
+      Future<void> press(
+        LogicalKeyboardKey key, {
+        bool shift = false,
+        PhysicalKeyboardKey? physicalKey,
+      }) async {
         await tester.sendKeyDownEvent(modifier);
-        await tester.sendKeyEvent(key);
+        if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(key, physicalKey: physicalKey);
+        if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.sendKeyUpEvent(modifier);
         await tester.pump();
       }
@@ -179,6 +186,9 @@ void main() {
       await press(LogicalKeyboardKey.keyB);
       await press(LogicalKeyboardKey.keyI);
       await press(LogicalKeyboardKey.keyU);
+      await press(LogicalKeyboardKey.keyX, shift: true);
+      await press(LogicalKeyboardKey.period, shift: true);
+      await press(LogicalKeyboardKey.keyM, shift: true);
       expect(
         parseFormatElements(
           composer.elementsForSend(),
@@ -187,11 +197,22 @@ void main() {
           TextFormat.strong,
           TextFormat.emphasized,
           TextFormat.underline,
+          TextFormat.strikethrough,
+          TextFormat.quote,
+          TextFormat.monospaced,
         ]),
       );
       expect(composer.selection, selection);
       await press(LogicalKeyboardKey.keyB);
       expect(composer.isFormatActive(TextFormat.strong), isFalse);
+      await press(
+        macOS ? LogicalKeyboardKey.greater : LogicalKeyboardKey.period,
+        shift: true,
+        physicalKey: PhysicalKeyboardKey.period,
+      );
+      expect(composer.isFormatActive(TextFormat.quote), isFalse);
+      await press(LogicalKeyboardKey.keyM, shift: true);
+      expect(composer.isFormatActive(TextFormat.monospaced), isFalse);
     },
     variant: TargetPlatformVariant({
       TargetPlatform.macOS,
@@ -199,6 +220,18 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  test('editing restores and serializes a monospaced text range', () {
+    final composer = RichMessageController(text: 'Text and code');
+    addTearDown(composer.dispose);
+    composer.setFormatRanges(const [
+      FormatRange(format: TextFormat.monospaced, start: 9, length: 4),
+    ]);
+
+    expect(composer.buildContent().elements, [
+      {'type': 'MONOSPACED', 'from': 9, 'length': 4},
+    ]);
+  });
 
   testWidgets('each URL has one copy action with its actual address', (
     tester,

@@ -3939,24 +3939,24 @@ class _ChatScreenState extends State<ChatScreen>
     _syncOtherReadTime();
   }
 
-  static String _formatLabel(TextFormat format) {
+  static String _formatLabel(AppLocalizations l10n, TextFormat format) {
     switch (format) {
       case TextFormat.heading:
         return 'Заголовок';
       case TextFormat.strong:
-        return 'Жирный';
+        return l10n.composerFormatBold;
       case TextFormat.emphasized:
-        return 'Курсив';
+        return l10n.composerFormatItalic;
       case TextFormat.underline:
-        return 'Подчёркнутый';
+        return l10n.composerFormatUnderline;
       case TextFormat.strikethrough:
-        return 'Зачёркнутый';
+        return l10n.composerFormatStrikethrough;
       case TextFormat.monospaced:
-        return 'Моноширинный';
+        return l10n.composerFormatMonospace;
       case TextFormat.quote:
-        return 'Цитата';
+        return l10n.composerFormatQuote;
       case TextFormat.link:
-        return 'Ссылка';
+        return l10n.composerLinkTitle;
       case TextFormat.animoji:
         return 'Animoji';
       case TextFormat.userMention:
@@ -3969,14 +3969,16 @@ class _ChatScreenState extends State<ChatScreen>
     BuildContext context,
     EditableTextState editableState,
   ) {
+    final l10n = AppLocalizations.of(context)!;
     final selection = controller.selection;
-    final buttonItems = <ContextMenuButtonItem>[];
-    if (selection.isValid && !selection.isCollapsed) {
+    final hasSelection = selection.isValid && !selection.isCollapsed;
+    final formatItems = <ContextMenuButtonItem>[];
+    if (hasSelection) {
       for (final format in composerFormats) {
         final active = controller.isFormatActive(format);
-        buttonItems.add(
+        formatItems.add(
           ContextMenuButtonItem(
-            label: '${active ? '✓ ' : ''}${_formatLabel(format)}',
+            label: '${active ? '✓ ' : ''}${_formatLabel(l10n, format)}',
             onPressed: () {
               controller.toggleFormat(format);
               editableState.hideToolbar();
@@ -3987,9 +3989,9 @@ class _ChatScreenState extends State<ChatScreen>
     }
     final linkSelection = _encryptionEnabled ? null : controller.linkSelection;
     if (linkSelection != null) {
-      buttonItems.add(
+      formatItems.add(
         ContextMenuButtonItem(
-          label: AppLocalizations.of(context)!.composerLinkTitle,
+          label: l10n.composerLinkTitle,
           onPressed: () {
             editableState.hideToolbar();
             unawaited(
@@ -3999,10 +4001,35 @@ class _ChatScreenState extends State<ChatScreen>
         ),
       );
     }
-    buttonItems.addAll(editableState.contextMenuButtonItems);
-    return AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: editableState.contextMenuAnchors,
-      buttonItems: buttonItems,
+    if (!hasSelection) {
+      return AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: editableState.contextMenuAnchors,
+        buttonItems: [...formatItems, ...editableState.contextMenuButtonItems],
+      );
+    }
+    var showFormats = false;
+    return StatefulBuilder(
+      builder: (context, setMenuState) =>
+          AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: editableState.contextMenuAnchors,
+            buttonItems: showFormats
+                ? [
+                    ContextMenuButtonItem(
+                      label: MaterialLocalizations.of(
+                        context,
+                      ).backButtonTooltip,
+                      onPressed: () => setMenuState(() => showFormats = false),
+                    ),
+                    ...formatItems,
+                  ]
+                : [
+                    ContextMenuButtonItem(
+                      label: l10n.composerFormatMenu,
+                      onPressed: () => setMenuState(() => showFormats = true),
+                    ),
+                    ...editableState.contextMenuButtonItems,
+                  ],
+          ),
     );
   }
 
