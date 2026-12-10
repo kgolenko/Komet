@@ -661,6 +661,11 @@ class Api {
     }
   }
 
+  void requestPushResync(int epoch) {
+    if (_sessionState != SessionState.online || _sessionEpoch != epoch) return;
+    _onDisconnected();
+  }
+
   Future<void> _forceReconnect() async {
     _connectGen++;
     _cleanup();

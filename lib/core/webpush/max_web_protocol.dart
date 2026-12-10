@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 class MaxWebFrame {
@@ -28,6 +29,8 @@ abstract class MaxWebCmd {
 abstract class MaxWebFraming {
   static const int protocolVersion = 10;
   static const int headerSize = 10;
+  static const int maxFrameSize = headerSize + 0xFFFFFF;
+  static const int maxDecodedSize = 32 * 1024 * 1024;
 
   static Uint8List encode({
     required int cmd,
@@ -55,8 +58,8 @@ abstract class MaxWebFraming {
   }
 
   static MaxWebFrame decode(Uint8List frame) {
-    if (frame.length < headerSize) {
-      throw const FormatException('MaxWebFraming: кадр короче заголовка');
+    if (frame.length < headerSize || frame.length > maxFrameSize) {
+      throw const FormatException('MaxWebFraming: недопустимый размер кадра');
     }
     final view = ByteData.view(frame.buffer, frame.offsetInBytes, frame.length);
 
@@ -73,7 +76,8 @@ abstract class MaxWebFraming {
 
     var body = Uint8List.sublistView(frame, headerSize, headerSize + length);
     if (compressionRatio > 0) {
-      body = Lz4Block.decompress(body, length * compressionRatio * 16);
+      final limit = math.min(maxDecodedSize, length * compressionRatio * 16);
+      body = Lz4Block.decompress(body, limit);
     }
 
     return MaxWebFrame(
@@ -87,9 +91,18 @@ abstract class MaxWebFraming {
 
 abstract class Lz4Block {
   static Uint8List decompress(Uint8List source, int maxOutputSize) {
-    final output = Uint8List(maxOutputSize);
+    var output = Uint8List(math.min(maxOutputSize, 4096));
     var input = 0;
     var written = 0;
+
+    void reserve(int required) {
+      if (required > maxOutputSize) {
+        throw const FormatException('Lz4Block: превышен лимит распаковки');
+      }
+      if (required <= output.length) return;
+      final capacity = math.min(maxOutputSize, math.max(required, output.length * 2));
+      output = Uint8List(capacity)..setRange(0, written, output);
+    }
 
     while (input < source.length) {
       final token = source[input++];
@@ -99,16 +112,19 @@ abstract class Lz4Block {
         literalLength += _readLengthExtension(source, () => input, (v) => input = v);
       }
 
-      if (written + literalLength > output.length) {
-        throw const FormatException('Lz4Block: литералы не помещаются');
+      if (literalLength > source.length - input) {
+        throw const FormatException('Lz4Block: обрыв литералов');
       }
-      output.setRange(written, written + literalLength,
-          Uint8List.sublistView(source, input, input + literalLength));
+      reserve(written + literalLength);
+      output.setRange(written, written + literalLength, source, input);
       written += literalLength;
       input += literalLength;
 
       if (input >= source.length) break;
 
+      if (source.length - input < 2) {
+        throw const FormatException('Lz4Block: обрыв смещения');
+      }
       final offset = source[input] | (source[input + 1] << 8);
       input += 2;
       if (offset == 0 || offset > written) {
@@ -121,9 +137,7 @@ abstract class Lz4Block {
       }
       matchLength += 4;
 
-      if (written + matchLength > output.length) {
-        throw const FormatException('Lz4Block: совпадение не помещается');
-      }
+      reserve(written + matchLength);
 
       var from = written - offset;
       for (var i = 0; i < matchLength; i++) {
@@ -439,10 +453,17 @@ class _Reader {
     return value;
   }
 
-  List<Object?> _list(int length) =>
-      List<Object?>.generate(length, (_) => read(), growable: false);
+  List<Object?> _list(int length) {
+    if (length > _bytes.length - _cursor) {
+      throw const FormatException('MaxMsgpack: обрыв массива');
+    }
+    return List<Object?>.generate(length, (_) => read(), growable: false);
+  }
 
   Map<Object?, Object?> _map(int length) {
+    if (length > (_bytes.length - _cursor) ~/ 2) {
+      throw const FormatException('MaxMsgpack: обрыв словаря');
+    }
     final map = <Object?, Object?>{};
     for (var i = 0; i < length; i++) {
       final key = read();

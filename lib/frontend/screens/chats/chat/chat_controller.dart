@@ -195,6 +195,7 @@ class ChatController extends ChangeNotifier {
     List<CachedMessage> decodedDesc, {
     String? anchorId,
     bool keepOldest = false,
+    bool refreshPayload = false,
   }) {
     final byId = <String, CachedMessage>{for (final m in messages) m.id: m};
     var changed = false;
@@ -203,7 +204,7 @@ class ChatController extends ChangeNotifier {
       if (old == null) {
         byId[fresh.id] = fresh;
         changed = true;
-      } else if (!_sameMessage(old, fresh)) {
+      } else if (refreshPayload || !_sameMessage(old, fresh)) {
         byId[fresh.id] = fresh;
         changed = true;
       }
@@ -220,7 +221,11 @@ class ChatController extends ChangeNotifier {
     return true;
   }
 
-  bool mergeLatest(List<CachedMessage> page) {
+  bool mergeLatest(
+    List<CachedMessage> page, {
+    String? anchorId,
+    bool refreshPayload = false,
+  }) {
     if (hasNewerHistory || page.isEmpty) return false;
     final newest = newestPersisted;
     if (newest != null &&
@@ -231,7 +236,11 @@ class ChatController extends ChangeNotifier {
       messages = messages.where(isLocalChatMessage).toList();
       hasMoreHistory = true;
     }
-    return mergeMessages(page);
+    return mergeMessages(
+      page,
+      anchorId: anchorId,
+      refreshPayload: refreshPayload,
+    );
   }
 
   bool _sameMessage(CachedMessage a, CachedMessage b) {

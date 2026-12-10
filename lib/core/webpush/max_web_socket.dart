@@ -123,11 +123,11 @@ class MaxWebSocketSession {
   }
 
   void _onFrame(dynamic raw) {
-    if (raw is! List<int>) return;
+    if (raw is! List<int> || raw.length > MaxWebFraming.maxFrameSize) return;
 
     final MaxWebFrame frame;
     try {
-      frame = MaxWebFraming.decode(Uint8List.fromList(raw));
+      frame = MaxWebFraming.decode(raw is Uint8List ? raw : Uint8List.fromList(raw));
     } catch (e) {
       logger.w('WebPush: не разобрал кадр ($e)');
       return;

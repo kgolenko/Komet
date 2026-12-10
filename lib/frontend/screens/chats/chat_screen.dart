@@ -813,6 +813,7 @@ class _ChatScreenState extends State<ChatScreen>
     _uploadEventSub = UploadService.instance.events.listen(_onUploadEvent);
     _syncUploadStatus();
     chats.chatsChanged.addListener(_onChatsBump);
+    chats.historyResyncRevision.addListener(_onPushHistoryResync);
     _messageEdit.composerChanges.addListener(_onTextChanged);
     _scrollController.addListener(_onScrollForDate);
     _scrollController.addListener(_maybeLoadMoreHistory);
@@ -2283,13 +2284,17 @@ class _ChatScreenState extends State<ChatScreen>
     if (resolved && mounted) _bumpMessages();
   }
 
-  void _syncReactionNotifiersFromMessages() {
+  void _syncReactionNotifiersFromMessages({bool updateExisting = false}) {
     for (final m in _messages) {
-      if (_reactionNotifiers.containsKey(m.id)) continue;
+      final existing = _reactionNotifiers[m.id];
+      if (existing != null && !updateExisting) continue;
       final info = m.payload?['reactionInfo'];
-      _reactionNotifiers[m.id] = ValueNotifier(
-        info is Map ? Map<String, dynamic>.from(info) : null,
-      );
+      final reactions = info is Map ? Map<String, dynamic>.from(info) : null;
+      if (existing == null) {
+        _reactionNotifiers[m.id] = ValueNotifier(reactions);
+      } else {
+        existing.value = reactions;
+      }
     }
   }
 
@@ -2346,6 +2351,7 @@ class _ChatScreenState extends State<ChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     _uploadEventSub?.cancel();
     chats.chatsChanged.removeListener(_onChatsBump);
+    chats.historyResyncRevision.removeListener(_onPushHistoryResync);
     _otherUnread.dispose();
     _animojiHold.dispose();
     _saveDraft();
@@ -4012,6 +4018,95 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted) return;
     if (CallController.instance.activeSession != null) return;
     unawaited(_refreshAfterCall());
+  }
+
+  void _onPushHistoryResync() {
+    if (!mounted || _myId == 0 || _commentsMode || !accountModule.isLoggedIn) {
+      return;
+    }
+    unawaited(_refreshHistoryAfterPushResync());
+  }
+
+  Future<void> _refreshHistoryAfterPushResync() async {
+    final generation = chats.historyResyncRevision.value;
+    final epoch = api.sessionEpoch;
+    final controller = _chatController;
+    bool isCurrent() =>
+        mounted &&
+        epoch == api.sessionEpoch &&
+        generation == chats.historyResyncRevision.value;
+
+    try {
+      final detached = controller.hasNewerHistory;
+      final visible = _viewportAnchorId();
+      final visibleTime = _messages
+          .where((message) => message.id == visible)
+          .firstOrNull
+          ?.time;
+      final server = await messagesModule.fetchHistory(
+        _myId,
+        widget.chatId,
+        count: 100,
+      );
+      if (!isCurrent()) return;
+      final middle = detached && visibleTime != null
+          ? await messagesModule.fetchHistory(
+              _myId,
+              widget.chatId,
+              fromTime: visibleTime,
+              backward: 50,
+              forward: 50,
+            )
+          : server;
+      if (!isCurrent()) return;
+
+      final removed = (await chats.reconcileDeletedFromFetch(
+        _myId,
+        widget.chatId,
+        middle,
+        loadedWindow: List.of(_messages),
+      )).toSet();
+      if (!isCurrent()) return;
+
+      final anchor = _viewportAnchorId();
+      final after = anchor == null ? null : _messageContentOffset(anchor);
+      final visibleOldest = controller.oldestPersisted?.time ?? 0;
+      final visibleNewest = controller.newestPersisted?.time ?? 0;
+      final keepDeleted = KometSettings.viewDeleted.value;
+      if (removed.isNotEmpty) {
+        _messages = [
+          for (final message in _messages)
+            if (!removed.contains(message.id))
+              message
+            else if (keepDeleted)
+              message.copyWith(deleted: true),
+        ];
+      }
+
+      if (controller.hasNewerHistory) {
+        controller.mergeMessages(
+          middle.where((message) =>
+              visibleOldest <= message.time && message.time <= visibleNewest).toList(),
+          anchorId: anchor,
+          refreshPayload: true,
+        );
+      } else {
+        controller.mergeLatest(
+          server,
+          anchorId: anchor,
+          refreshPayload: true,
+        );
+      }
+      _syncReactionNotifiersFromMessages(updateExisting: true);
+      _pruneReactionNotifiers();
+      controller.persistSessionCache();
+      _bumpMessages();
+      unawaited(_holdScrollAfterAppend(anchor, after));
+      _loadForwardedSenderNames();
+      _loadGroupSenderNames();
+    } catch (error) {
+      logger.w('Could not refresh chat history after push resync: $error');
+    }
   }
 
   Future<void> _refreshAfterCall() async {

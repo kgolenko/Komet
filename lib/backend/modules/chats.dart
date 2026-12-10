@@ -12,6 +12,7 @@ import 'shared_content.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/chat_members_store.dart';
 import '../../core/storage/token_storage.dart';
+import '../../core/transport/bounded_push_queue.dart';
 import '../../core/utils/logger.dart';
 import '../../core/utils/text_format.dart';
 import '../../core/utils/tiled_svg.dart';
@@ -753,7 +754,12 @@ class ChatsModule {
 
   StreamSubscription<Packet>? _globalPushSub;
   StreamSubscription<SessionState>? _globalStateSub;
-  Future<void> _pushQueue = Future.value();
+  BoundedPushQueue? _pushQueue;
+  int _pushEpoch = 0;
+  int? _pushRecoveryEpoch;
+  int _pushGeneration = 0;
+
+  final historyResyncRevision = ValueNotifier<int>(0);
 
   final Set<int> _historyFetched = {};
 
@@ -763,10 +769,15 @@ class ChatsModule {
   void attachGlobalPushHandlers(Api api) {
     _globalPushSub?.cancel();
     _globalStateSub?.cancel();
+    _resetPushRecovery();
+    _pushEpoch = api.sessionEpoch;
+    _pushQueue = BoundedPushQueue(handle: (packet) => _handleGlobalPush(api, packet));
     _globalPushSub = api.pushStream.listen(
       (packet) => _enqueueGlobalPush(api, packet),
     );
-    _globalStateSub = api.stateStream.listen(_handleSessionState);
+    _globalStateSub = api.stateStream.listen(
+      (state) => _handleSessionState(api, state),
+    );
   }
 
   void dispose() {
@@ -774,19 +785,39 @@ class ChatsModule {
     _globalStateSub?.cancel();
     _globalPushSub = null;
     _globalStateSub = null;
+    _resetPushRecovery();
+    _pushQueue = null;
     _contactFlushTimer?.cancel();
     _contactFlushTimer = null;
     _messageEventsController.close();
     chatsChanged.dispose();
+    historyResyncRevision.dispose();
   }
 
-  void _handleSessionState(SessionState state) {
+  void _handleSessionState(Api api, SessionState state) {
     if (state == SessionState.disconnected) _clearSessionCaches();
+    final recovery = _pushRecoveryEpoch;
+    if (state == SessionState.online &&
+        recovery != null &&
+        api.sessionEpoch != recovery) {
+      _startPushEpoch(api.sessionEpoch);
+      _pushRecoveryEpoch = null;
+      _pushQueue?.setPaused(false);
+      historyResyncRevision.value++;
+    }
   }
 
   void resetForAccountSwitch() {
+    _resetPushRecovery();
+    _paginatedAccountId = null;
     MessageSessionCache.clearAll();
     _clearSessionCaches();
+  }
+
+  void _resetPushRecovery() {
+    _pushGeneration++;
+    _pushRecoveryEpoch = null;
+    _pushQueue?.reset();
   }
 
   void _clearSessionCaches() {
@@ -800,12 +831,48 @@ class ChatsModule {
     TiledSvgPattern.clearCache();
   }
 
+  static const _queuedOpcodes = {
+    Opcode.notifMessage,
+    Opcode.notifMark,
+    Opcode.notifChat,
+    Opcode.notifMsgReactionsChanged,
+    Opcode.notifMsgDelete,
+    Opcode.notifPresence,
+  };
+
+  void _startPushEpoch(int epoch) {
+    if (_pushEpoch == epoch) return;
+    _pushEpoch = epoch;
+    _pushQueue?.setPaused(_pushRecoveryEpoch != null);
+    _pushQueue?.resumeAdmissions();
+  }
+
   void _enqueueGlobalPush(Api api, Packet packet) {
-    _pushQueue = _pushQueue
-        .then((_) => _handleGlobalPush(api, packet))
-        .catchError((Object e) {
-          logger.w('Ошибка обработки пуша: $e');
-        });
+    final queue = _pushQueue;
+    if (queue == null || !_queuedOpcodes.contains(packet.opcode)) return;
+    _startPushEpoch(api.sessionEpoch);
+    if (queue.add(packet) == PushAdmission.overflow) {
+      logger.w(
+        'Chat push backlog exceeded its budget '
+        '(${queue.retainedPackets} packets, ${queue.retainedBytes} bytes)',
+      );
+      _pushRecoveryEpoch = _pushEpoch;
+      queue.setPaused(false);
+      unawaited(_resyncAfterPushBacklog(api, queue, _pushEpoch, _pushGeneration));
+    }
+  }
+
+  Future<void> _resyncAfterPushBacklog(
+    Api api,
+    BoundedPushQueue queue,
+    int epoch,
+    int generation,
+  ) async {
+    await queue.drained;
+    if (_pushGeneration != generation || _pushRecoveryEpoch != epoch) return;
+    _paginatedAccountId = null;
+    MessageSessionCache.clearAll(accountChanged: false);
+    api.requestPushResync(epoch);
   }
 
   Future<void> _handleGlobalPush(Api api, Packet packet) async {
@@ -1162,8 +1229,9 @@ class ChatsModule {
   Future<List<String>> reconcileDeletedFromFetch(
     int accountId,
     int chatId,
-    List<CachedMessage> serverMessages,
-  ) async {
+    List<CachedMessage> serverMessages, {
+    List<CachedMessage>? loadedWindow,
+  }) async {
     if (serverMessages.isEmpty) return const [];
 
     final serverIds = <String>{};
@@ -1175,29 +1243,34 @@ class ChatsModule {
       if (m.time > maxTime) maxTime = m.time;
     }
 
-    final cached = await AppDatabase.loadMessages(
-      accountId,
-      chatId,
-      limit: 300,
-      onlyVisible: true,
-    );
+    final candidates = loadedWindow?.map((message) =>
+        (id: message.id, status: message.status, time: message.time)) ??
+        (await AppDatabase.loadMessages(
+          accountId,
+          chatId,
+          limit: 300,
+          onlyVisible: true,
+        )).map((row) => (
+          id: row['id'] as String,
+          status: row['status'] as String?,
+          time: row['time'] as int,
+        ));
 
     final newlyDeleted = <String>[];
-    for (final row in cached) {
-      final id = row['id']?.toString();
-      if (id == null || id.isEmpty || id.startsWith('temp_')) continue;
-      if (serverIds.contains(id)) continue;
-
-      final status = row['status']?.toString();
+    for (final candidate in candidates) {
+      final id = candidate.id;
+      if (id.isEmpty || id.startsWith('temp_') || serverIds.contains(id)) {
+        continue;
+      }
+      final status = candidate.status;
       if (status == 'pending' || status == 'sending' || status == 'error') {
         continue;
       }
-
-      final time = row['time'] is int
-          ? row['time'] as int
-          : int.tryParse(row['time']?.toString() ?? '') ?? 0;
-      if (time < minTime || time > maxTime) continue;
-
+      final time = candidate.time;
+      if (loadedWindow != null ? time <= minTime || time >= maxTime
+          : time < minTime || time > maxTime) {
+        continue;
+      }
       newlyDeleted.add(id);
     }
 
@@ -1620,6 +1693,8 @@ class ChatsModule {
   ) async {
     if (_paginatedAccountId == accountId) return;
     _paginatedAccountId = accountId;
+    final epoch = api.sessionEpoch;
+    final generation = _pushGeneration;
     try {
       var marker = loginData['chatMarker'];
       if (marker is! int || marker <= 0) return;
@@ -1632,6 +1707,7 @@ class ChatsModule {
           'marker': marker,
           'count': count,
         });
+        if (api.sessionEpoch != epoch || generation != _pushGeneration) return;
         if (resp == null) break;
         final chats = resp['chats'];
         if (chats is! List || chats.isEmpty) break;
@@ -1644,7 +1720,9 @@ class ChatsModule {
       }
       await applyFavorites(accountId);
     } catch (e) {
-      _paginatedAccountId = null;
+      if (api.sessionEpoch == epoch && generation == _pushGeneration) {
+        _paginatedAccountId = null;
+      }
       logger.w('Пагинация чатов: $e');
     }
   }

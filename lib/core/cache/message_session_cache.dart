@@ -89,9 +89,9 @@ class MessageSessionCache {
 
   static void remove(int accountId, int chatId) => _remove((accountId, chatId));
 
-  static void clearAll() {
+  static void clearAll({bool accountChanged = true}) {
     _store.clear();
     _bytes = 0;
-    _generation++;
+    if (accountChanged) _generation++;
   }
 }
