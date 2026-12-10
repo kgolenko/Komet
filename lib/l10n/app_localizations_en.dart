@@ -538,6 +538,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatInfoComments => 'comments:';
 
   @override
+  String get composerHint => 'Message';
+
+  @override
+  String get composerEditing => 'Editing message';
+
+  @override
+  String get composerCancelEdit => 'Cancel editing';
+
+  @override
+  String get composerSaveEdit => 'Save changes';
+
+  @override
+  String get composerEditEmpty => 'Enter text before saving the message';
+
+  @override
+  String get composerEditFailed => 'Could not edit the message';
+
+  @override
+  String get composerEditUnavailable => 'This message can no longer be edited';
+
+  @override
+  String get composerMentionLoadMore => 'Load more members';
+
+  @override
   String get commentsWrite => 'Comment';
 
   @override

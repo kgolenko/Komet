@@ -6,6 +6,7 @@ import 'package:komet/backend/modules/messages.dart';
 import 'package:komet/core/config/app_chat_chrome.dart';
 import 'package:komet/core/config/app_composer_background.dart';
 import 'package:komet/core/config/app_composer_style.dart';
+import 'package:komet/frontend/screens/chats/chat/message_edit_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/upload_status.dart';
 import 'package:komet/frontend/screens/chats/chat/video_note_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/view/composer_input.dart';
@@ -32,6 +33,7 @@ void main() {
     final hasText = ValueNotifier(false);
     final uploadStatus = ValueNotifier(const UploadStatus());
     final messageController = RichMessageController();
+    final messageEdit = MessageEditController(messageController);
     final focusNode = FocusNode();
     final attachAnimation = AnimationController(
       vsync: const TestVSync(),
@@ -71,7 +73,11 @@ void main() {
                 myId: 7,
                 hasText: hasText,
                 uploadStatus: uploadStatus,
-                messageController: messageController,
+                messageEdit: messageEdit,
+                onEditPrevious: () => false,
+                onCancelEdit: messageEdit.cancel,
+                onSaveEdit: () {},
+                hintText: 'Message',
                 messageFocusNode: focusNode,
                 voiceRec: voice,
                 note: note,
@@ -87,7 +93,6 @@ void main() {
                   forwards.value = const [];
                 },
                 formatElapsed: (milliseconds) => '$milliseconds',
-                contextMenuBuilder: (context, state) => const SizedBox.shrink(),
                 isMuted: false,
                 onToggleMute: () {},
                 showStickerButton: false,
@@ -123,6 +128,7 @@ void main() {
     reply.dispose();
     hasText.dispose();
     uploadStatus.dispose();
+    messageEdit.dispose();
     messageController.dispose();
     focusNode.dispose();
     attachAnimation.dispose();

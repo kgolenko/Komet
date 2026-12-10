@@ -539,6 +539,31 @@ class AppLocalizationsRu extends AppLocalizations {
   String get chatInfoComments => 'комментарии:';
 
   @override
+  String get composerHint => 'Сообщение';
+
+  @override
+  String get composerEditing => 'Редактирование';
+
+  @override
+  String get composerCancelEdit => 'Отменить редактирование';
+
+  @override
+  String get composerSaveEdit => 'Сохранить изменения';
+
+  @override
+  String get composerEditEmpty => 'Введите текст, чтобы сохранить сообщение';
+
+  @override
+  String get composerEditFailed => 'Не удалось изменить сообщение';
+
+  @override
+  String get composerEditUnavailable =>
+      'Это сообщение больше нельзя редактировать';
+
+  @override
+  String get composerMentionLoadMore => 'Загрузить ещё участников';
+
+  @override
   String get commentsWrite => 'Комментировать';
 
   @override

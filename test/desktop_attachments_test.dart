@@ -11,6 +11,7 @@ import 'package:komet/core/config/app_composer_style.dart';
 import 'package:komet/core/protocol/opcode_map.dart';
 import 'package:komet/core/protocol/packet.dart';
 import 'package:komet/frontend/screens/chats/chat/desktop_attachments.dart';
+import 'package:komet/frontend/screens/chats/chat/message_edit_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/upload_status.dart';
 import 'package:komet/frontend/screens/chats/chat/video_note_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/view/composer_input.dart';
@@ -189,6 +190,7 @@ void main() {
       final uploadStatus = ValueNotifier(const UploadStatus());
       final clipboardReady = ValueNotifier(false);
       final controller = RichMessageController();
+      final edit = MessageEditController(controller);
       final focus = FocusNode();
       late BuildContext composerContext;
       var sends = 0;
@@ -212,6 +214,7 @@ void main() {
         hasText.dispose();
         uploadStatus.dispose();
         clipboardReady.dispose();
+        edit.dispose();
         controller.dispose();
         focus.dispose();
         voice.dispose();
@@ -220,6 +223,9 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
           theme: ThemeData(splashFactory: NoSplash.splashFactory),
           home: Builder(
             builder: (context) {
@@ -238,7 +244,11 @@ void main() {
                     myId: 7,
                     hasText: hasText,
                     uploadStatus: uploadStatus,
-                    messageController: controller,
+                    messageEdit: edit,
+                    onEditPrevious: () => false,
+                    onCancelEdit: edit.cancel,
+                    onSaveEdit: () {},
+                    hintText: 'Message',
                     messageFocusNode: focus,
                     voiceRec: voice,
                     note: note,
@@ -254,7 +264,6 @@ void main() {
                     onCancelReply: () {},
                     onCancelForward: () {},
                     formatElapsed: (milliseconds) => '$milliseconds',
-                    contextMenuBuilder: (_, _) => const SizedBox.shrink(),
                     isMuted: false,
                     onToggleMute: () {},
                     showStickerButton: false,
@@ -287,6 +296,33 @@ void main() {
       await tester.pump();
       await tester.longPress(find.byIcon(Symbols.send));
       expect(schedules, 0);
+
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      expect(focus.hasPrimaryFocus, isTrue);
+      edit.start(
+        const CachedMessage(
+          id: '1',
+          accountId: 7,
+          chatId: 42,
+          senderId: 7,
+          time: 100,
+          text: 'Synthetic edit target',
+        ),
+      );
+      await tester.pump();
+      expect(tester.state(find.byType(EditableText)), same(editor));
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('Pending attachment'), findsNothing);
+      expect(find.text('Editing message'), findsOneWidget);
+      expect(find.byIcon(Symbols.check), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(tester.state(find.byType(EditableText)), same(editor));
+      expect(find.text('Pending attachment'), findsOneWidget);
+      expect(controller.text, 'Sample caption');
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

@@ -29,6 +29,21 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     self.setFrame(windowFrame, display: true)
     self.setFrameAutosaveName("MainWindow")
     RegisterGeneratedPlugins(registry: flutterViewController)
+    let spellCheckChannel = FlutterMethodChannel(
+      name: "ru.komet.app/composer_spellcheck",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    spellCheckChannel.setMethodCallHandler { call, result in
+      guard call.method == "SpellCheck.initiateSpellCheck" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let arguments = call.arguments as? [String], arguments.count == 2 else {
+        result(FlutterError(code: "invalid_arguments", message: nil, details: nil))
+        return
+      }
+      result(Self.spellingSuggestions(for: arguments[1], languageTag: arguments[0]))
+    }
 
     super.awakeFromNib()
     registerForDraggedTypes([.fileURL])
@@ -115,5 +130,42 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
 
   @IBAction func resetZoom(_ sender: Any?) {
     desktopMenuChannel?.invokeMethod("resetZoom", arguments: nil)
+  }
+
+  private static func spellingSuggestions(for text: String, languageTag: String) -> [[String: Any]] {
+    let checker = NSSpellChecker.shared
+    let locale = Locale(identifier: languageTag)
+    let languageCode = languageTag.split(separator: "-").first.map(String.init)
+    let languages = checker.availableLanguages
+    let language = [locale.identifier, languageCode]
+      .compactMap { $0 }
+      .first { languages.contains($0) }
+    let length = text.utf16.count
+    var offset = 0
+    var suggestions: [[String: Any]] = []
+    while offset < length {
+      let range = checker.checkSpelling(
+        of: text,
+        startingAt: offset,
+        language: language,
+        wrap: false,
+        inSpellDocumentWithTag: 0,
+        wordCount: nil
+      )
+      guard range.location != NSNotFound, range.length > 0 else { break }
+      offset = NSMaxRange(range)
+      let replacements = checker.guesses(
+        forWordRange: range,
+        in: text,
+        language: language,
+        inSpellDocumentWithTag: 0
+      ) ?? []
+      suggestions.append([
+        "startIndex": range.location,
+        "endIndex": offset,
+        "suggestions": replacements
+      ])
+    }
+    return suggestions
   }
 }

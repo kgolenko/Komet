@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/utils/text_format.dart';
 import '../../models/animoji.dart';
@@ -22,13 +23,6 @@ class _Interval {
   _Interval(this.start, this.end, {this.url});
 }
 
-class _MentionEntity {
-  int start;
-  int end;
-  final int userId;
-  _MentionEntity(this.start, this.end, this.userId);
-}
-
 class _AnimojiEntity {
   final int uid;
   int offset;
@@ -50,7 +44,8 @@ class RichMessageController extends TextEditingController {
 
   final Map<TextFormat, List<_Interval>> _intervals = {};
   final List<_AnimojiEntity> _animoji = [];
-  final List<_MentionEntity> _mentions = [];
+  final List<FormatRange> _retainedRanges = [];
+  List<SuggestionSpan> _spelling = const [];
   int _entitySeq = 0;
 
   RichMessageController({super.text});
@@ -101,8 +96,14 @@ class RichMessageController extends TextEditingController {
       selection: TextSelection.collapsed(offset: start + inserted.length),
     );
 
-    _mentions.add(_MentionEntity(start, start + name.length, userId));
-    _mentions.sort((a, b) => a.start.compareTo(b.start));
+    _retainedRanges.add(
+      FormatRange(
+        format: TextFormat.userMention,
+        start: start,
+        length: name.length,
+        entityId: userId,
+      ),
+    );
     notifyListeners();
   }
 
@@ -161,13 +162,13 @@ class RichMessageController extends TextEditingController {
     final oldText = value.text;
     final newText = newValue.text;
     if (oldText != newText) {
+      _spelling = const [];
       _remap(oldText, newText);
     }
     super.value = newValue;
   }
 
-  bool get hasFormatting =>
-      _intervals.values.any((list) => list.isNotEmpty) || _mentions.isNotEmpty;
+  bool get hasFormatting => _intervals.isNotEmpty || _retainedRanges.isNotEmpty;
 
   void clearFormatting() {
     if (_intervals.isEmpty) return;
@@ -176,21 +177,32 @@ class RichMessageController extends TextEditingController {
   }
 
   void setFormatRanges(Iterable<FormatRange> ranges) {
+    _loadFormatRanges(ranges, text.length);
+    notifyListeners();
+  }
+
+  void replaceContent(TextEditingValue next, Iterable<FormatRange> ranges) {
+    _loadFormatRanges(ranges, next.text.length);
+    _animoji.clear();
+    _spelling = const [];
+    if (value == next) {
+      notifyListeners();
+    } else {
+      super.value = next;
+    }
+  }
+
+  void _loadFormatRanges(Iterable<FormatRange> ranges, int textLength) {
     _intervals.clear();
-    _mentions.clear();
+    _retainedRanges.clear();
     for (final range in ranges) {
-      if (range.format == TextFormat.userMention) {
-        final userId = range.entityId;
-        if (userId != null) {
-          _mentions.add(_MentionEntity(range.start, range.end, userId));
-        }
-        continue;
-      }
       if (range.format == TextFormat.link) {
         final url = range.url;
         if (url == null ||
             url.isEmpty ||
-            !_validRange(range.start, range.end)) {
+            range.start < 0 ||
+            range.length <= 0 ||
+            range.end > textLength) {
           continue;
         }
         _intervals
@@ -198,16 +210,48 @@ class RichMessageController extends TextEditingController {
             .add(_Interval(range.start, range.end, url: url));
         continue;
       }
-      if (!composerFormats.contains(range.format)) continue;
-      _intervals
-          .putIfAbsent(range.format, () => [])
-          .add(_Interval(range.start, range.end));
+      if (composerFormats.contains(range.format)) {
+        _intervals
+            .putIfAbsent(range.format, () => [])
+            .add(_Interval(range.start, range.end));
+      } else {
+        _retainedRanges.add(range);
+      }
     }
-    _mentions.sort((a, b) => a.start.compareTo(b.start));
     for (final list in _intervals.values) {
       _normalize(list);
     }
+  }
+
+  void setSpellingSuggestions(List<SuggestionSpan> suggestions) {
+    _spelling =
+        suggestions
+            .where(
+              (span) =>
+                  span.range.isNormalized &&
+                  span.range.start >= 0 &&
+                  span.range.start < span.range.end &&
+                  span.range.end <= text.length,
+            )
+            .toList()
+          ..sort((a, b) => a.range.start.compareTo(b.range.start));
     notifyListeners();
+  }
+
+  SuggestionSpan? spellingSuggestionAt(TextSelection selection) {
+    if (!selection.isValid) return null;
+    for (final suggestion in _spelling) {
+      final range = suggestion.range;
+      if (selection.start >= range.start &&
+          selection.start < range.end &&
+          selection.end <= range.end) {
+        return suggestion;
+      }
+      if (selection.isCollapsed && selection.start == range.end) {
+        return suggestion;
+      }
+    }
+    return null;
   }
 
   List<Map<String, dynamic>> elementsForSend() {
@@ -228,17 +272,7 @@ class RichMessageController extends TextEditingController {
         );
       }
     });
-    for (final mention in _mentions) {
-      ranges.add(
-        FormatRange(
-          format: TextFormat.userMention,
-          start: mention.start,
-          length: mention.end - mention.start,
-          entityId: mention.userId,
-        ),
-      );
-    }
-    return ranges;
+    return [...ranges, ..._retainedRanges];
   }
 
   bool isFormatActive(TextFormat format) {
@@ -305,7 +339,7 @@ class RichMessageController extends TextEditingController {
   }
 
   void _remap(String oldText, String newText) {
-    if (_intervals.isEmpty && _animoji.isEmpty && _mentions.isEmpty) return;
+    if (!hasFormatting && _animoji.isEmpty) return;
     final oldLen = oldText.length;
     final newLen = newText.length;
 
@@ -345,15 +379,31 @@ class RichMessageController extends TextEditingController {
       }
     }
 
-    if (_mentions.isNotEmpty) {
-      _mentions.removeWhere(
-        (mention) => changeStart < mention.end && oldChangeEnd > mention.start,
-      );
-      for (final mention in _mentions) {
-        mention.start = mapStart(mention.start);
-        mention.end = mapEnd(mention.end);
+    final retained = <FormatRange>[];
+    for (final range in _retainedRanges) {
+      final atomic =
+          range.format == TextFormat.userMention ||
+          range.format == TextFormat.animoji;
+      if (atomic && changeStart < range.end && oldChangeEnd > range.start) {
+        continue;
       }
+      final start = mapStart(range.start);
+      final end = mapEnd(range.end);
+      if (end <= start) continue;
+      retained.add(
+        FormatRange(
+          format: range.format,
+          start: start,
+          length: end - start,
+          entityId: range.entityId,
+          entityName: range.entityName,
+          attributes: range.attributes,
+        ),
+      );
     }
+    _retainedRanges
+      ..clear()
+      ..addAll(retained);
 
     final empty = <TextFormat>[];
     _intervals.forEach((format, list) {
@@ -433,8 +483,13 @@ class RichMessageController extends TextEditingController {
   }) {
     final baseStyle = style ?? const TextStyle();
     final content = text;
-    if ((!hasFormatting && _animoji.isEmpty) || content.isEmpty) {
-      return TextSpan(style: baseStyle, text: content);
+    if ((!hasFormatting && _animoji.isEmpty && _spelling.isEmpty) ||
+        content.isEmpty) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
     }
 
     final ranges = _toFormatRanges();
@@ -449,6 +504,46 @@ class RichMessageController extends TextEditingController {
     final box = (baseStyle.fontSize ?? 16) * 1.4;
 
     final spans = <InlineSpan>[];
+    final composing = withComposing && value.isComposingRangeValid
+        ? value.composing
+        : TextRange.empty;
+    var suggestionIndex = 0;
+
+    void appendText(int start, int end, TextStyle formatStyle) {
+      while (start < end) {
+        while (suggestionIndex < _spelling.length &&
+            _spelling[suggestionIndex].range.end <= start) {
+          suggestionIndex++;
+        }
+        final spelling = suggestionIndex < _spelling.length
+            ? _spelling[suggestionIndex].range
+            : TextRange.empty;
+        var next = end;
+        for (final boundary in [
+          spelling.start,
+          spelling.end,
+          composing.start,
+          composing.end,
+        ]) {
+          if (boundary > start && boundary < next) next = boundary;
+        }
+        final isComposing = start >= composing.start && start < composing.end;
+        final misspelled = start >= spelling.start && start < spelling.end;
+        final style = isComposing || misspelled
+            ? formatStyle.copyWith(
+                decoration: TextDecoration.combine([
+                  TextDecoration.underline,
+                  ?formatStyle.decoration,
+                ]),
+                decorationColor: misspelled ? Colors.red : null,
+                decorationStyle: misspelled ? TextDecorationStyle.wavy : null,
+              )
+            : formatStyle;
+        spans.add(TextSpan(text: content.substring(start, next), style: style));
+        start = next;
+      }
+    }
+
     for (final segment in segments) {
       final segStyle = applyTextFormats(
         baseStyle,
@@ -466,21 +561,14 @@ class RichMessageController extends TextEditingController {
           continue;
         }
         if (runStart < i) {
-          spans.add(
-            TextSpan(text: content.substring(runStart, i), style: segStyle),
-          );
+          appendText(runStart, i, segStyle);
         }
         spans.add(_animojiSpan(entity, box));
         i += _animojiPlaceholder.length;
         runStart = i;
       }
       if (runStart < segment.end) {
-        spans.add(
-          TextSpan(
-            text: content.substring(runStart, segment.end),
-            style: segStyle,
-          ),
-        );
+        appendText(runStart, segment.end, segStyle);
       }
     }
     return TextSpan(style: baseStyle, children: spans);

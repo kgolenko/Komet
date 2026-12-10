@@ -1118,6 +1118,54 @@ abstract class AppLocalizations {
   /// **'comments:'**
   String get chatInfoComments;
 
+  /// No description provided for @composerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get composerHint;
+
+  /// No description provided for @composerEditing.
+  ///
+  /// In en, this message translates to:
+  /// **'Editing message'**
+  String get composerEditing;
+
+  /// No description provided for @composerCancelEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel editing'**
+  String get composerCancelEdit;
+
+  /// No description provided for @composerSaveEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Save changes'**
+  String get composerSaveEdit;
+
+  /// No description provided for @composerEditEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter text before saving the message'**
+  String get composerEditEmpty;
+
+  /// No description provided for @composerEditFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not edit the message'**
+  String get composerEditFailed;
+
+  /// No description provided for @composerEditUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This message can no longer be edited'**
+  String get composerEditUnavailable;
+
+  /// No description provided for @composerMentionLoadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more members'**
+  String get composerMentionLoadMore;
+
   /// No description provided for @commentsWrite.
   ///
   /// In en, this message translates to:
