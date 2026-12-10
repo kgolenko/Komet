@@ -1569,9 +1569,13 @@ class ChatsModule {
     Map<dynamic, dynamic> presenceMap = const {},
   }) async {
     final cachedAt = DateTime.now().millisecondsSinceEpoch;
-    final existingRows = await AppDatabase.loadChats(
+    final ids = chats
+        .whereType<Map>()
+        .map((chat) => chat['id'])
+        .whereType<int>();
+    final existingRows = await AppDatabase.loadChatsByIds(
       accountId,
-      includeHidden: true,
+      ids.toList(),
     );
     final existing = {
       for (final row in existingRows)
@@ -1647,6 +1651,7 @@ class ChatsModule {
   Future<List<CachedChat>> getChats(
     int accountId, {
     bool includeHidden = false,
+    bool listIndexOnly = false,
   }) async {
     try {
       if (_repairedSenders.add(accountId)) {
@@ -1655,19 +1660,34 @@ class ChatsModule {
       final rows = await AppDatabase.loadChats(
         accountId,
         includeHidden: includeHidden,
+        listIndexOnly: listIndexOnly,
       );
       final list = rows
           .map(CachedChat.fromDbRow)
           .map(_withPendingPhoto)
           .toList();
       if (_pendingPhotos.isNotEmpty) {
-        list.sort((a, b) => b.lastEventTime.compareTo(a.lastEventTime));
+        list.sort((a, b) {
+          final time = b.lastEventTime.compareTo(a.lastEventTime);
+          return time == 0 ? b.id.compareTo(a.id) : time;
+        });
       }
       return list;
     } catch (e) {
       logger.e("Ошибка при получении чатов: $e");
       return [];
     }
+  }
+
+  Future<Map<int, CachedChat>> getChatListDetails(
+    int accountId,
+    List<int> chatIds,
+  ) async {
+    final rows = await AppDatabase.loadChatsByIds(accountId, chatIds);
+    return {
+      for (final row in rows)
+        row['id'] as int: _withPendingPhoto(CachedChat.fromDbRow(row)),
+    };
   }
 
   Future<List<CachedChat>> getChat(int accountId, int chatId) async {

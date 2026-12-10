@@ -330,6 +330,9 @@ class _ChatListScreenState extends State<ChatListScreen>
   ProfileData? _profile;
 
   List<CachedChat> _chats = [];
+  static const int _chatDetailsPageSize = 40;
+  static const int _chatDetailsPageCapacity = 8;
+  final _chatDetailsPages = <(int, int), Future<Map<int, CachedChat>>>{};
   int _archivedCount = 0;
   int _archivedUnread = 0;
   bool _archiveHadChats = false;
@@ -1087,6 +1090,11 @@ class _ChatListScreenState extends State<ChatListScreen>
       _syncFolderChatScrollControllersForCount(1);
       if (mounted) {
         setState(() {
+          _profile = null;
+          _chats = [];
+          _chatDetailsPages.clear();
+          _archivedCount = 0;
+          _archivedUnread = 0;
           _folders = [];
           _selectedFolderId = null;
           _foldersListKnown = null;
@@ -1102,6 +1110,7 @@ class _ChatListScreenState extends State<ChatListScreen>
         p.id,
         includeHidden:
             widget.archiveMode || KometSettings.showHiddenChats.value,
+        listIndexOnly: true,
       );
       final archivedIds = ArchivedChatsStore.instance.archivedChatIds(p.id);
       var archivedCount = 0;
@@ -1164,6 +1173,7 @@ class _ChatListScreenState extends State<ChatListScreen>
         setState(() {
           _profile = p;
           _chats = filteredChats;
+          _chatDetailsPages.clear();
           _archivedCount = archivedCount;
           _archivedUnread = archivedUnread;
           _contactIds = contactIds;
@@ -1187,8 +1197,6 @@ class _ChatListScreenState extends State<ChatListScreen>
           _isInitialLoading = false;
         });
         _syncShimmer();
-        _prefetchContactsForChats(loadedChats);
-        unawaited(_prefetchPresenceForChats(loadedChats));
         if (widget.archiveMode) {
           if (filteredChats.isNotEmpty) {
             _archiveHadChats = true;
@@ -1263,7 +1271,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     return 0;
   }
 
-  bool _presencePrefetchRunning = false;
+  final Set<int> _inflightPresenceIds = {};
 
   Set<int> _dialogPeerIds(List<CachedChat> chats) {
     final myId = _profile?.id;
@@ -1281,15 +1289,14 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   Future<void> _prefetchPresenceForChats(List<CachedChat> chats) async {
-    if (_presencePrefetchRunning) return;
     if (_sessionState != SessionState.online) return;
-    final ids = _dialogPeerIds(chats);
+    final ids = _dialogPeerIds(chats)..removeAll(_inflightPresenceIds);
     if (ids.isEmpty) return;
-    _presencePrefetchRunning = true;
+    _inflightPresenceIds.addAll(ids);
     try {
       await PresenceFetch.ensureFor(ids);
     } finally {
-      _presencePrefetchRunning = false;
+      _inflightPresenceIds.removeAll(ids);
     }
   }
 
@@ -2168,6 +2175,42 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
+  Future<Map<int, CachedChat>> _loadChatDetailsPage(
+    int folderIndex,
+    int index,
+    List<CachedChat> entries,
+  ) {
+    final page = index ~/ _chatDetailsPageSize;
+    final key = (folderIndex, page);
+    final cached = _chatDetailsPages.remove(key);
+    if (cached != null) return _chatDetailsPages[key] = cached;
+
+    final start = page * _chatDetailsPageSize;
+    final ids = entries
+        .skip(start)
+        .take(_chatDetailsPageSize)
+        .map((chat) => chat.id);
+    final accountId = entries[index].accountId;
+    final revision = _chatListRevision;
+    final future = chats.getChatListDetails(accountId, ids.toList()).then((
+      details,
+    ) {
+      if (mounted &&
+          _profile?.id == accountId &&
+          _chatListRevision == revision) {
+        final rows = details.values.toList();
+        unawaited(_prefetchContactsForChats(rows));
+        unawaited(_prefetchPresenceForChats(rows));
+      }
+      return details;
+    });
+    _chatDetailsPages[key] = future;
+    if (_chatDetailsPages.length > _chatDetailsPageCapacity) {
+      _chatDetailsPages.remove(_chatDetailsPages.keys.first);
+    }
+    return future;
+  }
+
   Widget _buildFolderChatPage(int pageIndex) {
     final chats = _chatsForPageIndex(pageIndex);
     final sc = _folderChatScrollControllers[pageIndex];
@@ -2244,104 +2287,19 @@ class _ChatListScreenState extends State<ChatListScreen>
                   final chatIndex = hasSeparator && index > pinnedCount
                       ? index - 1
                       : index;
-                  final chat = chats[chatIndex];
-                  final isPinned = (chat.favIndex ?? 0) > 0;
-                  final selection = _chatSelection(chat);
-
-                  if (chat.type == 'DIALOG' && chat.id != 0) {
-                    final secondId = _dialogPeerId(chat);
-                    final isVerified =
-                        ContactCache.isOfficial(secondId) || chat.isOfficial;
-
-                    final isPlaceholder = chat.isLastMsgDeleted;
-                    final previewText = isPlaceholder
-                        ? 'зайдите в чат для подгрузки'
-                        : (chat.lastMsgTextOneLine ?? '');
-                    return _animateChatTile(
-                      chat.id.toString(),
-                      _buildChatItem(
-                        chat,
-                        selection,
-                        previewText,
-                        _formatTime(chat.lastMsgTime),
-                        presenceUserId: secondId,
-                        unreadCount: chat.unreadCount,
-                        hasMention: chat.hasUnreadMention,
-                        isMuted: chat.isMuted,
-                        isVerified: isVerified,
-                        isPinned: isPinned,
-                        messageItalic: isPlaceholder,
-                        draft: _draftFor(chat.id),
-                        ownStatus: _ownStatusFor(chat, isPlaceholder),
-                        ownRead: chat.lastMsgReadByOthers,
-                        messageRanges: isPlaceholder
-                            ? const []
-                            : chat.lastMsgFormatRanges,
-                        previewMessageId: isPlaceholder ? null : chat.lastMsgId,
-                        previewCipherText: isPlaceholder
-                            ? null
-                            : chat.lastMsgTextOneLine,
-                        previewMedia: isPlaceholder ? null : chat.lastMsgMedia,
-                        titleIcon: chatKindIcon(
-                          'DIALOG',
-                          isBot: _isBotDialog(secondId, chat),
-                        ),
-                        hasMiniApp: _hasMiniApp(secondId, chat),
-                      ),
-                    );
-                  } else {
-                    final isPlaceholder = chat.isLastMsgDeleted;
-                    final isSavedWelcome =
-                        chat.id == 0 && chat.lastMsgText == _savedWelcomeKey;
-                    final sender = chat.lastMsgSenderId != null
-                        ? ContactCache.get(chat.lastMsgSenderId!)
-                        : null;
-
-                    final senderPrefix =
-                        !isPlaceholder &&
-                            sender?.isNotEmpty == true &&
-                            chat.id != 0
-                        ? "$sender: "
-                        : "";
-                    final body = isPlaceholder
-                        ? 'зайдите в чат для подгрузки'
-                        : isSavedWelcome
-                        ? AppLocalizations.of(
-                            context,
-                          )!.savedMessagesEmptyPreview
-                        : (chat.lastMsgTextOneLine ?? '');
-
-                    return _animateChatTile(
-                      chat.id.toString(),
-                      _buildChatItem(
-                        chat,
-                        selection,
-                        body,
-                        _formatTime(chat.lastMsgTime),
-                        unreadCount: chat.unreadCount,
-                        hasMention: chat.hasUnreadMention,
-                        isMuted: chat.isMuted,
-                        isVerified: chat.isOfficial,
-                        isPinned: isPinned,
-                        messageItalic: isPlaceholder || isSavedWelcome,
-                        draft: chat.id == 0 ? null : _draftFor(chat.id),
-                        ownStatus: _ownStatusFor(chat, isPlaceholder),
-                        ownRead: chat.lastMsgReadByOthers,
-                        messageRanges: isPlaceholder || isSavedWelcome
-                            ? const []
-                            : chat.lastMsgFormatRanges,
-                        previewMessageId: isPlaceholder ? null : chat.lastMsgId,
-                        previewPrefix: senderPrefix,
-                        previewCipherText: isPlaceholder || isSavedWelcome
-                            ? null
-                            : chat.lastMsgText,
-                        previewMedia: isPlaceholder ? null : chat.lastMsgMedia,
-                        titleIcon: chat.id == 0
-                            ? null
-                            : chatKindIcon(chat.type, isBot: false),
-                      ),
-                    );
-                  }
+                  final entry = chats[chatIndex];
+                  return FutureBuilder<Map<int, CachedChat>>(
+                    key: ValueKey('chat_${entry.id}'),
+                    future: _loadChatDetailsPage(pageIndex, chatIndex, chats),
+                    builder: (context, snapshot) {
+                      final detailed = snapshot.data?[entry.id];
+                      return _buildChatListTile(
+                        detailed != null && detailed.accountId == entry.accountId
+                            ? detailed
+                            : entry,
+                      );
+                    },
+                  );
                 },
                 childCount: totalItems,
                 findChildIndexCallback: (Key key) {
@@ -2362,6 +2320,106 @@ class _ChatListScreenState extends State<ChatListScreen>
         ],
       ),
     );
+  }
+
+  Widget _buildChatListTile(CachedChat chat) {
+    final isPinned = (chat.favIndex ?? 0) > 0;
+    final selection = _chatSelection(chat);
+
+    if (chat.type == 'DIALOG' && chat.id != 0) {
+      final secondId = _dialogPeerId(chat);
+      final isVerified =
+          ContactCache.isOfficial(secondId) || chat.isOfficial;
+
+      final isPlaceholder = chat.isLastMsgDeleted;
+      final previewText = isPlaceholder
+          ? 'зайдите в чат для подгрузки'
+          : (chat.lastMsgTextOneLine ?? '');
+      return _animateChatTile(
+        chat.id.toString(),
+        _buildChatItem(
+          chat,
+          selection,
+          previewText,
+          _formatTime(chat.lastMsgTime),
+          presenceUserId: secondId,
+          unreadCount: chat.unreadCount,
+          hasMention: chat.hasUnreadMention,
+          isMuted: chat.isMuted,
+          isVerified: isVerified,
+          isPinned: isPinned,
+          messageItalic: isPlaceholder,
+          draft: _draftFor(chat.id),
+          ownStatus: _ownStatusFor(chat, isPlaceholder),
+          ownRead: chat.lastMsgReadByOthers,
+          messageRanges: isPlaceholder
+              ? const []
+              : chat.lastMsgFormatRanges,
+          previewMessageId: isPlaceholder ? null : chat.lastMsgId,
+          previewCipherText: isPlaceholder
+              ? null
+              : chat.lastMsgTextOneLine,
+          previewMedia: isPlaceholder ? null : chat.lastMsgMedia,
+          titleIcon: chatKindIcon(
+            'DIALOG',
+            isBot: _isBotDialog(secondId, chat),
+          ),
+          hasMiniApp: _hasMiniApp(secondId, chat),
+        ),
+      );
+    } else {
+      final isPlaceholder = chat.isLastMsgDeleted;
+      final isSavedWelcome =
+          chat.id == 0 && chat.lastMsgText == _savedWelcomeKey;
+      final sender = chat.lastMsgSenderId != null
+          ? ContactCache.get(chat.lastMsgSenderId!)
+          : null;
+
+      final senderPrefix =
+          !isPlaceholder &&
+              sender?.isNotEmpty == true &&
+              chat.id != 0
+          ? "$sender: "
+          : "";
+      final body = isPlaceholder
+          ? 'зайдите в чат для подгрузки'
+          : isSavedWelcome
+          ? AppLocalizations.of(
+              context,
+            )!.savedMessagesEmptyPreview
+          : (chat.lastMsgTextOneLine ?? '');
+
+      return _animateChatTile(
+        chat.id.toString(),
+        _buildChatItem(
+          chat,
+          selection,
+          body,
+          _formatTime(chat.lastMsgTime),
+          unreadCount: chat.unreadCount,
+          hasMention: chat.hasUnreadMention,
+          isMuted: chat.isMuted,
+          isVerified: chat.isOfficial,
+          isPinned: isPinned,
+          messageItalic: isPlaceholder || isSavedWelcome,
+          draft: chat.id == 0 ? null : _draftFor(chat.id),
+          ownStatus: _ownStatusFor(chat, isPlaceholder),
+          ownRead: chat.lastMsgReadByOthers,
+          messageRanges: isPlaceholder || isSavedWelcome
+              ? const []
+              : chat.lastMsgFormatRanges,
+          previewMessageId: isPlaceholder ? null : chat.lastMsgId,
+          previewPrefix: senderPrefix,
+          previewCipherText: isPlaceholder || isSavedWelcome
+              ? null
+              : chat.lastMsgText,
+          previewMedia: isPlaceholder ? null : chat.lastMsgMedia,
+          titleIcon: chat.id == 0
+              ? null
+              : chatKindIcon(chat.type, isBot: false),
+        ),
+      );
+    }
   }
 
   Widget _buildChatsTabBody() {
@@ -3857,6 +3915,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     final all = await chats.getChats(
       p.id,
       includeHidden: KometSettings.showHiddenChats.value,
+      listIndexOnly: true,
     );
     final targets = all
         .where((c) => c.unreadCount > 0)

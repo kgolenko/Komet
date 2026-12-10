@@ -958,17 +958,42 @@ class AppDatabase {
   static Future<List<Map<String, dynamic>>> loadChats(
     int accountId, {
     bool includeHidden = false,
+    bool listIndexOnly = false,
   }) async {
     final db = await _instance;
     return db.query(
       'chats_cache',
+      columns: listIndexOnly ? _chatListIndexColumns : null,
       where: includeHidden
           ? 'account_id = ? AND in_list IN (1, 2)'
           : 'account_id = ? AND in_list = 1',
       whereArgs: [accountId],
-      orderBy: 'last_event_time DESC',
+      orderBy: 'last_event_time DESC, id DESC',
     );
   }
+
+  static const _chatListIndexColumns = [
+    'id',
+    'account_id',
+    'type',
+    'title',
+    'icon_url',
+    'last_msg_id',
+    'last_msg_time',
+    'last_msg_sender',
+    'last_msg_status',
+    'unread_count',
+    'last_event_time',
+    'cached_at',
+    'fav_index',
+    'dont_disturb_until',
+    'is_online',
+    'seen_time',
+    "CASE WHEN type = 'DIALOG' THEN participants END AS participants",
+    'options',
+    'owner',
+    'admins',
+  ];
 
   static Future<int> sumUnread(
     int accountId, {
@@ -1072,12 +1097,22 @@ class AppDatabase {
   ) async {
     if (ids.isEmpty) return const [];
     final db = await _instance;
-    final placeholders = List.filled(ids.length, '?').join(',');
-    return db.query(
-      'chats_cache',
-      where: 'account_id = ? AND id IN ($placeholders)',
-      whereArgs: [accountId, ...ids],
-    );
+    const chunkSize = 900;
+    final rows = <Map<String, dynamic>>[];
+    final uniqueIds = ids.toSet().toList();
+    for (var start = 0; start < uniqueIds.length; start += chunkSize) {
+      final end = (start + chunkSize).clamp(start, uniqueIds.length);
+      final chunk = uniqueIds.sublist(start, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      rows.addAll(
+        await db.query(
+          'chats_cache',
+          where: 'account_id = ? AND id IN ($placeholders)',
+          whereArgs: [accountId, ...chunk],
+        ),
+      );
+    }
+    return rows;
   }
 
   static Future<void> deleteChat(int chatId, int accountId) async {
