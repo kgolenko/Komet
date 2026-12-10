@@ -12,6 +12,7 @@ import '../../core/storage/token_storage.dart';
 import '../../core/utils/logger.dart';
 import '../../core/utils/text_format.dart';
 import '../../models/attachment.dart';
+import '../../models/chat_reaction_settings.dart';
 import 'chats.dart' show chats;
 
 class ContactCache {
@@ -1243,6 +1244,36 @@ class MessagesModule {
     };
 
     return _api.sendRequestOk(Opcode.msgDelete, payload);
+  }
+
+  Future<ChatReactionSettings?> resolveChatReactionSettings(
+    int chatId,
+    Object? summary,
+  ) async {
+    if (summary is Map &&
+        (summary['isActive'] == false ||
+            summary['chatId'] != null ||
+            summary['updateTime'] == 0)) {
+      return ChatReactionSettings.fromMap(summary);
+    }
+
+    final response = await _api.sendRequestMap(
+      Opcode.reactionsSettingsGetByChatId,
+      {
+        'chatIds': [chatId],
+      },
+    );
+    final settings = response?['chatReactionsSettings'];
+    if (settings is! List) return null;
+    if (settings.isEmpty && summary == null) {
+      return ChatReactionSettings.unrestricted;
+    }
+    for (final entry in settings.whereType<Map>()) {
+      if (entry['chatId'] == chatId) {
+        return ChatReactionSettings.fromMap(entry);
+      }
+    }
+    return null;
   }
 
   Future<({bool ok, Map<String, dynamic>? info})> setReaction(
