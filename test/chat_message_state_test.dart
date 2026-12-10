@@ -9,6 +9,7 @@ import 'package:komet/core/protocol/opcode_map.dart';
 import 'package:komet/core/protocol/packet.dart';
 import 'package:komet/core/storage/app_database.dart';
 import 'package:komet/core/storage/token_storage.dart';
+import 'package:komet/frontend/screens/chats/chat/chat_controller.dart';
 import 'package:komet/models/attachment.dart';
 import 'package:komet/models/chat_preview_media.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -134,6 +135,78 @@ void main() {
       await directory.delete(recursive: true);
     });
   });
+
+  test(
+    'SQLite history cursors traverse messages with the same timestamp',
+    () async {
+      await AppDatabase.saveChats([_chatRow().toDbRow()]);
+      await AppDatabase.saveMessages([
+        for (final id in ['601', '602', '603', '604'])
+          CachedMessage(
+            id: id,
+            accountId: _account,
+            chatId: _chat,
+            senderId: _peer,
+            time: 500,
+          ).toDbRow(),
+      ]);
+
+      final older = await AppDatabase.loadMessagesBefore(
+        _account,
+        _chat,
+        beforeTime: 500,
+        beforeId: '603',
+      );
+      final newer = await AppDatabase.loadMessagesAfter(
+        _account,
+        _chat,
+        afterTime: 500,
+        afterId: '602',
+        limit: 2,
+        onlyVisible: true,
+      );
+
+      expect(older.map((row) => row['id']), ['602', '601']);
+      expect(newer.map((row) => row['id']), ['603', '604']);
+    },
+  );
+
+  test(
+    'inline edit lookup starts at the latest message when history is detached',
+    () async {
+      await AppDatabase.saveChats([_chatRow().toDbRow()]);
+      final older = CachedMessage(
+        id: '601',
+        accountId: _account,
+        chatId: _chat,
+        senderId: _account,
+        time: 500,
+        text: 'Synthetic older draft',
+      );
+      final recent = CachedMessage(
+        id: '602',
+        accountId: _account,
+        chatId: _chat,
+        senderId: _account,
+        time: 501,
+        text: 'Synthetic latest draft',
+      );
+      await AppDatabase.saveMessages([older.toDbRow(), recent.toDbRow()]);
+      final controller = ChatController()
+        ..myId = _account
+        ..chatId = _chat
+        ..messages = [older]
+        ..hasNewerHistory = true;
+      addTearDown(controller.dispose);
+
+      expect(controller.editableMessageBefore(null), isNull);
+      final previous = await controller.findCachedEditTarget(
+        null,
+        stillRequested: () => true,
+      );
+      expect(previous?.id, recent.id);
+    },
+  );
 
   test('reply resolves its original from the source chat cache', () async {
     await AppDatabase.saveMessages([

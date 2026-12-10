@@ -1193,7 +1193,7 @@ class AppDatabase {
           ? 'account_id = ? AND chat_id = ? AND deleted = 0'
           : 'account_id = ? AND chat_id = ?',
       whereArgs: [accountId, chatId],
-      orderBy: 'time DESC',
+      orderBy: 'time DESC, id DESC',
       limit: limit,
       offset: offset,
     );
@@ -1203,17 +1203,57 @@ class AppDatabase {
     int accountId,
     int chatId, {
     required int beforeTime,
+    String? beforeId,
     int limit = 30,
     bool onlyVisible = false,
+  }) => _loadMessagesAtEdge(
+    accountId,
+    chatId,
+    time: beforeTime,
+    id: beforeId,
+    limit: limit,
+    onlyVisible: onlyVisible,
+    newer: false,
+  );
+
+  static Future<List<Map<String, dynamic>>> loadMessagesAfter(
+    int accountId,
+    int chatId, {
+    required int afterTime,
+    required String afterId,
+    required int limit,
+    required bool onlyVisible,
+  }) => _loadMessagesAtEdge(
+    accountId,
+    chatId,
+    time: afterTime,
+    id: afterId,
+    limit: limit,
+    onlyVisible: onlyVisible,
+    newer: true,
+  );
+
+  static Future<List<Map<String, dynamic>>> _loadMessagesAtEdge(
+    int accountId,
+    int chatId, {
+    required int time,
+    required String? id,
+    required int limit,
+    required bool onlyVisible,
+    required bool newer,
   }) async {
     final db = await _instance;
+    final comparison = newer ? '>' : '<';
+    final order = newer ? 'ASC' : 'DESC';
+    final filter = onlyVisible ? ' AND deleted = 0' : '';
+    final cursor = id == null
+        ? 'time $comparison ?'
+        : '(time, id) $comparison (?, ?)';
     return db.query(
       'messages',
-      where: onlyVisible
-          ? 'account_id = ? AND chat_id = ? AND deleted = 0 AND time < ?'
-          : 'account_id = ? AND chat_id = ? AND time < ?',
-      whereArgs: [accountId, chatId, beforeTime],
-      orderBy: 'time DESC',
+      where: 'account_id = ? AND chat_id = ?$filter AND $cursor',
+      whereArgs: [accountId, chatId, time, ?id],
+      orderBy: 'time $order, id $order',
       limit: limit,
     );
   }
@@ -1259,6 +1299,7 @@ class AppDatabase {
     int accountId,
     int chatId, {
     required int centerTime,
+    String? centerId,
     int before = 40,
     int after = 20,
     bool onlyVisible = false,

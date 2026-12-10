@@ -10,6 +10,7 @@ import '../../../../core/config/komet_settings.dart';
 import '../../../../core/storage/app_database.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../../main.dart';
+import 'chat_history_window.dart';
 
 class HistoryGap {
   HistoryGap({
@@ -40,6 +41,18 @@ class ChatController extends ChangeNotifier {
   bool hasMoreHistory = true;
   bool isLoadingMore = false;
   bool historyKickedOff = false;
+  bool hasNewerHistory = false;
+  bool isLoadingNewer = false;
+  int newerEvictedCount = 0;
+
+  final int _cacheGeneration = MessageSessionCache.generation;
+
+  CachedMessage? get oldestPersisted =>
+      messages.where((message) => !isLocalChatMessage(message)).firstOrNull;
+
+  CachedMessage? get newestPersisted => messages.reversed
+      .where((message) => !isLocalChatMessage(message))
+      .firstOrNull;
   bool loadingGap = false;
 
   final List<HistoryGap> gaps = [];
@@ -90,6 +103,7 @@ class ChatController extends ChangeNotifier {
   }
 
   CachedMessage? editableMessageBefore(CachedMessage? current) {
+    if (current == null && hasNewerHistory) return null;
     final currentIndex = current == null
         ? messages.length
         : messages.lastIndexWhere((message) => message.id == current.id);
@@ -112,26 +126,29 @@ class ChatController extends ChangeNotifier {
     required bool Function() stillRequested,
   }) async {
     if (myId == 0) return null;
-    var before =
+    final beforeMessage =
         current != null && !messages.any((message) => message.id == current.id)
-        ? current.time
-        : messages.firstOrNull?.time ??
-              DateTime.now().millisecondsSinceEpoch + 1;
+        ? current
+        : (current == null && hasNewerHistory ? null : oldestPersisted);
+    var before = beforeMessage != null
+        ? ChatMessageCursor.of(beforeMessage)
+        : ChatMessageCursor(DateTime.now().millisecondsSinceEpoch + 1, '');
     final timeout = _editTimeout;
     final cutoff = timeout == null
         ? 0
         : DateTime.now().millisecondsSinceEpoch - timeout.inMilliseconds;
-    while (before > cutoff && stillRequested()) {
+    while (before.time > cutoff && stillRequested()) {
       final page = await loadOlderFromDb(
-        before,
+        before.time,
         true,
         limit: historyInitialLimit,
+        beforeId: before.id,
       );
       if (!stillRequested() || page.isEmpty) return null;
       final target = page.where(_isEditableText).firstOrNull;
       if (target != null || page.length < historyInitialLimit) return target;
-      final next = page.last.time;
-      if (next >= before) return null;
+      final next = ChatMessageCursor.of(page.last);
+      if (next.compareTo(before) >= 0) return null;
       before = next;
     }
     return null;
@@ -141,7 +158,23 @@ class ChatController extends ChangeNotifier {
     messagesRev.value++;
   }
 
-  int prependOlder(List<CachedMessage> olderDesc) {
+  bool trimToWindow({String? anchorId, bool keepOldest = false}) {
+    final window = limitChatHistory(
+      messages,
+      anchorId: anchorId,
+      keepOldest: keepOldest,
+    );
+    if (identical(window.messages, messages)) return false;
+    messages = window.messages;
+    if (window.evictedOlder > 0) hasMoreHistory = true;
+    if (window.evictedNewer > 0) {
+      hasNewerHistory = true;
+      newerEvictedCount += window.evictedNewer;
+    }
+    return true;
+  }
+
+  int prependOlder(List<CachedMessage> olderDesc, {String? anchorId}) {
     if (olderDesc.isEmpty) return 0;
     final existing = messages.map((m) => m.id).toSet();
     final toAdd = <CachedMessage>[];
@@ -149,12 +182,20 @@ class ChatController extends ChangeNotifier {
       if (existing.add(m.id)) toAdd.add(m);
     }
     if (toAdd.isEmpty) return 0;
-    messages = [...toAdd, ...messages];
+    messages = [...toAdd, ...messages]
+      ..sort(
+        (a, b) => ChatMessageCursor.of(a).compareTo(ChatMessageCursor.of(b)),
+      );
+    trimToWindow(anchorId: anchorId, keepOldest: true);
     messagesRev.value++;
     return toAdd.length;
   }
 
-  bool mergeMessages(List<CachedMessage> decodedDesc) {
+  bool mergeMessages(
+    List<CachedMessage> decodedDesc, {
+    String? anchorId,
+    bool keepOldest = false,
+  }) {
     final byId = <String, CachedMessage>{for (final m in messages) m.id: m};
     var changed = false;
     for (final fresh in decodedDesc) {
@@ -170,15 +211,27 @@ class ChatController extends ChangeNotifier {
 
     if (!changed) return false;
 
-    final merged = byId.values.toList()
-      ..sort((a, b) {
-        final byTime = a.time.compareTo(b.time);
-        return byTime != 0 ? byTime : a.id.compareTo(b.id);
-      });
-
-    messages = merged;
+    messages = byId.values.toList()
+      ..sort(
+        (a, b) => ChatMessageCursor.of(a).compareTo(ChatMessageCursor.of(b)),
+      );
+    trimToWindow(anchorId: anchorId, keepOldest: keepOldest);
     messagesRev.value++;
     return true;
+  }
+
+  bool mergeLatest(List<CachedMessage> page) {
+    if (hasNewerHistory || page.isEmpty) return false;
+    final newest = newestPersisted;
+    if (newest != null &&
+        ChatMessageCursor.of(
+              page.last,
+            ).compareTo(ChatMessageCursor.of(newest)) >
+            0) {
+      messages = messages.where(isLocalChatMessage).toList();
+      hasMoreHistory = true;
+    }
+    return mergeMessages(page);
   }
 
   bool _sameMessage(CachedMessage a, CachedMessage b) {
@@ -206,11 +259,13 @@ class ChatController extends ChangeNotifier {
     int beforeTime,
     bool onlyVisible, {
     int? limit,
+    String? beforeId,
   }) async {
     final rows = await AppDatabase.loadMessagesBefore(
       myId,
       chatId,
       beforeTime: beforeTime,
+      beforeId: beforeId,
       limit: limit ?? historyPageSize,
       onlyVisible: onlyVisible,
     );
@@ -235,12 +290,14 @@ class ChatController extends ChangeNotifier {
 
   Future<List<CachedMessage>> loadWindowFromDb(
     int centerTime,
-    bool onlyVisible,
-  ) async {
+    bool onlyVisible, {
+    required String centerId,
+  }) async {
     final rows = await AppDatabase.loadMessagesAround(
       myId,
       chatId,
       centerTime: centerTime,
+      centerId: centerId,
       before: jumpWindowBefore,
       after: jumpWindowAfter,
       onlyVisible: onlyVisible,
@@ -252,10 +309,20 @@ class ChatController extends ChangeNotifier {
     required String targetId,
     required int targetTime,
   }) async {
-    if (myId == 0 || targetTime <= 0) return false;
+    if (myId == 0) return false;
+    if (targetTime <= 0) {
+      final row = await AppDatabase.loadMessage(myId, chatId, targetId);
+      if (!isMounted()) return false;
+      targetTime = row?['time'] as int? ?? 0;
+      if (targetTime <= 0) return false;
+    }
     final onlyVisible = !KometSettings.viewDeleted.value;
 
-    var window = await loadWindowFromDb(targetTime, onlyVisible);
+    var window = await loadWindowFromDb(
+      targetTime,
+      onlyVisible,
+      centerId: targetId,
+    );
     if (!isMounted()) return false;
 
     if (!window.any((m) => m.id == targetId)) {
@@ -270,37 +337,35 @@ class ChatController extends ChangeNotifier {
       if (fetched.isNotEmpty && KometSettings.viewDeleted.value) {
         await chats.reconcileDeletedFromFetch(myId, chatId, fetched);
       }
-      window = await loadWindowFromDb(targetTime, onlyVisible);
+      window = await loadWindowFromDb(
+        targetTime,
+        onlyVisible,
+        centerId: targetId,
+      );
       if (!isMounted()) return false;
     }
 
-    if (window.isEmpty) return false;
+    if (!window.any((message) => message.id == targetId)) return false;
 
-    final oldestLoaded = messages.isEmpty ? 0 : messages.first.time;
-    final reachesLoaded =
-        messages.isEmpty || window.any((m) => m.time >= oldestLoaded);
-
-    mergeMessages(window);
-
-    if (reachesLoaded) {
-      persistSessionCache();
-    } else {
-      _markGapAfterWindow(window);
+    final previousOldest = oldestPersisted;
+    final previousNewest = newestPersisted;
+    final oldest = window.last;
+    final newest = window.first;
+    if (previousOldest != null && newest.time < previousOldest.time) {
+      _markGap(newest, previousOldest);
+      hasMoreHistory = true;
+    } else if (previousNewest != null && previousNewest.time < oldest.time) {
+      _markGap(previousNewest, oldest);
     }
-    return messages.any((m) => m.id == targetId);
+    mergeMessages(window, anchorId: targetId);
+    persistSessionCache();
+    return true;
   }
 
-  void _markGapAfterWindow(List<CachedMessage> window) {
-    var edge = window.first;
-    for (final m in window) {
-      if (m.time > edge.time) edge = m;
-    }
-    final idx = messages.indexWhere((m) => m.id == edge.id);
-    if (idx == -1 || idx + 1 >= messages.length) return;
-    final tailTime = messages[idx + 1].time;
-    gaps.removeWhere((g) => g.tailTime == tailTime);
+  void _markGap(CachedMessage edge, CachedMessage tail) {
+    gaps.removeWhere((gap) => gap.tailTime == tail.time);
     gaps.add(
-      HistoryGap(edgeId: edge.id, edgeTime: edge.time, tailTime: tailTime),
+      HistoryGap(edgeId: edge.id, edgeTime: edge.time, tailTime: tail.time),
     );
   }
 
@@ -311,7 +376,7 @@ class ChatController extends ChangeNotifier {
 
   Future<int> fillGapForward(
     HistoryGap gap, {
-    void Function()? beforeApply,
+    String? Function()? beforeApply,
   }) async {
     if (loadingGap || myId == 0 || !gaps.contains(gap)) return 0;
     if (gap.edgeTime <= 0 || gap.tailTime <= gap.edgeTime) {
@@ -349,8 +414,7 @@ class ChatController extends ChangeNotifier {
         if (!isMounted()) return 0;
         if (refreshed.length <= slice.length) {
           if (refreshed.isNotEmpty) {
-            beforeApply?.call();
-            mergeMessages(refreshed);
+            mergeMessages(refreshed, anchorId: beforeApply?.call());
           }
           _closeGap(gap);
           return refreshed.length;
@@ -363,8 +427,7 @@ class ChatController extends ChangeNotifier {
         return 0;
       }
 
-      beforeApply?.call();
-      mergeMessages(slice);
+      mergeMessages(slice, anchorId: beforeApply?.call());
 
       var edge = slice.first;
       for (final m in slice) {
@@ -383,7 +446,13 @@ class ChatController extends ChangeNotifier {
   }
 
   void persistSessionCache() {
-    if (myId == 0 || messages.isEmpty || hasGap) return;
+    if (myId == 0 ||
+        messages.isEmpty ||
+        hasNewerHistory ||
+        hasGap ||
+        _cacheGeneration != MessageSessionCache.generation) {
+      return;
+    }
     MessageSessionCache.save(
       myId,
       chatId,
@@ -397,36 +466,47 @@ class ChatController extends ChangeNotifier {
     required void Function(int added) onLoaded,
     required void Function(Object error) onError,
     int? pageSize,
+    String? Function()? anchorId,
     bool persist = true,
   }) async {
-    if (isLoadingMore || !hasMoreHistory || messages.isEmpty) return;
+    final oldest = oldestPersisted;
+    if (isLoadingMore || !hasMoreHistory || oldest == null) return;
     isLoadingMore = true;
     onLoadingStarted();
 
     final size = pageSize ?? historyPageSize;
-    final oldest = messages.first;
     final onlyVisible = !KometSettings.viewDeleted.value;
 
     try {
-      var older = await loadOlderFromDb(oldest.time, onlyVisible, limit: size);
+      var older = await loadOlderFromDb(
+        oldest.time,
+        onlyVisible,
+        limit: size,
+        beforeId: oldest.id,
+      );
 
       if (older.length < size) {
         final fetched = await messagesModule.fetchHistory(
           myId,
           chatId,
-          fromTime: oldest.time,
+          fromTime: oldest.time + 1,
           count: size,
         );
         if (fetched.isNotEmpty) {
           if (KometSettings.viewDeleted.value) {
             await chats.reconcileDeletedFromFetch(myId, chatId, fetched);
           }
-          older = await loadOlderFromDb(oldest.time, onlyVisible, limit: size);
+          older = await loadOlderFromDb(
+            oldest.time,
+            onlyVisible,
+            limit: size,
+            beforeId: oldest.id,
+          );
         }
       }
 
-      if (!isMounted()) return;
-      final added = prependOlder(older);
+      if (!isMounted() || oldestPersisted?.id != oldest.id) return;
+      final added = prependOlder(older, anchorId: anchorId?.call());
       isLoadingMore = false;
       if (added == 0) hasMoreHistory = false;
       if (persist) persistSessionCache();
@@ -434,7 +514,73 @@ class ChatController extends ChangeNotifier {
     } catch (e) {
       logger.e('Error loading more history: $e');
       onError(e);
+    } finally {
+      isLoadingMore = false;
     }
+  }
+
+  Future<int> loadNewerHistory({
+    required String? Function() beforeApply,
+  }) async {
+    final newest = newestPersisted;
+    if (!hasNewerHistory || isLoadingNewer || newest == null) return 0;
+    isLoadingNewer = true;
+    try {
+      final pendingGap = gaps
+          .where(
+            (gap) => gap.edgeTime <= newest.time && newest.time < gap.tailTime,
+          )
+          .firstOrNull;
+      if (pendingGap != null) {
+        final added = await fillGapForward(
+          pendingGap,
+          beforeApply: beforeApply,
+        );
+        if (added > 0 || gaps.contains(pendingGap)) return added;
+      }
+
+      final rows = await AppDatabase.loadMessagesAfter(
+        myId,
+        chatId,
+        afterTime: newest.time,
+        afterId: newest.id,
+        limit: historyPageSize + 1,
+        onlyVisible: !KometSettings.viewDeleted.value,
+      );
+      final page = await CachedMessage.fromDbRowsAsync(
+        rows.take(historyPageSize).toList(),
+      );
+      if (!isMounted() || newestPersisted?.id != newest.id) return 0;
+      final anchor = beforeApply();
+      hasNewerHistory = rows.length > historyPageSize;
+      if (!hasNewerHistory) newerEvictedCount = 0;
+      mergeMessages(page, anchorId: anchor);
+      persistSessionCache();
+      return page.length;
+    } catch (error) {
+      logger.w('Could not load newer chat history: $error');
+      return 0;
+    } finally {
+      isLoadingNewer = false;
+    }
+  }
+
+  Future<bool> restoreLatest() async {
+    if (!hasNewerHistory) return true;
+    final cursor = newestPersisted?.id;
+    final page = await loadInitialFromDb(
+      onlyVisible: !KometSettings.viewDeleted.value,
+    );
+    if (!isMounted() || page.isEmpty) return false;
+    if (!hasNewerHistory) return true;
+    if (newestPersisted?.id != cursor) return false;
+    hasNewerHistory = false;
+    newerEvictedCount = 0;
+    hasMoreHistory = true;
+    messages = messages.where(isLocalChatMessage).toList();
+    mergeMessages(page);
+    persistSessionCache();
+    return true;
   }
 
   Future<void> loadRemainingHistory({

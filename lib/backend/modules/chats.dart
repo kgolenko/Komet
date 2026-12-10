@@ -492,8 +492,24 @@ class ChatsModule {
     int chatId,
     String messageId,
     int mark, {
-    required int remaining,
+    required int? remaining,
   }) async {
+    if (remaining == null) {
+      final rows = await AppDatabase.loadChat(accountId, chatId);
+      if (rows.isNotEmpty) {
+        final prior =
+            CachedChat.fromDbRow(rows.single).participants[accountId] ?? 0;
+        final read = await AppDatabase.countIncomingMessagesRead(
+          accountId,
+          chatId,
+          after: prior,
+          through: mark,
+        );
+        await _applyRemoteRead(accountId, chatId, mark, readSince: (prior, read));
+      }
+      await _sendReadMark(api, chatId, messageId, mark);
+      return;
+    }
     await _updateChat(
       accountId,
       chatId,
@@ -773,6 +789,7 @@ class ChatsModule {
   }
 
   void resetForAccountSwitch() {
+    MessageSessionCache.clearAll();
     _historyFetched.clear();
     ContactInfoFetch.clear();
     PresenceFetch.clear();

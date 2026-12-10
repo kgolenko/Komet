@@ -689,7 +689,6 @@ class _ChatScreenState extends State<ChatScreen>
   final BackdropKey _barBackdrop = BackdropKey();
   final BackdropKey _pillBackdrop = BackdropKey();
   bool get _isLoadingMore => _chatController.isLoadingMore;
-  set _isLoadingMore(bool v) => _chatController.isLoadingMore = v;
   bool get _hasMoreHistory => _chatController.hasMoreHistory;
   set _hasMoreHistory(bool v) => _chatController.hasMoreHistory = v;
   List<Object>? _combinedItemsCache;
@@ -752,7 +751,8 @@ class _ChatScreenState extends State<ChatScreen>
     retain: _consumeRetainOffset,
   );
   int _listEpoch = 0;
-  final List<({String id, double pixels, double alignment})> _returnStack = [];
+  final List<({String id, int time, double pixels, double alignment})>
+      _returnStack = [];
   bool _returningToAnchor = false;
   final Map<int, GlobalKey> _separatorKeys = {};
   String? _lastSentId;
@@ -1106,8 +1106,9 @@ class _ChatScreenState extends State<ChatScreen>
     final c = chat;
     if (c == null || c.unreadCount <= 0 || _messages.isEmpty) return;
     final unread = c.unreadCount;
-    if (_messages.length > unread) {
-      _unreadAnchorTime = _messages[_messages.length - unread - 1].time;
+    final inWindow = unread - _chatController.newerEvictedCount;
+    if (inWindow >= 0 && _messages.length > inWindow) {
+      _unreadAnchorTime = _messages[_messages.length - inWindow - 1].time;
     } else if (!_hasMoreHistory) {
       _unreadAnchorTime = _messages.first.time - 1;
     }
@@ -1486,12 +1487,13 @@ class _ChatScreenState extends State<ChatScreen>
       final top = box.localToGlobal(Offset.zero, ancestor: listBox).dy;
       final bottom = top + box.size.height;
       if (bottom <= 0 || top >= viewportBottom) continue;
-      candidate ??= m;
+      if (!m.id.startsWith('temp_')) candidate ??= m;
       topIndex = i;
     }
     if (candidate == null) return;
 
-    final atBottom = candidate.id == _messages.last.id;
+    final atBottom = !_chatController.hasNewerHistory &&
+        candidate.id == _chatController.newestPersisted?.id;
 
     if (_unreadAnchorTime != null &&
         _userDidScroll &&
@@ -1517,7 +1519,9 @@ class _ChatScreenState extends State<ChatScreen>
         widget.chatId,
         candidate.id,
         candidate.time,
-        remaining: remaining,
+        remaining: _chatController.hasNewerHistory || _chatController.hasGap
+            ? null
+            : remaining,
       ),
     );
   }
@@ -1822,7 +1826,18 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     _maybeFillGap();
-    if (_isLoadingMore || !_hasMoreHistory) return;
+    if (_chatController.hasNewerHistory &&
+        !_isLoadingMore &&
+        !_chatController.isLoadingNewer) {
+      final pos = _scrollController.position;
+      if (pos.pixels - pos.minScrollExtent <= _historyPrefetchExtent) {
+        unawaited(_loadNewerHistory());
+        return;
+      }
+    }
+    if (_isLoadingMore || _chatController.isLoadingNewer || !_hasMoreHistory) {
+      return;
+    }
     if (_messages.isEmpty) return;
     final pos = _scrollController.position;
     if (pos.maxScrollExtent <= 0) return;
@@ -1852,39 +1867,55 @@ class _ChatScreenState extends State<ChatScreen>
     return null;
   }
 
-  Future<void> _fillGapForward(HistoryGap gap) async {
+  Future<void> _fillGapForward(HistoryGap gap) =>
+      _loadHistoryKeepingViewport(
+        (anchor) => _chatController.fillGapForward(gap, beforeApply: anchor),
+      );
+
+  Future<void> _loadNewerHistory() => _loadHistoryKeepingViewport(
+    (anchor) => _chatController.loadNewerHistory(beforeApply: anchor),
+  );
+
+  Future<void> _loadHistoryKeepingViewport(
+    Future<int> Function(String? Function()) load,
+  ) async {
     String? anchorId;
     double? anchorAt;
     double? anchorAlignment;
-    final added = await _chatController.fillGapForward(
-      gap,
-      beforeApply: () {
-        final id = _viewportAnchorId();
-        anchorId = id;
-        if (id == null) return;
+    final added = await load(() {
+      final id = anchorId = _viewportAnchorId();
+      if (id != null) {
         anchorAt = _messageContentOffset(id);
         anchorAlignment = _messageAlignmentInList(id);
-      },
-    );
-    if (!mounted || added == 0) return;
-
-    _syncReactionNotifiersFromMessages();
-    _bumpMessages();
-    await WidgetsBinding.instance.endOfFrame;
+      }
+      return id;
+    });
     if (!mounted) return;
 
-    final id = anchorId;
-    final at = anchorAt;
-    final alignment = anchorAlignment;
-    if (id != null && at != null && !_restoreContentOffset(id, at)) {
-      _historyAutoloadSuppressCount++;
-      _alignLoadedMessage(
-        id,
-        alignment ?? 0,
-        0,
-        epoch: _userGestureEpoch,
-        onSettled: () => _historyAutoloadSuppressCount--,
-      );
+    _updateScrollDownVisible();
+    if (added == 0) return;
+    _syncReactionNotifiersFromMessages();
+    _pruneReactionNotifiers();
+    _bumpMessages();
+
+    _historyAutoloadSuppressCount++;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final id = anchorId;
+      final at = anchorAt;
+      if (id != null && at != null && !_restoreContentOffset(id, at)) {
+        _historyAutoloadSuppressCount++;
+        _alignLoadedMessage(
+          id,
+          anchorAlignment ?? 0,
+          0,
+          epoch: _userGestureEpoch,
+          onSettled: () => _historyAutoloadSuppressCount--,
+        );
+      }
+    } finally {
+      _historyAutoloadSuppressCount--;
     }
     _loadForwardedSenderNames();
     _loadGroupSenderNames();
@@ -1905,14 +1936,16 @@ class _ChatScreenState extends State<ChatScreen>
 
   String? _viewportAnchorId() {
     final listBox = _listKey.currentContext?.findRenderObject();
-    if (listBox is! RenderBox || !listBox.attached) return null;
+    if (listBox is! RenderBox || !listBox.attached || !listBox.hasSize) {
+      return null;
+    }
     final height = listBox.size.height;
     String? newest;
     for (final message in _messages) {
       final box = _messageKeys[message.id]?.currentContext?.findRenderObject();
-      if (box is! RenderBox || !box.attached) continue;
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
       final dy = box.localToGlobal(Offset.zero, ancestor: listBox).dy;
-      if (dy >= 0 && dy <= height) newest = message.id;
+      if (dy < height && dy + box.size.height > 0) newest = message.id;
     }
     return newest;
   }
@@ -1972,20 +2005,18 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _loadMessageWindow(String messageId, int targetTime) async {
-    if (targetTime <= 0) {
-      await _walkHistoryBack(
-        reached: () => _messages.any((m) => m.id == messageId),
-        maxPages: 10,
-      );
-      return;
-    }
-
     _historyAutoloadSuppressCount++;
     try {
-      await _chatController.loadMessageWindow(
+      final found = await _chatController.loadMessageWindow(
         targetId: messageId,
         targetTime: targetTime,
       );
+      if (!found && mounted && targetTime <= 0) {
+        await _walkHistoryBack(
+          reached: () => _messages.any((m) => m.id == messageId),
+          maxPages: 10,
+        );
+      }
     } finally {
       _historyAutoloadSuppressCount--;
     }
@@ -2016,6 +2047,7 @@ class _ChatScreenState extends State<ChatScreen>
           resolveSenderNames: false,
           pageSize: ChatController.historyWalkPageSize,
           persist: false,
+          keepViewport: false,
         );
         if (!mounted) return;
         final after = _messages.isEmpty ? 0 : _messages.first.time;
@@ -2034,33 +2066,42 @@ class _ChatScreenState extends State<ChatScreen>
     bool resolveSenderNames = true,
     int? pageSize,
     bool persist = true,
+    bool keepViewport = true,
   }) async {
-    await _chatController.loadMoreHistory(
-      pageSize: pageSize,
-      persist: persist,
-      onLoadingStarted: _bumpMessages,
-      onLoaded: (added) {
-        if (added > 0) _syncReactionNotifiersFromMessages();
-        _bumpMessages();
-        if (resolveSenderNames) {
-          _loadForwardedSenderNames();
-          _loadGroupSenderNames();
-        }
-      },
-      onError: (_) {
-        if (mounted) {
-          _isLoadingMore = false;
-          _bumpMessages();
-        }
-      },
-    );
+    Future<int> load(String? Function()? anchor) async {
+      var count = 0;
+      await _chatController.loadMoreHistory(
+        pageSize: pageSize,
+        persist: persist,
+        anchorId: anchor,
+        onLoadingStarted: _bumpMessages,
+        onLoaded: (added) => count = added,
+        onError: (_) {},
+      );
+      if (mounted && count == 0) _bumpMessages();
+      return count;
+    }
+
+    if (keepViewport) {
+      await _loadHistoryKeepingViewport(load);
+    } else {
+      final added = await load(null);
+      if (!mounted || added == 0) return;
+      _syncReactionNotifiersFromMessages();
+      _pruneReactionNotifiers();
+      _bumpMessages();
+      if (resolveSenderNames) {
+        _loadForwardedSenderNames();
+        _loadGroupSenderNames();
+      }
+    }
   }
 
   void _applyMergedMessages(
     List<CachedMessage> decodedDesc, {
     bool markLoaded = false,
   }) {
-    final changed = _chatController.mergeMessages(decodedDesc);
+    final changed = _chatController.mergeLatest(decodedDesc);
     _requestCommentCounts();
 
     if (!changed && !markLoaded) return;
@@ -2535,6 +2576,13 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _bumpMessages() {
+    if (!_commentsMode &&
+        _chatController.trimToWindow(
+          anchorId: _isNearBottom() ? null : _viewportAnchorId(),
+          keepOldest: _chatController.hasNewerHistory,
+        )) {
+      _pruneReactionNotifiers();
+    }
     _combinedItemsCache = null;
     _messagesRev.value++;
   }
@@ -3337,6 +3385,12 @@ class _ChatScreenState extends State<ChatScreen>
       case MessageAddedEvent(:final message):
         if (message.senderId == _myId && !message.isControl) return;
         if (_messages.any((m) => m.id == message.id)) return;
+        if (_chatController.hasNewerHistory) {
+          _clearTyping(message.senderId);
+          _noteMissedMessage();
+          _prank.checkTrigger(message);
+          return;
+        }
         final nearBottom = _isNearBottom();
         final anchorId = nearBottom ? null : _viewportAnchorId();
         final anchorAt = anchorId == null
@@ -3366,7 +3420,11 @@ class _ChatScreenState extends State<ChatScreen>
         final idx = _messages.indexWhere((m) => m.id == tempId);
         if (idx == -1) return;
         _lastSentId = message.id;
-        _messages[idx] = message;
+        if (_chatController.hasNewerHistory) {
+          _messages.removeAt(idx);
+        } else {
+          _messages[idx] = message;
+        }
         _bumpMessages();
       case MessageRemovedEvent(:final messageId):
         final idx = _messages.indexWhere((m) => m.id == messageId);
@@ -4640,7 +4698,13 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
-  void _scrollToBottom() {
+  Future<void> _scrollToBottom() async {
+    if (_chatController.hasNewerHistory) {
+      if (!await _chatController.restoreLatest() || !mounted) return;
+      _syncReactionNotifiersFromMessages();
+      _pruneReactionNotifiers();
+      _bumpMessages();
+    }
     _returnStack.clear();
     _newMessageCount.value = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4691,6 +4755,7 @@ class _ChatScreenState extends State<ChatScreen>
     );
     _setScrollDownVisible(
       pos.pixels >= reveal ||
+          _chatController.hasNewerHistory ||
           _returnStack.isNotEmpty ||
           _newMessageCount.value > 0,
     );
@@ -4730,8 +4795,13 @@ class _ChatScreenState extends State<ChatScreen>
     final alignment = viewportH > 0 && dy != null
         ? (dy / viewportH).clamp(0.0, 1.0)
         : 0.5;
+    final message = _messages
+        .where((message) => message.id == messageId)
+        .firstOrNull;
+    if (message == null) return;
     _returnStack.add((
       id: messageId,
+      time: message.time,
       pixels: _scrollController.position.pixels,
       alignment: alignment.toDouble(),
     ));
@@ -4750,7 +4820,8 @@ class _ChatScreenState extends State<ChatScreen>
     final pixels = _scrollController.position.pixels;
     while (_returnStack.isNotEmpty) {
       final anchor = _returnStack.removeLast();
-      if (anchor.pixels < pixels && _messages.any((m) => m.id == anchor.id)) {
+      final isLoaded = _messages.any((m) => m.id == anchor.id);
+      if (!isLoaded || anchor.pixels < pixels) {
         _returningToAnchor = true;
         unawaited(
           _returnToAnchor(
@@ -4764,8 +4835,15 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _returnToAnchor(
-    ({String id, double pixels, double alignment}) anchor,
+    ({String id, int time, double pixels, double alignment}) anchor,
   ) async {
+    if (!_messages.any((message) => message.id == anchor.id)) {
+      await _loadMessageWindow(anchor.id, anchor.time);
+      if (mounted && _messages.any((message) => message.id == anchor.id)) {
+        await _scrollToMessagePrecise(anchor.id, alignment: anchor.alignment);
+      }
+      return;
+    }
     final pos = _scrollController.position;
     final runway = pos.viewportDimension;
     final target = anchor.pixels.clamp(
@@ -4806,6 +4884,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   bool _isNearBottom() {
+    if (_chatController.hasNewerHistory) return false;
     if (!_scrollController.hasClients) return true;
     return _scrollController.position.pixels <= 120;
   }
@@ -5991,6 +6070,11 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     final items = _buildCombinedItems();
+    final rowIndices = {
+      for (var index = 0; index < items.length; index++)
+        if (items[index] case _MessageItem(:final message))
+          'msg_${message.id}': items.length - index,
+    };
 
     return Stack(
       key: _listKey,
@@ -6257,6 +6341,10 @@ class _ChatScreenState extends State<ChatScreen>
                                     )
                                   : builtItem;
                             },
+                            findChildIndexCallback: (key) =>
+                                key is ValueKey<String>
+                                    ? rowIndices[key.value]
+                                    : null,
                             childCount:
                                 items.length + 1 + (_isLoadingMore ? 1 : 0),
                           ),
