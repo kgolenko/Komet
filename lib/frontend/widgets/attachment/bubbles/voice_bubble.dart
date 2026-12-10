@@ -487,6 +487,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
       _transcriptionLoading = true;
     });
 
+    final generation = TranscriptionCache.generation;
     try {
       final result = await messagesModule.requestTranscription(
         _sourceChatId,
@@ -494,6 +495,10 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
         widget.audioId!,
       );
 
+      if (generation != TranscriptionCache.generation) {
+        if (mounted) setState(() => _transcriptionLoading = false);
+        return;
+      }
       TranscriptionCache.put(_sourceMessageId, result);
 
       if (!mounted) return;

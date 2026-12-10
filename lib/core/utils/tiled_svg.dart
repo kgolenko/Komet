@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 class TiledSvgPattern extends StatefulWidget {
@@ -17,25 +18,37 @@ class TiledSvgPattern extends StatefulWidget {
     this.tileSize = 120,
   });
 
+  static void clearCache() => _TiledSvgPatternState.clearCache();
+
   @override
   State<TiledSvgPattern> createState() => _TiledSvgPatternState();
 }
 
 class _TiledSvgPatternState extends State<TiledSvgPattern> {
-  static final Map<String, ui.Image> _cache = {};
-  static final Map<String, Future<ui.Image>> _pending = {};
+  static const int _byteBudget = 8 * 1024 * 1024;
+  static final _cache = <(String, int), ui.Image>{};
+  static final _pending = <(String, int), _TileRasterization>{};
+  static int _cachedBytes = 0;
 
   ui.Image? _image;
   double _dpr = 1;
+  (String, int)? _requested;
+  int _generation = 0;
+
+  static void clearCache() {
+    for (final image in _cache.values) {
+      image.dispose();
+    }
+    _cache.clear();
+    _pending.clear();
+    _cachedBytes = 0;
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1;
-    if (dpr != _dpr || _image == null) {
-      _dpr = dpr;
-      _resolve();
-    }
+    _dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1;
+    _resolve();
   }
 
   @override
@@ -48,21 +61,76 @@ class _TiledSvgPatternState extends State<TiledSvgPattern> {
 
   Future<void> _resolve() async {
     final px = (widget.tileSize * _dpr).clamp(1, 4096).round();
-    final key = '${widget.asset}@$px';
-    final cached = _cache[key];
-    if (cached != null) {
-      if (_image != cached) setState(() => _image = cached);
-      return;
-    }
-    final future = _pending.putIfAbsent(key, () => _rasterize(widget.asset, px));
+    final key = (widget.asset, px);
+    if (_requested == key) return;
+    _requested = key;
+    final generation = ++_generation;
     try {
-      final image = await future;
-      _cache[key] = image;
-      _pending.remove(key);
-      if (mounted) setState(() => _image = image);
+      final image = await _acquire(key);
+      if (!mounted || generation != _generation) {
+        image.dispose();
+        return;
+      }
+      final previous = _image;
+      setState(() => _image = image);
+      _disposeAfterPaint(previous);
     } catch (_) {
-      _pending.remove(key);
+      if (generation == _generation) _requested = null;
     }
+  }
+
+  static Future<ui.Image> _acquire((String, int) key) async {
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      return cached.clone();
+    }
+
+    final load = _pending.putIfAbsent(
+      key,
+      () => _TileRasterization(_rasterize(key.$1, key.$2)),
+    );
+    load.waiters++;
+    ui.Image? raster;
+    try {
+      raster = await load.future;
+      if (identical(_pending[key], load) && !_cache.containsKey(key)) {
+        _remember(key, raster);
+      }
+      return raster.clone();
+    } finally {
+      if (--load.waiters == 0) {
+        if (identical(_pending[key], load)) _pending.remove(key);
+        raster?.dispose();
+      }
+    }
+  }
+
+  static int _bytes(ui.Image image) => 4 * image.width * image.height;
+
+  static void _remember((String, int) key, ui.Image image) {
+    final size = _bytes(image);
+    if (size > _byteBudget) return;
+    while (_cachedBytes + size > _byteBudget) {
+      final oldest = _cache.remove(_cache.keys.first)!;
+      _cachedBytes -= _bytes(oldest);
+      oldest.dispose();
+    }
+    _cache[key] = image.clone();
+    _cachedBytes += size;
+  }
+
+  void _disposeAfterPaint(ui.Image? image) {
+    if (image == null) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) => image.dispose());
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void dispose() {
+    _disposeAfterPaint(_image);
+    _image = null;
+    super.dispose();
   }
 
   static Future<ui.Image> _rasterize(String asset, int px) async {
@@ -75,10 +143,12 @@ class _TiledSvgPatternState extends State<TiledSvgPattern> {
     }
     canvas.drawPicture(info.picture);
     final picture = recorder.endRecording();
-    final image = await picture.toImage(px, px);
-    info.picture.dispose();
-    picture.dispose();
-    return image;
+    try {
+      return await picture.toImage(px, px);
+    } finally {
+      info.picture.dispose();
+      picture.dispose();
+    }
   }
 
   @override
@@ -95,6 +165,13 @@ class _TiledSvgPatternState extends State<TiledSvgPattern> {
       ),
     );
   }
+}
+
+class _TileRasterization {
+  _TileRasterization(this.future);
+
+  final Future<ui.Image> future;
+  int waiters = 0;
 }
 
 class _PatternPainter extends CustomPainter {

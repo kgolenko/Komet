@@ -165,6 +165,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   bool _reachedEnd = false;
   bool _chromeVisible = true;
   int _total = 0;
+  String? _mediaCursor;
   bool _saving = false;
 
   @override
@@ -312,6 +313,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
       _index = at;
       _total = feed.total;
       _reachedEnd = feed.reachedEnd;
+      _mediaCursor = feed.nextCursor;
       _feedLoaded = true;
       if (movesPage) {
         _pager++;
@@ -328,25 +330,30 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
 
   Future<void> _loadMore() async {
     final chatId = widget.chatId;
-    if (chatId == null || _loadingMore || _reachedEnd || !_feedLoaded) return;
+    final cursor = _mediaCursor;
+    if (chatId == null || cursor == null || _loadingMore || _reachedEnd) return;
     _loadingMore = true;
     try {
       final feed = await sharedContentModule.loadMoreMedia(
         chatId: chatId,
-        resolveAnchor: () => _resolveAnchor(chatId),
+        afterMessageId: cursor,
       );
-      if (!mounted) return;
+      if (!mounted || feed == null) return;
 
-      final items = _feedItems(feed.items);
-      final at = items.indexWhere((i) => i.id == _current.id);
-      if (at == -1) {
-        setState(() {
-          _total = feed.total;
-          _reachedEnd = feed.reachedEnd;
-        });
-        return;
-      }
-      _adoptFeed(items, at, feed);
+      final seen = _items.map((item) => item.id).toSet();
+      final more = _feedItems(feed.items).where((item) => seen.add(item.id));
+      setState(() {
+        _items = [..._items, ...more];
+        _mediaCursor = feed.nextCursor;
+        _reachedEnd = feed.reachedEnd;
+        _total = _reachedEnd
+            ? _items.length
+            : [
+                _total,
+                feed.total,
+                _items.length,
+              ].reduce((a, b) => a > b ? a : b);
+      });
     } finally {
       _loadingMore = false;
     }

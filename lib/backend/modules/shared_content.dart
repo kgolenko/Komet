@@ -99,21 +99,24 @@ class ChatMediaFeed {
   final List<SharedMediaItem> items;
   final int total;
   final bool reachedEnd;
+  final String? nextCursor;
 
   const ChatMediaFeed({
     required this.items,
     required this.total,
     required this.reachedEnd,
+    required this.nextCursor,
   });
 }
 
 class _ChatMediaIndex {
   final List<SharedMediaItem> items = [];
-  final Set<String> seen = {};
+  String? cursor;
   int total = 0;
   bool reachedEnd = false;
   bool started = false;
-  Future<void>? inFlight;
+  String? inFlightCursor;
+  Future<ChatMediaFeed>? inFlight;
 }
 
 String mediaDedupKey(String messageId, MessageAttachment attachment) {
@@ -129,84 +132,116 @@ String mediaDedupKey(String messageId, MessageAttachment attachment) {
 class SharedContentModule {
   static const int _mediaIndexPageSize = 60;
   static const int _mediaIndexMaxPages = 40;
+  static const int _mediaIndexChatLimit = 4;
+  static const int _mediaIndexItemLimit = 300;
 
   static final Map<int, _ChatMediaIndex> _mediaIndexes = {};
+  static int _mediaGeneration = 0;
 
   final Api _api;
 
   SharedContentModule(this._api);
 
-  static void clearMediaIndex() => _mediaIndexes.clear();
+  static void clearMediaIndex() {
+    _mediaIndexes.clear();
+    _mediaGeneration++;
+  }
+
+  _ChatMediaIndex _indexFor(int chatId) {
+    final index = _mediaIndexes.remove(chatId) ?? _ChatMediaIndex();
+    _mediaIndexes[chatId] = index;
+    if (_mediaIndexes.length > _mediaIndexChatLimit) {
+      _mediaIndexes.remove(_mediaIndexes.keys.first);
+    }
+    return index;
+  }
 
   Future<ChatMediaFeed?> mediaFeedFor({
     required int chatId,
     required String mediaKey,
     required Future<String?> Function() resolveAnchor,
   }) async {
-    final index = _mediaIndexes.putIfAbsent(chatId, _ChatMediaIndex.new);
-
+    final generation = _mediaGeneration;
+    final index = _indexFor(chatId);
+    final items = {for (final item in index.items) item.dedupKey: item};
+    var cursor = index.cursor;
+    var reachedEnd = index.reachedEnd;
+    var total = index.total;
     for (var page = 0; page < _mediaIndexMaxPages; page++) {
-      if (index.seen.contains(mediaKey)) return _snapshot(index);
-      if (index.reachedEnd) return null;
-      await _nextMediaPage(chatId, index, resolveAnchor);
+      if (items.containsKey(mediaKey)) {
+        return ChatMediaFeed(
+          items: List.unmodifiable(items.values),
+          total: reachedEnd || total < items.length ? items.length : total,
+          reachedEnd: reachedEnd,
+          nextCursor: cursor,
+        );
+      }
+      if (reachedEnd) return null;
+      final next = await _nextMediaPage(
+        chatId,
+        index,
+        cursor,
+        resolveAnchor: resolveAnchor,
+      );
+      if (generation != _mediaGeneration) return null;
+      cursor = next.nextCursor;
+      reachedEnd = next.reachedEnd;
+      if (next.total > total) total = next.total;
+      for (final item in next.items) {
+        items.putIfAbsent(item.dedupKey, () => item);
+      }
     }
     return null;
   }
 
-  Future<ChatMediaFeed> loadMoreMedia({
+  Future<ChatMediaFeed?> loadMoreMedia({
     required int chatId,
-    required Future<String?> Function() resolveAnchor,
+    required String afterMessageId,
   }) async {
-    final index = _mediaIndexes.putIfAbsent(chatId, _ChatMediaIndex.new);
-    if (!index.reachedEnd) {
-      await _nextMediaPage(chatId, index, resolveAnchor);
-    }
-    return _snapshot(index);
-  }
-
-  ChatMediaFeed _snapshot(_ChatMediaIndex index) {
-    final counted = index.items.length;
-    final total = index.reachedEnd
-        ? counted
-        : (index.total > counted ? index.total : counted);
-    return ChatMediaFeed(
-      items: List.unmodifiable(index.items),
-      total: total,
-      reachedEnd: index.reachedEnd,
+    final generation = _mediaGeneration;
+    final next = await _nextMediaPage(
+      chatId,
+      _indexFor(chatId),
+      afterMessageId,
     );
+    return generation == _mediaGeneration ? next : null;
   }
 
-  Future<void> _nextMediaPage(
+  Future<ChatMediaFeed> _nextMediaPage(
     int chatId,
     _ChatMediaIndex index,
-    Future<String?> Function() resolveAnchor,
-  ) async {
+    String? cursor, {
+    Future<String?> Function()? resolveAnchor,
+  }) async {
     final pending = index.inFlight;
-    if (pending != null) {
-      await pending;
-      return;
-    }
-    final task = _loadMediaPage(chatId, index, resolveAnchor);
+    if (pending != null && index.inFlightCursor == cursor) return pending;
+    final task = _loadMediaPage(chatId, index, cursor, resolveAnchor);
     index.inFlight = task;
+    index.inFlightCursor = cursor;
     try {
-      await task;
+      return await task;
     } finally {
-      index.inFlight = null;
+      if (index.inFlight == task) index.inFlight = null;
     }
   }
 
-  Future<void> _loadMediaPage(
+  Future<ChatMediaFeed> _loadMediaPage(
     int chatId,
     _ChatMediaIndex index,
-    Future<String?> Function() resolveAnchor,
+    String? cursor,
+    Future<String?> Function()? resolveAnchor,
   ) async {
-    final initial = !index.started;
-    final anchor = initial ? await resolveAnchor() : index.items.last.messageId;
+    final anchor = cursor ?? await resolveAnchor?.call();
     if (anchor == null || anchor.isEmpty) {
-      index.reachedEnd = true;
-      return;
+      return const ChatMediaFeed(
+        items: [],
+        total: 0,
+        reachedEnd: true,
+        nextCursor: null,
+      );
     }
 
+    final initial = cursor == null;
     final page = await fetchMedia(
       chatId: chatId,
       anchorMessageId: anchor,
@@ -214,23 +249,40 @@ class SharedContentModule {
       forward: initial ? _mediaIndexPageSize : 0,
       backward: _mediaIndexPageSize,
     );
-    index.started = true;
-    if (page.total > index.total) index.total = page.total;
-
-    final fresh = <SharedMediaItem>[];
-    for (final item in page.items) {
-      if (index.seen.add(item.dedupKey)) fresh.add(item);
+    final items = initial
+        ? page.items
+        : page.items.where((item) => item.messageId != anchor).toList();
+    final next = ChatMediaFeed(
+      items: items,
+      total: page.total,
+      reachedEnd: items.isEmpty,
+      nextCursor: items.lastOrNull?.messageId,
+    );
+    if (identical(_mediaIndexes[chatId], index) &&
+        ((!index.started && initial) ||
+            (index.started && cursor == index.cursor))) {
+      _extendIndex(index, next);
     }
-    if (fresh.isEmpty) {
-      index.reachedEnd = true;
-      return;
-    }
+    return next;
+  }
 
-    final oldest = index.items.isEmpty ? null : index.items.last;
+  void _extendIndex(_ChatMediaIndex index, ChatMediaFeed next) {
+    final known = index.items.map((item) => item.dedupKey).toSet();
+    final fresh = next.items.where((item) => known.add(item.dedupKey)).toList();
+    final space = _mediaIndexItemLimit - index.items.length;
+    if (fresh.length > space) {
+      final firstExcludedMessage = fresh[space].messageId;
+      final end = fresh.indexWhere(
+        (item) => item.messageId == firstExcludedMessage,
+      );
+      fresh.removeRange(end, fresh.length);
+    }
     index.items.addAll(fresh);
-    if (oldest != null && fresh.first.time > oldest.time) {
-      index.items.sort((a, b) => b.time.compareTo(a.time));
-    }
+    if (index.items.isEmpty && !next.reachedEnd) return;
+    index.started = true;
+    index.cursor = index.items.lastOrNull?.messageId;
+    index.reachedEnd = next.reachedEnd;
+    if (next.total > index.total) index.total = next.total;
   }
 
   Future<SharedMediaPage> fetchMedia({

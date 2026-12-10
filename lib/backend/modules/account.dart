@@ -332,7 +332,6 @@ class AccountModule {
     await TokenStorage.clearActiveAccount();
 
     ContactCache.clear();
-    TranscriptionCache.clear();
     ComplaintsModule.clear();
     ContactsModule.clearBlockedCache();
     banners.clear();
@@ -348,7 +347,6 @@ class AccountModule {
     } catch (_) {}
 
     ContactCache.clear();
-    TranscriptionCache.clear();
     ComplaintsModule.clear();
     ContactsModule.clearBlockedCache();
     banners.clear();
@@ -381,7 +379,6 @@ class AccountModule {
     await TokenStorage.setActiveAccount(accountId);
 
     ContactCache.clear();
-    TranscriptionCache.clear();
     ComplaintsModule.clear();
     ContactsModule.clearBlockedCache();
     banners.clear();
@@ -433,7 +430,6 @@ class AccountModule {
       await removeAccount(accountId);
     }
     ContactCache.clear();
-    TranscriptionCache.clear();
     ComplaintsModule.clear();
     ContactsModule.clearBlockedCache();
     banners.clear();

@@ -14,13 +14,14 @@ import '../../core/storage/chat_members_store.dart';
 import '../../core/storage/token_storage.dart';
 import '../../core/utils/logger.dart';
 import '../../core/utils/text_format.dart';
+import '../../core/utils/tiled_svg.dart';
 import '../../models/chat_preview_media.dart';
 import '../../models/contact_info.dart';
 import '../api.dart';
 import 'chat_parsing.dart';
 import 'chat_preview.dart';
 import 'folders.dart';
-import 'messages.dart' show ContactCache, CachedMessage;
+import 'messages.dart' show ContactCache, CachedMessage, TranscriptionCache;
 
 Map<int, int> parseParticipants(dynamic raw) {
   try {
@@ -780,21 +781,23 @@ class ChatsModule {
   }
 
   void _handleSessionState(SessionState state) {
-    if (state == SessionState.disconnected) {
-      ContactInfoFetch.clear();
-      PresenceFetch.clear();
-      ChatInfoFetch.clear();
-      _historyFetched.clear();
-    }
+    if (state == SessionState.disconnected) _clearSessionCaches();
   }
 
   void resetForAccountSwitch() {
     MessageSessionCache.clearAll();
+    _clearSessionCaches();
+  }
+
+  void _clearSessionCaches() {
     _historyFetched.clear();
     ContactInfoFetch.clear();
     PresenceFetch.clear();
     ChatInfoFetch.clear();
+    BotInfoFetch.clear();
     SharedContentModule.clearMediaIndex();
+    TranscriptionCache.clear();
+    TiledSvgPattern.clearCache();
   }
 
   void _enqueueGlobalPush(Api api, Packet packet) {

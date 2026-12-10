@@ -25,14 +25,41 @@ class _Entry<T> {
 class InfoCache<T> {
   final Duration ttl;
   final Duration failureBackoff;
+  final int capacity;
   final Future<T?> Function(int id) fetcher;
   final Map<int, _Entry<T>> _entries = {};
+  int _generation = 0;
+
+  int get generation => _generation;
 
   InfoCache({
     required this.ttl,
     required this.fetcher,
     this.failureBackoff = const Duration(seconds: 10),
-  });
+    this.capacity = 1000,
+  }) : assert(capacity > 0);
+
+  _Entry<T> _entryFor(int id) {
+    final existing = _entries.remove(id);
+    if (existing != null) return _entries[id] = existing;
+
+    final now = DateTime.now();
+    _entries.removeWhere(
+      (_, entry) =>
+          entry.inFlight == null &&
+          (entry.fetchedAt == null ||
+              now.difference(entry.fetchedAt!) >= ttl) &&
+          (entry.failedAt == null ||
+              now.difference(entry.failedAt!) >= failureBackoff),
+    );
+    if (_entries.length >= capacity) {
+      final idle = _entries.entries.where(
+        (entry) => entry.value.inFlight == null,
+      );
+      _entries.remove(idle.firstOrNull?.key ?? _entries.keys.first);
+    }
+    return _entries[id] = _Entry<T>();
+  }
 
   bool _isFresh(_Entry<T> e) {
     if (e.fetchedAt == null) return false;
@@ -45,7 +72,7 @@ class InfoCache<T> {
   }
 
   Future<T?> get(int id, {bool forceRefresh = false}) {
-    final entry = _entries.putIfAbsent(id, () => _Entry<T>());
+    final entry = _entryFor(id);
 
     if (!forceRefresh && _isFresh(entry)) {
       return Future.value(entry.value);
@@ -78,21 +105,26 @@ class InfoCache<T> {
   T? peek(int id) {
     final entry = _entries[id];
     if (entry == null || !_isFresh(entry)) return null;
+    _entries.remove(id);
+    _entries[id] = entry;
     return entry.value;
   }
 
   void invalidate(int id) => _entries.remove(id);
-  void clear() => _entries.clear();
+  void clear() {
+    _entries.clear();
+    _generation++;
+  }
 
   void putValue(int id, T value, {DateTime? at}) {
-    final entry = _entries.putIfAbsent(id, () => _Entry<T>());
+    final entry = _entryFor(id);
     entry.value = value;
     entry.fetchedAt = at ?? DateTime.now();
     entry.failedAt = null;
   }
 
   void markFailed(int id, {DateTime? at}) {
-    final entry = _entries.putIfAbsent(id, () => _Entry<T>());
+    final entry = _entryFor(id);
     entry.failedAt = at ?? DateTime.now();
   }
 }
@@ -122,6 +154,7 @@ class ContactInfoFetch {
     List<int> ids, {
     bool forceRefresh = false,
   }) async {
+    final generation = _cache.generation;
     final result = <int, ContactInfo>{};
     final missing = <int>[];
     for (final id in ids) {
@@ -142,6 +175,7 @@ class ContactInfoFetch {
       final resp = await api.sendRequest(Opcode.contactInfo, {
         'contactIds': missing,
       });
+      if (_cache.generation != generation) return const {};
       final data = resp.payload;
       final contacts = data is Map ? data['contacts'] : null;
       if (contacts is List) {
@@ -187,16 +221,28 @@ class PresenceFetch {
 
   static Map<String, dynamic>? peek(int id) => _cache.peek(id);
 
+  static const _liveCapacity = 1000;
   static final Map<int, Map<String, dynamic>> _live = {};
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
-  static Map<String, dynamic>? live(int id) => _live[id] ?? _cache.peek(id);
+  static Map<String, dynamic>? live(int id) {
+    final cached = _cache.peek(id);
+    final live = _live.remove(id);
+    if (live != null) _live[id] = live;
+    return live ?? cached;
+  }
+
+  static void _putLive(int id, Map<String, dynamic> presence) {
+    _live.remove(id);
+    _live[id] = presence;
+    if (_live.length > _liveCapacity) _live.remove(_live.keys.first);
+  }
 
   static bool isOnline(int id) => (live(id)?['status'] as int?) == 1;
 
   static void apply(int id, Map<String, dynamic> presence) {
     if (id <= 0) return;
-    _live[id] = presence;
+    _putLive(id, presence);
     _cache.putValue(id, presence);
     revision.value++;
   }
@@ -217,7 +263,7 @@ class PresenceFetch {
       if (id == null) return;
       final map = Map<String, dynamic>.from(value);
       _cache.putValue(id, map, at: now);
-      _live[id] = map;
+      _putLive(id, map);
     });
     revision.value++;
   }
@@ -231,6 +277,7 @@ class PresenceFetch {
     List<int> ids, {
     bool forceRefresh = false,
   }) async {
+    final generation = _cache.generation;
     final result = <int, Map<String, dynamic>>{};
     final missing = <int>[];
     for (final id in ids) {
@@ -245,13 +292,14 @@ class PresenceFetch {
     }
     if (missing.isNotEmpty) {
       final fetched = await _fetchBatch(missing);
+      if (_cache.generation != generation) return const {};
       final now = DateTime.now();
       var changed = false;
       for (final id in missing) {
         final value = fetched[id];
         if (value != null) {
           _cache.putValue(id, value, at: now);
-          _live[id] = value;
+          _putLive(id, value);
           result[id] = value;
           changed = true;
         } else {
@@ -266,6 +314,7 @@ class PresenceFetch {
   static const _batchSize = 100;
 
   static Future<void> ensureFor(Iterable<int> ids) async {
+    final generation = _cache.generation;
     final wanted = <int>{};
     for (final id in ids) {
       if (id <= 0) continue;
@@ -275,6 +324,7 @@ class PresenceFetch {
     if (wanted.isEmpty) return;
     final list = wanted.toList();
     for (var i = 0; i < list.length; i += _batchSize) {
+      if (_cache.generation != generation) return;
       final chunk = list.sublist(
         i,
         i + _batchSize > list.length ? list.length : i + _batchSize,
@@ -326,9 +376,11 @@ class BotInfoFetch {
   static void clear() => _cache.clear();
 
   static Future<BotInfo?> _fetch(int botId) async {
+    final generation = _cache.generation;
     final api = _api;
     if (api == null || api.state != SessionState.online) return null;
     final resp = await api.sendRequest(Opcode.botInfo, {'botId': botId});
+    if (_cache.generation != generation) return null;
     final data = resp.payload;
     if (data is! Map) return null;
     final info = BotInfo.fromPayload(botId, Map<String, dynamic>.from(data));
@@ -353,11 +405,13 @@ class ChatInfoFetch {
   static void clear() => _cache.clear();
 
   static Future<ChatInfo?> _fetch(int id) async {
+    final generation = _cache.generation;
     final api = _api;
     if (api == null || api.state != SessionState.online) return null;
     final resp = await api.sendRequest(Opcode.chatInfo, {
       'chatIds': [id],
     });
+    if (_cache.generation != generation) return null;
     final data = resp.payload;
     if (data is! Map) return null;
     final chats = data['chats'];

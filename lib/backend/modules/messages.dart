@@ -149,7 +149,11 @@ class TranscriptionResult {
 }
 
 class TranscriptionCache {
+  static const _capacity = 500;
   static final Map<String, TranscriptionResult> _cache = {};
+  static int _generation = 0;
+
+  static int get generation => _generation;
   static final Map<String, Set<VoidCallback>> _listeners = {};
   static final Set<String> _expanded = {};
 
@@ -158,8 +162,14 @@ class TranscriptionCache {
     TranscriptionResult result, {
     bool expanded = false,
   }) {
+    _cache.remove(messageId);
     _cache[messageId] = result;
     if (expanded) _expanded.add(messageId);
+    if (_cache.length > _capacity) {
+      final oldest = _cache.keys.first;
+      _cache.remove(oldest);
+      _expanded.remove(oldest);
+    }
     final listeners = _listeners[messageId];
     if (listeners == null) return;
     for (final listener in listeners.toList()) {
@@ -167,14 +177,18 @@ class TranscriptionCache {
     }
   }
 
-  static TranscriptionResult? get(String messageId) => _cache[messageId];
+  static TranscriptionResult? get(String messageId) {
+    final result = _cache.remove(messageId);
+    if (result != null) _cache[messageId] = result;
+    return result;
+  }
 
   static bool has(String messageId) => _cache.containsKey(messageId);
 
   static bool isExpanded(String messageId) => _expanded.contains(messageId);
 
   static void setExpanded(String messageId, bool value) {
-    if (value) {
+    if (value && _cache.containsKey(messageId)) {
       _expanded.add(messageId);
     } else {
       _expanded.remove(messageId);
@@ -195,6 +209,7 @@ class TranscriptionCache {
   static void clear() {
     _cache.clear();
     _expanded.clear();
+    _generation++;
   }
 }
 
