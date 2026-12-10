@@ -4,11 +4,11 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:lottie/lottie.dart';
 
 import '../../core/media/rlottie/rlottie.dart';
+import 'viewport_visibility.dart';
 
 class LottieLoadGovernor {
   LottieLoadGovernor._() {
@@ -323,31 +323,7 @@ class _LottiePlayerState extends State<LottiePlayer>
     if (!_tickerEnabled || (_grid != null && _isHeld) || !mounted) {
       return false;
     }
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
-    var area = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
-    RenderObject child = box;
-    for (var parent = child.parent; parent != null; parent = child.parent) {
-      if (parent is RenderOffstage && parent.offstage ||
-          parent is RenderSliverOffstage && parent.offstage) {
-        return false;
-      }
-      final clip = parent.describeApproximatePaintClip(child);
-      if (clip != null) {
-        area = area.intersect(
-          MatrixUtils.transformRect(parent.getTransformTo(null), clip),
-        );
-        if (area.isEmpty) return false;
-      }
-      child = parent;
-    }
-    final view = View.of(context);
-    return area.overlaps(
-      Offset.zero & (view.physicalSize / view.devicePixelRatio),
-    );
+    return isVisibleInViewport(context);
   }
 
   void _setVisibility(bool visible, bool permitted) {

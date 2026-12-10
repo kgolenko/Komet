@@ -135,22 +135,28 @@ class MediaPlayback {
   final ValueNotifier<VideoNoteTrack?> videoNote = ValueNotifier(null);
   final ValueNotifier<double> videoNoteSpeed = ValueNotifier(speeds.first);
 
-  final Set<VideoPlayerController> _heldNotes = {};
+  final Map<VideoPlayerController, int> _heldNotes = {};
 
   VideoPlayerController? liveVideoNote(String cacheName) {
     final active = videoNote.value;
     if (active == null || active.cacheName != cacheName) return null;
-    _heldNotes.add(active.controller);
+    holdVideoNote(active.controller);
     return active.controller;
   }
 
   void holdVideoNote(VideoPlayerController controller) =>
-      _heldNotes.add(controller);
+      _heldNotes.update(controller, (count) => count + 1, ifAbsent: () => 1);
 
   bool isActiveVideoNote(VideoPlayerController controller) =>
       videoNote.value?.controller == controller;
 
   void releaseVideoNote(VideoPlayerController controller) {
+    final count = _heldNotes[controller];
+    if (count == null) return;
+    if (count > 1) {
+      _heldNotes[controller] = count - 1;
+      return;
+    }
     _heldNotes.remove(controller);
     _disposeNoteIfIdle(controller);
   }
@@ -191,7 +197,7 @@ class MediaPlayback {
   }
 
   void _disposeNoteIfIdle(VideoPlayerController controller) {
-    if (_heldNotes.contains(controller)) return;
+    if (_heldNotes.containsKey(controller)) return;
     if (videoNote.value?.controller == controller) return;
     controller.dispose();
   }

@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
 import 'package:komet/main.dart';
@@ -19,6 +20,7 @@ import '../../../../core/utils/logger.dart';
 import '../../../../models/attachment.dart';
 import '../../small_spinner.dart';
 import '../../upload_progress_ring.dart';
+import '../../viewport_visibility.dart';
 
 class VideoNoteBubble extends StatefulWidget {
   final VideoAttachment attachment;
@@ -68,7 +70,11 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
   Uint8List? _preview;
   Size _frameSize = Size.zero;
   VideoPlayerController? _controller;
-  VideoPlayerController? _local;
+  ScrollPosition? _scrollPosition;
+  bool _viewportCheckScheduled = false;
+  bool _tickerEnabled = false;
+  Object? _preloadOwner;
+  Duration _position = Duration.zero;
   Future<void>? _initializing;
   Duration? _pendingSeek;
   double? _lastAngle;
@@ -82,7 +88,6 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
   int? get _videoId => widget.attachment.videoId;
   String get _cacheName => 'videonote_$_videoId.mp4';
   int get _attachmentDurationMs => widget.attachment.duration ?? 0;
-  String? get _localPath => widget.attachment.localPath;
 
   String? get _posterUrl {
     for (final candidate in [
@@ -106,14 +111,20 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     super.initState();
     _expand = AnimationController(vsync: this, duration: _expandDuration);
     _preview = _previewBytes(widget.attachment.previewData);
-    final local = _localPath;
-    if (local != null) {
-      unawaited(_openLocalPreview(File(local)));
-      return;
+    MediaPlayback.instance.videoNote.addListener(_onActiveTrackChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final position = Scrollable.maybeOf(context)?.position;
+    if (!identical(position, _scrollPosition)) {
+      _scrollPosition?.removeListener(_scheduleViewportCheck);
+      _scrollPosition = position;
+      _scrollPosition?.addListener(_scheduleViewportCheck);
     }
-    if (VideoNotePreloader.autoLoads(widget.attachment.duration)) {
-      unawaited(_warmCache());
-    }
+    _scheduleViewportCheck();
   }
 
   @override
@@ -122,16 +133,49 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     if (old.attachment.previewData != widget.attachment.previewData) {
       _preview = _previewBytes(widget.attachment.previewData);
     }
-    if (old.attachment.localPath != _localPath) _dropLocalPreview();
+    if (old.attachment.videoId != _videoId ||
+        old.attachment.videoToken != widget.attachment.videoToken ||
+        old.attachment.duration != widget.attachment.duration) {
+      _cancelPreload();
+    }
+  }
+
+  void _scheduleViewportCheck() {
+    if (_viewportCheckScheduled) return;
+    _viewportCheckScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _viewportCheckScheduled = false;
+      if (!mounted) return;
+      if (!_tickerEnabled ||
+          !isVisibleInViewport(context) ||
+          widget.attachment.localPath != null ||
+          !VideoNotePreloader.autoLoads(widget.attachment.duration)) {
+        _cancelPreload();
+        return;
+      }
+      if (_preloadOwner == null) {
+        final owner = _preloadOwner = Object();
+        unawaited(_fetch(priority: false, owner: owner));
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _cancelPreload() {
+    final owner = _preloadOwner;
+    _preloadOwner = null;
+    if (owner != null) VideoNotePreloader.cancel(owner);
   }
 
   @override
   void dispose() {
     if (_playingNote == this) _playingNote = null;
     _PreviewPool.unregister(this);
+    MediaPlayback.instance.videoNote.removeListener(_onActiveTrackChanged);
+    _scrollPosition?.removeListener(_scheduleViewportCheck);
+    _cancelPreload();
     _expand.dispose();
     _ringProgress.dispose();
-    _dropLocalPreview();
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -141,32 +185,14 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     super.dispose();
   }
 
-  Future<void> _openLocalPreview(File file) async {
-    final controller = VideoPlayerController.file(file);
-    try {
-      await controller.initialize();
-    } catch (e) {
-      logger.w('VideoNoteBubble: локальное превью не открылось: $e');
-      await controller.dispose();
-      return;
+  void _onActiveTrackChanged() {
+    final controller = _controller;
+    if (controller == null) return;
+    if (MediaPlayback.instance.isActiveVideoNote(controller)) {
+      _PreviewPool.pin(this);
+    } else {
+      _PreviewPool.register(this);
     }
-    if (!mounted || file.path != _localPath) {
-      await controller.dispose();
-      return;
-    }
-    await controller.setVolume(0);
-    if (!mounted) {
-      await controller.dispose();
-      return;
-    }
-    setState(() => _local = controller);
-  }
-
-  void _dropLocalPreview() {
-    final local = _local;
-    if (local == null) return;
-    _local = null;
-    unawaited(local.dispose());
   }
 
   void _claimPlayback() {
@@ -217,22 +243,23 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     }
   }
 
-  Future<void> _warmCache() => _fetch(priority: false);
-
-  Future<File?> _fetch({required bool priority}) {
+  Future<File?> _fetch({required bool priority, Object? owner}) {
     final videoId = _videoId;
     final token = widget.attachment.videoToken;
     if (videoId == null || token == null) return Future.value(null);
+    final messageId = widget.sourceMessageId ?? widget.messageId;
+    final chatId = widget.sourceChatId ?? widget.chatId;
     return VideoNotePreloader.load(
       _cacheName,
       () => messagesModule.getVideoUrl(
-        messageId: widget.sourceMessageId ?? widget.messageId,
-        chatId: widget.sourceChatId ?? widget.chatId,
+        messageId: messageId,
+        chatId: chatId,
         token: token,
         videoId: videoId,
       ),
       priority: priority,
-      cancelled: priority ? null : () => !mounted,
+      owner: owner,
+      cancelled: () => !mounted || (owner != null && owner != _preloadOwner),
     );
   }
 
@@ -244,7 +271,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       _controller = live;
       live.addListener(_onTick);
       _PreviewPool.pin(this);
-      if (mounted) setState(() => _frameSize = live.value.size);
+      _onTick();
       return live;
     }
     final running = _initializing;
@@ -258,6 +285,8 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     _initializing = future;
     try {
       await future;
+      await controller.setLooping(true);
+      if (_position != Duration.zero) await controller.seekTo(_position);
     } catch (e) {
       logger.w('VideoNoteBubble: инициализация не удалась: $e');
       await controller.dispose();
@@ -273,10 +302,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
 
     _controller = controller;
     MediaPlayback.instance.holdVideoNote(controller);
-    await controller.setLooping(true);
-    await controller.seekTo(Duration.zero);
     controller.addListener(_onTick);
-    _PreviewPool.register(this);
     if (mounted) setState(() => _frameSize = controller.value.size);
     return controller;
   }
@@ -284,7 +310,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
   void _releasePreview() {
     final controller = _controller;
     if (controller == null) return;
-    if (MediaPlayback.instance.isActiveVideoNote(controller)) return;
+    _position = controller.value.position;
     _controller = null;
     controller.removeListener(_onTick);
     MediaPlayback.instance.releaseVideoNote(controller);
@@ -326,18 +352,21 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     if (controller == null) return;
     final other = _playingNote;
     if (other != null && other != this) await other._pause();
+    if (!mounted || _controller != controller) return;
     _playingNote = this;
     _PreviewPool.pin(this);
     _claimPlayback();
     await controller.play();
+    if (!mounted || _controller != controller) return;
     _expand.forward();
-    if (mounted) setState(() {});
+    setState(() {});
   }
 
   Future<void> _pause() async {
     final controller = _controller;
     if (controller == null) return;
     await controller.pause();
+    if (!mounted || _controller != controller) return;
     if (_playingNote == this) _playingNote = null;
     _PreviewPool.register(this);
     _expand.reverse();
@@ -422,6 +451,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
 
   @override
   Widget build(BuildContext context) {
+    _scheduleViewportCheck();
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxWidth = constraints.maxWidth.isFinite
@@ -454,7 +484,6 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     final ready = _ready;
     final playing = ready && _playing && !_scrubbing;
     final preview = _preview;
-    final local = _local;
     final uploading = widget.uploadProgress;
 
     return GestureDetector(
@@ -476,12 +505,6 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
                         ? _videoSurface(
                             _controller!,
                             const ValueKey('note-video'),
-                            size,
-                          )
-                        : local != null && local.value.isInitialized
-                        ? _videoSurface(
-                            local,
-                            const ValueKey('note-local'),
                             size,
                           )
                         : _buildPoster(preview),
@@ -763,7 +786,7 @@ class _NoteRingPainter extends CustomPainter {
 }
 
 class _PreviewPool {
-  static const int _maxIdle = 4;
+  static const int _maxIdle = 1;
   static final List<_VideoNoteBubbleState> _idle = [];
 
   static void register(_VideoNoteBubbleState state) {

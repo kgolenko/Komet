@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -15,6 +14,7 @@ import '../../core/config/app_frost.dart';
 import '../../core/media/image_decode_size.dart';
 import '../../core/utils/download_history.dart';
 import '../../core/utils/format.dart';
+import '../../core/utils/logger.dart';
 import '../../core/utils/media_cache.dart';
 import '../../core/utils/media_saver.dart';
 import '../../core/utils/save_file_as.dart';
@@ -146,7 +146,6 @@ class PhotoViewerScreen extends StatefulWidget {
 
 class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   static const int _prefetchThreshold = 3;
-  static const int _maxCachedVideoPlayers = 5;
 
   late PageController _controller;
   late List<_ViewerMedia> _items;
@@ -155,8 +154,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   late final String _initialMediaId;
   int _pager = 0;
   final Map<String, int> _quarterTurns = {};
-  final LinkedHashMap<String, _VideoPlaybackSession> _videoSessions =
-      LinkedHashMap();
+  final Map<String, _VideoPlaybackSession> _videoSessions = {};
+  Future<void> _videoOperations = Future.value();
   final Map<String, Map<String, String>> _videoSourceCache = {};
   final Map<String, Future<Map<String, String>>> _videoSourceLoads = {};
   final TransformationController _heroTransform = TransformationController();
@@ -320,6 +319,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
       }
     });
 
+    _activateVideoSessions();
     _syncHero();
     if (movesPage) {
       WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
@@ -422,39 +422,36 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
 
   void _toggleChrome() => setState(() => _chromeVisible = !_chromeVisible);
 
-  _VideoPlaybackSession _videoSessionFor(_ViewerMedia item) {
-    final cached = _videoSessions.remove(item.id);
-    if (cached != null) {
-      _videoSessions[item.id] = cached;
-      return cached;
-    }
-    final session = _VideoPlaybackSession(
-      attachment: item.video!,
-      initialQuality: item.id == _initialMediaId
-          ? widget.initialVideoQuality
-          : null,
-      loadSources: () => _loadVideoSources(item),
-      active: item.id == _current.id,
-    );
-    _videoSessions[item.id] = session;
-    _trimVideoSessions();
-    return session;
+  _VideoPlaybackSession _videoSessionFor(_ViewerMedia item) =>
+      _videoSessions.putIfAbsent(
+        item.id,
+        () => _VideoPlaybackSession(
+          attachment: item.video!,
+          initialQuality: item.id == _initialMediaId
+              ? widget.initialVideoQuality
+              : null,
+          loadSources: () => _loadVideoSources(item),
+          schedule: _scheduleVideoOperation,
+        )..setActive(item.id == _current.id),
+      );
+
+  Future<void> _scheduleVideoOperation(Future<void> Function() operation) {
+    final next = _videoOperations.then((_) => operation());
+    _videoOperations = next.catchError((Object error, StackTrace stack) {
+      logger.w(
+        'Could not change the video decoder',
+        error: error,
+        stackTrace: stack,
+      );
+    });
+    return _videoOperations;
   }
 
   void _activateVideoSessions() {
     for (final entry in _videoSessions.entries) {
-      entry.value.setActive(entry.key == _current.id);
+      if (entry.key != _current.id) entry.value.setActive(false);
     }
-  }
-
-  void _trimVideoSessions() {
-    while (_videoSessions.length > _maxCachedVideoPlayers) {
-      final candidate = _videoSessions.entries.firstWhere(
-        (entry) => !entry.value.active,
-        orElse: () => _videoSessions.entries.first,
-      );
-      _videoSessions.remove(candidate.key)?.dispose();
-    }
+    if (_current.isVideo) _videoSessionFor(_current).setActive(true);
   }
 
   String _cacheNameFor(PhotoAttachment photo, String url) =>
@@ -682,8 +679,11 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(1),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(-1),
-          const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
-              () => Navigator.of(context).maybePop(),
+          const SingleActivator(
+            LogicalKeyboardKey.escape,
+            includeRepeats: false,
+          ): () =>
+              Navigator.of(context).maybePop(),
         },
         child: Focus(
           autofocus: true,
@@ -1110,19 +1110,21 @@ class _VideoPlaybackSession extends ChangeNotifier {
   final VideoAttachment attachment;
   final String? initialQuality;
   final Future<Map<String, String>> Function() loadSources;
+  final Future<void> Function(Future<void> Function()) schedule;
 
   VideoPlayerController? _controller;
   Map<String, String> _sources = const {};
   String? _quality;
+  Duration _position = Duration.zero;
   bool _error = false;
-  bool _loading = true;
+  bool _loading = false;
   double? _dragValue;
   double _volume = 1;
   double _speed = 1;
   int _loadGeneration = 0;
-  bool _active;
-  late bool _hasBeenActive = _active;
-  late bool _playWhenActive = _active;
+  Completer<void>? _cancelOpen;
+  bool _active = false;
+  bool _playWhenActive = true;
   bool _wasCompleted = false;
   bool _disposed = false;
 
@@ -1130,10 +1132,8 @@ class _VideoPlaybackSession extends ChangeNotifier {
     required this.attachment,
     required this.initialQuality,
     required this.loadSources,
-    required bool active,
-  }) : _active = active {
-    unawaited(_prepare());
-  }
+    required this.schedule,
+  });
 
   VideoPlayerValue? get value {
     final controller = _controller;
@@ -1142,90 +1142,87 @@ class _VideoPlaybackSession extends ChangeNotifier {
         : null;
   }
 
-  bool get loading => _loading;
-  bool get error => _error;
+  bool get loading => _active && _loading;
+  bool get error => _active && _error;
   bool get completed => value?.isCompleted ?? false;
   bool get buffering => (value?.isBuffering ?? false) && !completed;
-  bool get active => _active;
   double? get dragValue => _dragValue;
   double get volume => _volume;
   double get speed => _speed;
   String? get quality => _quality;
   List<String> get qualities => _sources.keys.toList(growable: false);
 
-  Future<void> _prepare() async {
-    final sources = await loadSources();
-    if (_disposed) return;
-    if (sources.isEmpty) {
+  bool _isCurrent(int generation) =>
+      _active && !_disposed && generation == _loadGeneration;
+
+  Future<void> _prepare(int generation) async {
+    try {
+      final sources = _sources.isEmpty ? await loadSources() : _sources;
+      if (!_isCurrent(generation)) return;
+      if (sources.isEmpty) {
+        _error = true;
+        _loading = false;
+        _notify();
+        return;
+      }
+      _sources = sources;
+      final preferred = _quality ?? initialQuality;
+      final quality = preferred != null && sources.containsKey(preferred)
+          ? preferred
+          : sources.keys.first;
+      _quality = quality;
+      _notify();
+      await schedule(() => _open(generation, quality));
+    } catch (_) {
+      if (!_isCurrent(generation)) return;
       _error = true;
       _loading = false;
       _notify();
-      return;
     }
-    _sources = sources;
-    final initial = initialQuality;
-    final quality = initial != null && sources.containsKey(initial)
-        ? initial
-        : sources.keys.first;
-    await _load(quality, wasPlaying: _active);
   }
 
-  Future<void> _load(
-    String quality, {
-    Duration? position,
-    bool wasPlaying = true,
-  }) async {
-    final url = _sources[quality];
-    if (url == null) return;
-    final generation = ++_loadGeneration;
-    final old = _controller;
-    final previousQuality = _quality;
+  Future<void> _open(int generation, String quality) async {
+    if (!_isCurrent(generation)) return;
+    final url = _sources[quality]!;
     final controller = VideoPlayerController.networkUrl(Uri.parse(url));
     var installed = false;
-    _quality = quality;
-    _error = false;
-    _loading = true;
-    _notify();
-
+    final cancellation = _cancelOpen = Completer<void>();
     try {
-      await controller.initialize();
-      if (_disposed) {
-        await controller.dispose();
-        return;
-      }
-      if (generation != _loadGeneration) {
-        await controller.dispose();
-        return;
-      }
+      await Future.any([controller.initialize(), cancellation.future]);
+      if (!_isCurrent(generation)) return;
       await controller.setVolume(_volume);
       await controller.setPlaybackSpeed(_speed);
-      if (position != null) await controller.seekTo(position);
-      if (generation != _loadGeneration) {
-        await controller.dispose();
-        return;
-      }
-      controller.addListener(_onTick);
+      if (_position != Duration.zero) await controller.seekTo(_position);
+      if (!_isCurrent(generation)) return;
       _controller = controller;
-      _wasCompleted = controller.value.isCompleted;
       installed = true;
-      old?.removeListener(_onTick);
-      try {
-        await old?.dispose();
-      } catch (_) {}
-      _playWhenActive = wasPlaying || _playWhenActive;
-      if (_playWhenActive && _active) await controller.play();
-      _loading = false;
-      _notify();
+      _quality = quality;
+      _wasCompleted = controller.value.isCompleted;
+      controller.addListener(_onTick);
+      if (_playWhenActive) await controller.play();
     } catch (_) {
-      if (!installed) await controller.dispose();
-      if (generation == _loadGeneration && !_disposed) {
-        if (!installed) {
-          _quality = previousQuality;
-          _error = old == null || !old.value.isInitialized;
+      if (_isCurrent(generation)) {
+        if (identical(_controller, controller)) {
+          _controller = null;
+          installed = false;
+          controller.removeListener(_onTick);
         }
+        _error = true;
+      }
+    } finally {
+      _cancelOpen = null;
+      if (_isCurrent(generation)) {
         _loading = false;
         _notify();
       }
+      if (!installed) await controller.dispose();
+    }
+  }
+
+  void _cancelOpening() {
+    final cancellation = _cancelOpen;
+    if (cancellation != null && !cancellation.isCompleted) {
+      cancellation.complete();
     }
   }
 
@@ -1236,14 +1233,34 @@ class _VideoPlaybackSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> switchQuality(String quality) async {
-    if (quality == _quality) return;
+  void _releaseDecoder() {
     final controller = _controller;
-    await _load(
-      quality,
-      position: controller?.value.position,
-      wasPlaying: controller?.value.isPlaying ?? _active,
-    );
+    if (controller == null) return;
+    _position = controller.value.position;
+    controller.removeListener(_onTick);
+    _controller = null;
+    unawaited(schedule(controller.dispose));
+  }
+
+  Future<void> switchQuality(String quality) async {
+    if (!_active || quality == _quality || !_sources.containsKey(quality)) {
+      return;
+    }
+    final previous = _quality;
+    final generation = ++_loadGeneration;
+    _cancelOpening();
+    _releaseDecoder();
+    _quality = quality;
+    _loading = true;
+    _error = false;
+    _notify();
+    await schedule(() async {
+      await _open(generation, quality);
+      if (_isCurrent(generation) && _error && previous != null) {
+        _error = false;
+        await _open(generation, previous);
+      }
+    });
   }
 
   Future<void> setSpeed(double speed) async {
@@ -1284,23 +1301,18 @@ class _VideoPlaybackSession extends ChangeNotifier {
   void setActive(bool active) {
     if (_active == active) return;
     _active = active;
-    final controller = _controller;
-    if (!active) {
-      if (controller != null && controller.value.isInitialized) {
-        _playWhenActive = controller.value.isPlaying;
-        controller.pause();
-      }
-      return;
+    final generation = ++_loadGeneration;
+    _dragValue = null;
+    if (active) {
+      _loading = true;
+      _error = false;
+      unawaited(_prepare(generation));
+    } else {
+      _cancelOpening();
+      _releaseDecoder();
+      _loading = false;
     }
-    if (!_hasBeenActive) {
-      _hasBeenActive = true;
-      _playWhenActive = true;
-    }
-    if (_playWhenActive &&
-        controller != null &&
-        controller.value.isInitialized) {
-      controller.play();
-    }
+    _notify();
   }
 
   void _notify() {
@@ -1311,8 +1323,8 @@ class _VideoPlaybackSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _loadGeneration++;
-    _controller?.removeListener(_onTick);
-    _controller?.dispose();
+    _cancelOpening();
+    _releaseDecoder();
     super.dispose();
   }
 }

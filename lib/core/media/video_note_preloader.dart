@@ -7,6 +7,7 @@ import '../utils/media_cache.dart';
 class VideoNotePreloader {
   static const int autoLoadMaxMs = 30000;
   static const int _maxConcurrent = 2;
+  static const int _maxQueued = 8;
 
   static int _running = 0;
   static final Queue<_PreloadJob> _queue = Queue();
@@ -18,13 +19,25 @@ class VideoNotePreloader {
     String cacheName,
     Future<String?> Function() resolveUrl, {
     bool priority = false,
+    Object? owner,
     void Function(double progress)? onProgress,
     bool Function()? cancelled,
   }) async {
-    final cached = await MediaCache.existing(cacheName);
-    if (cached != null) return cached;
-
-    final job = _PreloadJob(cacheName, resolveUrl, onProgress, cancelled);
+    if (cancelled?.call() ?? false) return null;
+    final job = _PreloadJob(
+      cacheName,
+      resolveUrl,
+      onProgress,
+      cancelled,
+      owner,
+    );
+    if (_queue.length >= _maxQueued) {
+      if (!priority) return null;
+      final previous = _queue.where((job) => job.owner != null).firstOrNull;
+      if (previous == null) return null;
+      _queue.remove(previous);
+      previous.result.complete(null);
+    }
     if (priority) {
       _queue.addFirst(job);
     } else {
@@ -32,6 +45,14 @@ class VideoNotePreloader {
     }
     _pump();
     return job.result.future;
+  }
+
+  static void cancel(Object owner) {
+    final cancelled = _queue.where((job) => job.owner == owner).toList();
+    _queue.removeWhere((job) => job.owner == owner);
+    for (final job in cancelled) {
+      job.result.complete(null);
+    }
   }
 
   static void _pump() {
@@ -52,8 +73,11 @@ class VideoNotePreloader {
     }
     File? file;
     try {
-      final url = await job.resolveUrl();
-      if (url != null && url.isNotEmpty) {
+      file = await MediaCache.existing(job.cacheName);
+      final url = file == null && !(job.cancelled?.call() ?? false)
+          ? await job.resolveUrl()
+          : null;
+      if (url != null && url.isNotEmpty && !(job.cancelled?.call() ?? false)) {
         file = await MediaCache.getOrDownload(
           job.cacheName,
           url,
@@ -68,8 +92,15 @@ class VideoNotePreloader {
 }
 
 class _PreloadJob {
-  _PreloadJob(this.cacheName, this.resolveUrl, this.onProgress, this.cancelled);
+  _PreloadJob(
+    this.cacheName,
+    this.resolveUrl,
+    this.onProgress,
+    this.cancelled,
+    this.owner,
+  );
 
+  final Object? owner;
   final String cacheName;
   final Future<String?> Function() resolveUrl;
   final void Function(double progress)? onProgress;

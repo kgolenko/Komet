@@ -6462,6 +6462,7 @@ class _ChatScreenState extends State<ChatScreen>
       VideoAttachment(duration: durationMs, videoType: 1, localPath: file.path),
     );
 
+    unawaited(_loadLocalVideoNotePoster(placeholder.id, file, durationMs));
     unawaited(
       UploadService.instance.sendVideoNote(
         accountId: _myId,
@@ -6472,6 +6473,33 @@ class _ChatScreenState extends State<ChatScreen>
         placeholder: placeholder,
       ),
     );
+  }
+
+  Future<void> _loadLocalVideoNotePoster(
+    String tempId,
+    File file,
+    int durationMs,
+  ) async {
+    try {
+      final frames = await VideoTranscoder.frames(file.path, const [0]);
+      final frame = frames.firstOrNull;
+      if (!mounted || frame == null) return;
+      final index = _messages.indexWhere((message) => message.id == tempId);
+      if (index < 0) return;
+      _messages[index] = _messages[index].copyWith(
+        attachments: [
+          VideoAttachment(
+            duration: durationMs,
+            videoType: 1,
+            localPath: file.path,
+            previewData: 'data:image/jpeg;base64,${base64Encode(frame)}',
+          ),
+        ],
+      );
+      _bumpMessages();
+    } catch (error) {
+      logger.w('Could not prepare the local video note poster: $error');
+    }
   }
 
   CachedMessage _addOptimisticMediaMessage(
