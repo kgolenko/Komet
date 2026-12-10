@@ -36,6 +36,7 @@ import '../../../backend/modules/messages.dart';
 import '../../../backend/modules/contacts.dart';
 import '../../../backend/modules/animoji.dart';
 import '../../../models/animoji.dart';
+import '../../../models/chat_reaction_settings.dart';
 import '../../../backend/modules/complaints.dart';
 import '../../../core/calls/call_controller.dart';
 import '../../../core/media/rlottie/rlottie.dart';
@@ -425,7 +426,20 @@ class _ChatScreenState extends State<ChatScreen>
   final ValueNotifier<ReactionAnimationEvent?> _reactionAnimation =
       ValueNotifier(null);
   int _reactionAnimationToken = 0;
+  ChatReactionSettings? _chatReactionSettings;
   final ValueNotifier<int> _scheduledCount = ValueNotifier(0);
+
+  bool get _usesChatReactionSettings =>
+      const {'CHAT', 'GROUP', 'CHANNEL'}.contains(chat?.type ?? widget.chatType);
+
+  ChatReactionSettings? _reactionSettingsFor(CachedMessage message) {
+    if (_commentsMode && message.id != widget.commentPostId) {
+      return ChatReactionSettings.unrestricted;
+    }
+    return _usesChatReactionSettings
+        ? _chatReactionSettings
+        : ChatReactionSettings.unrestricted;
+  }
 
   late final VoiceRecordController _voiceRec = VoiceRecordController(
     contextOf: () => context,
@@ -459,7 +473,9 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _reactToMessage(CachedMessage message, String emoji) {
-    if (message.isControl || message.id.startsWith('temp_')) return;
+    if (!mounted || _reactionSettingsFor(message)?.allows(emoji) != true) {
+      return;
+    }
     final notifier = _reactionNotifierFor(message);
     final previous = notifier.value;
     final applied = _applyLocalReaction(previous, emoji);
@@ -488,7 +504,10 @@ class _ChatScreenState extends State<ChatScreen>
     if (!result.ok) {
       notifier.value = previous;
       Haptics.error();
-      showCustomNotification(context, 'Не удалось обновить реакцию');
+      showCustomNotification(
+        context,
+        AppLocalizations.of(context)!.msgActionsReactionUpdateFailed,
+      );
       return;
     }
     notifier.value = result.info;
@@ -908,7 +927,7 @@ class _ChatScreenState extends State<ChatScreen>
     );
 
     unawaited(_fastPreloadCache());
-    unawaited(_loadParticipantsCount());
+    unawaited(_loadChatDetails());
     WidgetsBinding.instance.addPostFrameCallback(_onFirstFrameRendered);
   }
 
@@ -929,17 +948,30 @@ class _ChatScreenState extends State<ChatScreen>
   void reloadAfterReconnect() {
     if (!_historyKickedOff) return;
     unawaited(_loadHistory());
-    unawaited(_loadParticipantsCount());
+    unawaited(_loadChatDetails());
   }
 
-  Future<void> _loadParticipantsCount() async {
-    if (_commentsMode) return;
-    if (widget.chatType != 'CHAT' && widget.chatType != 'CHANNEL') return;
-    final info = await chats.getChatInfo(api, widget.chatId);
-    if (!mounted) return;
-    if (widget.chatType == 'CHANNEL') {
-      final link = info?['link'];
-      if (link is String && link.isNotEmpty) _channelLink = link;
+  Future<void> _loadChatDetails() async {
+    if (!_usesChatReactionSettings) return;
+    final session = api.sessionEpoch;
+    try {
+      final info = await chats.getChatInfo(api, widget.chatId);
+      if (!mounted || api.sessionEpoch != session || info == null) return;
+      if ((chat?.type ?? widget.chatType) == 'CHANNEL') {
+        final link = info['link'];
+        if (link is String && link.isNotEmpty) _channelLink = link;
+      }
+      final settings = await messagesModule.resolveChatReactionSettings(
+        widget.chatId,
+        info['reactions'],
+      );
+      if (mounted && api.sessionEpoch == session) {
+        setState(() => _chatReactionSettings = settings);
+      }
+    } catch (_) {
+      if (mounted && api.sessionEpoch == session) {
+        setState(() => _chatReactionSettings = null);
+      }
     }
   }
 
@@ -6052,6 +6084,16 @@ class _ChatScreenState extends State<ChatScreen>
                                   _commentsMode &&
                                   message.id == widget.commentPostId;
 
+                              final reactionSettings = _reactionSettingsFor(
+                                message,
+                              );
+                              final onReact =
+                                  message.isControl ||
+                                      message.id.startsWith('temp_') ||
+                                      reactionSettings?.isActive != true
+                                  ? null
+                                  : (String emoji) =>
+                                        _reactToMessage(message, emoji);
                               final bubble = MessageBubble(
                                 message: message,
                                 isMe: isMe,
@@ -6075,10 +6117,7 @@ class _ChatScreenState extends State<ChatScreen>
                                 onAvatarTap: _openSenderProfile,
                                 onForwardedSourceTap: _openForwardedSource,
                                 onStickerTap: _openStickerPack,
-                                onReactionTap: message.isControl
-                                    ? null
-                                    : (emoji) =>
-                                          _reactToMessage(message, emoji),
+                                onReactionTap: onReact,
                                 peerName: widget.name,
                                 peerAvatarUrl: widget.imageUrl,
                                 senderNameOverride: isCommentedPost
@@ -6168,10 +6207,8 @@ class _ChatScreenState extends State<ChatScreen>
                                         reasonId,
                                       )
                                     : null,
-                                onReact: message.isControl
-                                    ? null
-                                    : (emoji) =>
-                                          _reactToMessage(message, emoji),
+                                onReact: onReact,
+                                reactionSettings: reactionSettings,
                                 reactions: _reactionNotifierFor(message),
                                 child: bubble,
                               );
@@ -7742,6 +7779,7 @@ class _SelectableMessageRow extends StatefulWidget {
   final Future<List<({int id, String title})>> Function()? loadReportReasons;
   final Future<bool> Function(int reasonId)? onReport;
   final void Function(String emoji)? onReact;
+  final ChatReactionSettings? reactionSettings;
   final ValueListenable<Map<String, dynamic>?>? reactions;
 
   const _SelectableMessageRow({
@@ -7771,6 +7809,7 @@ class _SelectableMessageRow extends StatefulWidget {
     this.loadReportReasons,
     this.onReport,
     this.onReact,
+    this.reactionSettings,
     this.reactions,
   });
 
@@ -7794,37 +7833,50 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     super.dispose();
   }
 
-  void _openMenu() {
+  void _openMenu({
+    required MessageActionsInteraction interaction,
+    Offset? tapPoint,
+  }) {
     final ctx = _boundaryKey.currentContext;
     if (ctx == null) return;
     final renderObject = ctx.findRenderObject();
     if (renderObject is! RenderRepaintBoundary) return;
 
     final rect = globalBoxRect(renderObject);
-    final rawDpr = MediaQuery.of(ctx).devicePixelRatio;
-    final dpr = rawDpr > 2.0 ? 2.0 : rawDpr;
+    final isClick = interaction == MessageActionsInteraction.click;
+    final textSelection = isClick && widget.isDesktopTextSelectionActive()
+        ? widget.textSelectionController
+        : null;
+    if (isClick && textSelection == null) widget.onExitTextSelection();
+    final selectedText = textSelection?.selectedText;
 
-    final ui.Image snapshot;
-    try {
-      snapshot = renderObject.toImageSync(pixelRatio: dpr);
-    } catch (_) {
-      return;
+    ui.Image? snapshot;
+    if (interaction == MessageActionsInteraction.tap) {
+      final dpr = math.min(MediaQuery.devicePixelRatioOf(ctx), 2.0);
+      try {
+        snapshot = renderObject.toImageSync(pixelRatio: dpr);
+      } catch (_) {
+        return;
+      }
+      Haptics.tap();
     }
 
-    Haptics.tap();
-
     final controller = MessageActionsController();
+    final settings = widget.reactionSettings;
+    final onReact = widget.onReact;
+    final selectedReaction = widget.reactions?.value?['yourReaction']
+        ?.toString();
     showMessageActions(
       context: ctx,
       snapshot: snapshot,
       originRect: rect,
-      tapPoint: _lastTapDown ?? rect.center,
+      tapPoint: tapPoint ?? rect.center,
       isMe: widget.isMe,
       messageText: widget.message.text,
-      copyText: widget.message.selectableText,
+      copyText: selectedText ?? widget.message.selectableText,
       controller: controller,
       style: AppMessageActionsStyle.current.value,
-      interaction: MessageActionsInteraction.tap,
+      interaction: interaction,
       editHistory: widget.message.editHistory,
       loadReadBy: widget.loadReadBy,
       onReaderTap: widget.onReaderTap,
@@ -7835,38 +7887,50 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       onReply: widget.onReply,
       onForward: widget.onForward,
       allowCopy: widget.allowCopy,
+      onSelectAllText: selectedText == null ? null : textSelection?.selectAll,
+      tapRegionGroup: textSelection,
       onMarkUnread: widget.onMarkUnread,
       onPin: widget.onPin,
       isPinned: _isPinnedNow(),
-      onReact: widget.onReact,
-      selectedReaction: widget.reactions?.value?['yourReaction']?.toString(),
-      quickReactions: _quickReactionEmojis(),
-      loadReactionEmojis: () async {
-        await animojiModule.ensureLoaded();
-        return _animojiReactionEmojis();
-      },
+      onReact: onReact,
+      selectedReaction: selectedReaction,
+      quickReactions: onReact == null || settings == null
+          ? const []
+          : _quickReactionEmojis(settings, selectedReaction),
+      loadReactionEmojis: settings == null
+          ? null
+          : () async {
+              await animojiModule.ensureLoaded();
+              return _reactionEmojis(settings).toList();
+            },
       onDispose: controller.dispose,
     );
   }
 
-  List<ReactionEmoji> _quickReactionEmojis() {
-    final quick = animojiModule.quickAnimojis;
-    if (quick.isEmpty) {
-      return AnimojiModule.fallbackReactions
-          .map((e) => ReactionEmoji(emoji: e))
-          .toList();
-    }
-    return quick.map(_toReactionEmoji).toList();
+  List<ReactionEmoji> _quickReactionEmojis(
+    ChatReactionSettings settings,
+    String? selected,
+  ) {
+    const limit = 6;
+    final available = _reactionEmojis(settings).toList();
+    if (available.length <= limit) return available;
+    final quick = available.sublist(0, limit);
+    if (selected == null) return quick;
+    final normalized = EmojiKeywordIndex.normalize(selected);
+    final index = available.indexWhere(
+      (reaction) => EmojiKeywordIndex.normalize(reaction.emoji) == normalized,
+    );
+    if (index >= limit) quick[limit - 1] = available[index];
+    return quick;
   }
 
-  List<ReactionEmoji> _animojiReactionEmojis() {
+  Iterable<ReactionEmoji> _reactionEmojis(ChatReactionSettings settings) {
     final list = animojiModule.animojis;
-    if (list.isEmpty) {
-      return AnimojiModule.fallbackReactions
-          .map((e) => ReactionEmoji(emoji: e))
-          .toList();
-    }
-    return list.map(_toReactionEmoji).toList();
+    return list.isEmpty
+        ? AnimojiModule.fallbackReactions
+              .where(settings.allows)
+              .map((e) => ReactionEmoji(emoji: e))
+        : list.where((a) => settings.allows(a.emoji)).map(_toReactionEmoji);
   }
 
   ReactionEmoji _toReactionEmoji(Animoji a) => ReactionEmoji(
@@ -7876,45 +7940,10 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
   );
 
   void _onSecondaryTapDown(TapDownDetails details) {
-    final ctx = _boundaryKey.currentContext;
-    if (ctx == null) return;
-    final renderObject = ctx.findRenderObject();
-    if (renderObject is! RenderRepaintBoundary) return;
-
-    final rect = globalBoxRect(renderObject);
-    final textSelection = widget.isDesktopTextSelectionActive()
-        ? widget.textSelectionController
-        : null;
-    if (textSelection == null) widget.onExitTextSelection();
-    final selected = textSelection?.selectedText;
-
-    final controller = MessageActionsController();
-    showMessageActions(
-      context: ctx,
-      originRect: rect,
+    _openTimer?.cancel();
+    _openMenu(
       tapPoint: details.globalPosition,
-      isMe: widget.isMe,
-      messageText: widget.message.text,
-      copyText: selected ?? widget.message.selectableText,
-      controller: controller,
-      style: MessageActionsStyle.list,
       interaction: MessageActionsInteraction.click,
-      editHistory: widget.message.editHistory,
-      loadReadBy: widget.loadReadBy,
-      onReaderTap: widget.onReaderTap,
-      loadReportReasons: widget.loadReportReasons,
-      onReport: widget.onReport,
-      onDelete: widget.onDelete,
-      onEdit: widget.onEdit,
-      onReply: widget.onReply,
-      onForward: widget.onForward,
-      allowCopy: widget.allowCopy,
-      onSelectAllText: selected == null ? null : textSelection?.selectAll,
-      tapRegionGroup: textSelection,
-      onMarkUnread: widget.onMarkUnread,
-      onPin: widget.onPin,
-      isPinned: _isPinnedNow(),
-      onDispose: controller.dispose,
     );
   }
 
@@ -7928,7 +7957,9 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       return;
     }
     final react = widget.onReact;
-    if (react != null && (_openTimer?.isActive ?? false)) {
+    if (react != null &&
+        widget.reactionSettings?.allows('❤️') == true &&
+        (_openTimer?.isActive ?? false)) {
       _openTimer?.cancel();
       _openTimer = null;
       Haptics.tap();
@@ -7937,7 +7968,12 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     }
     _openTimer?.cancel();
     _openTimer = Timer(const Duration(milliseconds: 200), () {
-      if (mounted && !widget.isSelectionActive()) _openMenu();
+      if (mounted && !widget.isSelectionActive()) {
+        _openMenu(
+          interaction: MessageActionsInteraction.tap,
+          tapPoint: _lastTapDown,
+        );
+      }
     });
   }
 

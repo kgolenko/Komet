@@ -675,6 +675,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get msgActionsCopied => 'Copied';
 
   @override
+  String get msgActionsReactionUpdateFailed => 'Could not update the reaction';
+
+  @override
   String get msgActionsLoadReasonsFailed => 'Failed to load reasons';
 
   @override

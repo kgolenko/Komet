@@ -678,6 +678,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get msgActionsCopied => 'Скопировано';
 
   @override
+  String get msgActionsReactionUpdateFailed => 'Не удалось обновить реакцию';
+
+  @override
   String get msgActionsLoadReasonsFailed => 'Не удалось загрузить причины';
 
   @override

@@ -1376,6 +1376,12 @@ abstract class AppLocalizations {
   /// **'Copied'**
   String get msgActionsCopied;
 
+  /// No description provided for @msgActionsReactionUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update the reaction'**
+  String get msgActionsReactionUpdateFailed;
+
   /// No description provided for @msgActionsLoadReasonsFailed.
   ///
   /// In en, this message translates to:

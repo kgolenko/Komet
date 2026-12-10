@@ -4,6 +4,7 @@ import 'package:komet/backend/modules/messages.dart';
 import 'package:komet/frontend/widgets/message_bubble.dart';
 import 'package:komet/l10n/app_localizations.dart';
 import 'package:komet/models/attachment.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const int _me = 1;
 const int _peer = 7;
@@ -166,7 +167,10 @@ Rect _clockRect(WidgetTester tester) {
 }
 
 void main() {
-  setUp(() => ContactCache.put(_peer, 'Пётр Синицын'));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    ContactCache.put(_peer, 'Пётр Синицын');
+  });
 
   testWidgets('a long sender name pushes the clock to the bubble edge', (
     tester,

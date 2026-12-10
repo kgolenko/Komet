@@ -227,6 +227,7 @@
   "msgActionsReport": "Пожаловаться",
   "msgActionsDelete": "Удалить",
   "msgActionsCopied": "Скопировано",
+  "msgActionsReactionUpdateFailed": "Не удалось обновить реакцию",
   "msgActionsLoadReasonsFailed": "Не удалось загрузить причины",
   "msgActionsCurrentVersion": "текущая версия",
   "msgActionsCurrentVersionWithDate": "текущая версия · {date}",

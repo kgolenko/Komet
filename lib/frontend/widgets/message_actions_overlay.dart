@@ -265,6 +265,11 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
   static const double _btnSize = 52.0;
   static const double _hitRadius = 40.0;
   static const double _hMargin = 8.0;
+  static const double _listItemHeight = 42.0;
+  static const double _listPadding = 6.0;
+  static const double _quickReactionHeight = 46.0;
+  static const double _quickReactionCell = 36.0;
+  static const _quickRowPadding = EdgeInsets.only(left: 6, right: 4);
 
   late List<_Action> _actions;
   late MessageActionsStyle _effectiveStyle;
@@ -291,7 +296,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
   @override
   void initState() {
     super.initState();
-    if (_reactionsEnabled) {
+    if (_reactionsEnabled && !_isClick) {
       EmojiKeywordIndex.instance.ensureLoaded();
     }
     _animController = AnimationController(
@@ -327,32 +332,32 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
     }
   }
 
+  bool get _isClick => widget.interaction == MessageActionsInteraction.click;
+
   bool get _reactionsEnabled =>
-      widget.onReact != null &&
-      widget.quickReactions.isNotEmpty &&
-      widget.interaction != MessageActionsInteraction.click;
+      widget.onReact != null && widget.quickReactions.isNotEmpty;
+
+  bool get _hasReactionHeader => _isClick && _reactionsEnabled;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_initialized) return;
-    _initialized = true;
     _actions = _buildActions();
-    _effectiveStyle = widget.interaction == MessageActionsInteraction.click
-        ? MessageActionsStyle.list
-        : widget.style;
+    _effectiveStyle = _isClick ? MessageActionsStyle.list : widget.style;
     final screenSize = MediaQuery.sizeOf(context);
     if (_effectiveStyle == MessageActionsStyle.radial) {
       _computeRadialGeometry(screenSize);
     } else {
       _computeListGeometry(screenSize);
     }
-    if (widget.interaction == MessageActionsInteraction.dragAndRelease) {
+    if (!_initialized &&
+        widget.interaction == MessageActionsInteraction.dragAndRelease) {
       widget.controller.addListener(_onControllerUpdate);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _onControllerUpdate();
       });
     }
+    _initialized = true;
   }
 
   void _computeRadialGeometry(Size screenSize) {
@@ -458,47 +463,56 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
 
   void _computeListGeometry(Size screenSize) {
     final n = _actions.length;
-    const menuWidth = 220.0;
-    const itemHeight = 42.0;
-    const vPad = 6.0;
-    final menuHeight = n * itemHeight + vPad * 2;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bottomLimit = screenSize.height - keyboardInset;
-    final maxMenuY = math.max(8.0, bottomLimit - menuHeight - 8.0);
-    late double menuX;
-    late double menuY;
+    final padding = MediaQuery.paddingOf(context);
+    final insets = MediaQuery.viewInsetsOf(context);
+    final leftLimit = math.max(padding.left, insets.left) + _hMargin;
+    final rightLimit =
+        screenSize.width - math.max(padding.right, insets.right) - _hMargin;
+    final topLimit = math.max(padding.top, insets.top) + _hMargin;
+    final bottomLimit =
+        screenSize.height - math.max(padding.bottom, insets.bottom) - _hMargin;
+    final headerHeight = _hasReactionHeader ? _quickReactionHeight : 0.0;
+    final menuWidth = math
+        .min(220.0, rightLimit - leftLimit)
+        .clamp(0.0, double.infinity);
+    final menuHeight = math
+        .min(
+          n * _listItemHeight + _listPadding * 2 + headerHeight,
+          bottomLimit - topLimit,
+        )
+        .clamp(0.0, double.infinity);
+    final maxMenuY = math.max(topLimit, bottomLimit - menuHeight);
+    final maxMenuX = math.max(leftLimit, rightLimit - menuWidth);
+    final double rawX;
+    final double rawY;
     if (widget.interaction != MessageActionsInteraction.dragAndRelease) {
-      final spaceBelow = bottomLimit - widget.tapPoint.dy - 8;
-      _showBelow = spaceBelow >= menuHeight || widget.tapPoint.dy < menuHeight;
-      final rawY = _showBelow
-          ? widget.tapPoint.dy
-          : widget.tapPoint.dy - menuHeight;
-      menuY = rawY.clamp(8.0, maxMenuY).toDouble();
-      menuX = widget.tapPoint.dx
-          .clamp(8.0, screenSize.width - menuWidth - 8.0)
-          .toDouble();
-    } else {
-      final spaceBelow = bottomLimit - widget.originRect.bottom - 24;
-      final spaceAbove = widget.originRect.top - 24;
+      final spaceBelow = bottomLimit - widget.tapPoint.dy;
+      final spaceAbove = widget.tapPoint.dy - topLimit;
       _showBelow = spaceBelow >= menuHeight || spaceBelow >= spaceAbove;
-      final rawY = _showBelow
+      rawY = _showBelow ? widget.tapPoint.dy : widget.tapPoint.dy - menuHeight;
+      rawX = widget.tapPoint.dx;
+    } else {
+      final spaceBelow = bottomLimit - widget.originRect.bottom - 10;
+      final spaceAbove = widget.originRect.top - topLimit - 10;
+      _showBelow = spaceBelow >= menuHeight || spaceBelow >= spaceAbove;
+      rawY = _showBelow
           ? widget.originRect.bottom + 10
           : widget.originRect.top - 10 - menuHeight;
-      menuY = rawY.clamp(8.0, maxMenuY).toDouble();
-      final rawX = widget.isMe
+      rawX = widget.isMe
           ? widget.originRect.right - menuWidth
           : widget.originRect.left;
-      menuX = rawX.clamp(8.0, screenSize.width - menuWidth - 8.0).toDouble();
     }
+    final menuX = rawX.clamp(leftLimit, maxMenuX);
+    final menuY = rawY.clamp(topLimit, maxMenuY);
     _menuRect = Rect.fromLTWH(menuX, menuY, menuWidth, menuHeight);
     _buttonHitRects = [
       for (int i = 0; i < n; i++)
         Rect.fromLTWH(
           menuX,
-          menuY + vPad + i * itemHeight,
+          menuY + _listPadding + headerHeight + i * _listItemHeight,
           menuWidth,
-          itemHeight,
-        ),
+          _listItemHeight,
+        ).intersect(_menuRect),
     ];
   }
 
@@ -717,8 +731,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final isClick = widget.interaction == MessageActionsInteraction.click;
-    final showReactions = _reactionsEnabled && !isClick;
+    final showReactions = _reactionsEnabled && !_isClick;
     final content = AnimatedBuilder(
       animation: Listenable.merge([_animation, _expandController]),
       builder: (ctx, _) {
@@ -732,7 +745,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
           behavior: HitTestBehavior.opaque,
           child: Stack(
             children: [
-              if (!isClick) ...[
+              if (!_isClick) ...[
                 Positioned.fill(
                   child: ColoredBox(
                     color: Colors.black.withValues(alpha: 0.22 * t + 0.28 * e),
@@ -765,14 +778,18 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
                     opacity: menuHidden ? 0.0 : 1.0,
                     duration: const Duration(milliseconds: 150),
                     curve: Curves.easeOut,
-                    child: Stack(
-                      children: [
-                        if (_effectiveStyle == MessageActionsStyle.radial) ...[
-                          ..._buildButtons(t),
-                          _buildLabelBanner(size, t),
-                        ] else
-                          _buildListMenu(t),
-                      ],
+                    child: ExcludeFocus(
+                      excluding: menuHidden,
+                      child: Stack(
+                        children: [
+                          if (_effectiveStyle ==
+                              MessageActionsStyle.radial) ...[
+                            ..._buildButtons(t),
+                            _buildLabelBanner(size, t),
+                          ] else
+                            _buildListMenu(t),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -828,10 +845,11 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
   }
 
   Future<void> _onReactionPicked(String emoji) async {
-    final cb = widget.onReact;
+    if (_closing) return;
+    final onReact = widget.onReact;
     Haptics.medium();
     await _close();
-    cb?.call(emoji);
+    onReact?.call(emoji);
   }
 
   bool _isSelectedReaction(String emoji) {
@@ -868,9 +886,9 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
     final quick = widget.quickReactions;
     const chevronCell = 38.0;
     const pillPad = 6.0;
-    const pillHeight = 46.0;
+    const pillHeight = _quickReactionHeight;
     const gap = 10.0;
-    const maxCell = 36.0;
+    const maxCell = _quickReactionCell;
 
     double pillWidth = pillPad * 2 + quick.length * maxCell + chevronCell;
     final maxPillWidth = size.width - 16;
@@ -943,7 +961,6 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
                   radius,
                   e,
                   cell,
-                  quick,
                   expanded.size,
                   pillAbove,
                 ),
@@ -960,7 +977,6 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
     double radius,
     double e,
     double cell,
-    List<ReactionEmoji> quick,
     Size expandedSize,
     bool pillAbove,
   ) {
@@ -1014,12 +1030,12 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
                   right: 0,
                   top: pillAbove ? 0 : null,
                   bottom: pillAbove ? null : 0,
-                  height: 46,
+                  height: _quickReactionHeight,
                   child: Opacity(
                     opacity: (1.0 - e).clamp(0.0, 1.0),
                     child: IgnorePointer(
                       ignoring: e > 0.05,
-                      child: _buildQuickRow(cs, cell, quick),
+                      child: _buildQuickRow(cs, cell, showPicker: true),
                     ),
                   ),
                 ),
@@ -1032,37 +1048,46 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
 
   Widget _buildQuickRow(
     ColorScheme cs,
-    double cell,
-    List<ReactionEmoji> quick,
-  ) {
+    double cell, {
+    bool showPicker = false,
+  }) {
     return Center(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(width: 6),
-          for (final reaction in quick) _quickEmoji(cs, reaction, cell),
-          _chevronButton(cs),
-          const SizedBox(width: 4),
-        ],
+      child: Padding(
+        padding: _quickRowPadding,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final reaction in widget.quickReactions)
+              _quickEmoji(cs, reaction, cell),
+            if (showPicker) _chevronButton(cs),
+          ],
+        ),
       ),
     );
   }
 
   Widget _quickEmoji(ColorScheme cs, ReactionEmoji reaction, double cell) {
     final selected = _isSelectedReaction(reaction.emoji);
-    return SizedBox(
-      width: cell,
-      height: cell,
-      child: Material(
-        color: selected
-            ? cs.primary.withValues(alpha: 0.22)
-            : Colors.transparent,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: () => _onReactionPicked(reaction.emoji),
-          child: Center(
-            child: _ReactionGlyph(reaction: reaction, size: cell * 0.72),
+    return Semantics(
+      label: reaction.emoji,
+      button: true,
+      selected: selected,
+      child: SizedBox(
+        width: cell,
+        height: cell,
+        child: Material(
+          color: selected
+              ? cs.primary.withValues(alpha: 0.22)
+              : Colors.transparent,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => _onReactionPicked(reaction.emoji),
+            child: ExcludeSemantics(
+              child: Center(
+                child: _ReactionGlyph(reaction: reaction, size: cell * 0.72),
+              ),
+            ),
           ),
         ),
       ),
@@ -1451,28 +1476,39 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
             clipBehavior: Clip.antiAlias,
             elevation: 8,
             shadowColor: Colors.black.withValues(alpha: 0.4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 6),
-                for (int i = 0; i < _actions.length; i++)
-                  _ListMenuItem(
-                    action: _actions[i],
-                    highlighted: _hoveredIndex == i,
-                    onHoverChanged: tapAnchored
-                        ? (hovered) {
-                            if (hovered) {
-                              if (_hoveredIndex != i) {
-                                setState(() => _hoveredIndex = i);
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.symmetric(vertical: _listPadding),
+              child: Column(
+                children: [
+                  if (_hasReactionHeader)
+                    SizedBox(
+                      height: _quickReactionHeight,
+                      child: _buildQuickRow(
+                        cs,
+                        ((_menuRect.width - _quickRowPadding.horizontal) /
+                                widget.quickReactions.length)
+                            .clamp(0.0, _quickReactionCell),
+                      ),
+                    ),
+                  for (int i = 0; i < _actions.length; i++)
+                    _ListMenuItem(
+                      action: _actions[i],
+                      highlighted: _hoveredIndex == i,
+                      onHoverChanged: tapAnchored
+                          ? (hovered) {
+                              if (hovered) {
+                                if (_hoveredIndex != i) {
+                                  setState(() => _hoveredIndex = i);
+                                }
+                              } else if (_hoveredIndex == i) {
+                                setState(() => _hoveredIndex = -1);
                               }
-                            } else if (_hoveredIndex == i) {
-                              setState(() => _hoveredIndex = -1);
                             }
-                          }
-                        : null,
-                  ),
-                const SizedBox(height: 6),
-              ],
+                          : null,
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1819,7 +1855,7 @@ class _ListMenuItem extends StatelessWidget {
     final restFg = action.destructive ? cs.error : cs.onSurface;
     final fg = highlighted ? onPill : restFg;
     final inner = SizedBox(
-      height: 42,
+      height: _MessageActionsLayerState._listItemHeight,
       child: Material(
         color: Colors.transparent,
         child: InkWell(

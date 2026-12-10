@@ -234,6 +234,7 @@
   "msgActionsReport": "Report",
   "msgActionsDelete": "Delete",
   "msgActionsCopied": "Copied",
+  "msgActionsReactionUpdateFailed": "Could not update the reaction",
   "msgActionsLoadReasonsFailed": "Failed to load reasons",
   "msgActionsCurrentVersion": "current version",
   "msgActionsCurrentVersionWithDate": "current version · {date}",
