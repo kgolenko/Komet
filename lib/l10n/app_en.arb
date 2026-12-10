@@ -1245,5 +1245,40 @@
   "webPushStatusService": "Service",
   "webPushStatusToken": "Token",
   "webPushStatusLinkedAt": "Linked",
-  "webPushStatusDevice": "Device"
+  "webPushStatusDevice": "Device",
+  "performanceTitle": "Performance",
+  "performanceCacheTitle": "Message preload",
+  "performanceCacheDescription": "How many logical pixels of messages to prepare outside the visible area. The default is 700 px.",
+  "performanceCacheValue": "Preload distance: {pixels} px",
+  "performanceCacheLessMemory": "Less memory",
+  "performanceCacheMorePreload": "More preloading",
+  "performanceCacheLowWarning": "Messages may appear later during fast scrolling. Keep this setting?",
+  "performanceCacheHighWarning": "A longer preload distance uses more memory. Keep this setting?",
+  "performanceCacheConfirm": "Yes",
+  "performanceCacheCancel": "No",
+  "@performanceCacheValue": {
+    "placeholders": {
+      "pixels": {
+        "type": "int"
+      }
+    }
+  },
+  "trafficMonitorDisconnected": "Disconnected",
+  "trafficMonitorDetailed": "Capture packet contents · {count}",
+  "trafficMonitorMetadata": "Packet metadata only · {count}",
+  "trafficMonitorWaiting": "Waiting for traffic…",
+  "@trafficMonitorDetailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@trafficMonitorMetadata": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

@@ -13,6 +13,8 @@ const _sensitiveExact = {
   'pin',
   'qrlink',
   'text',
+  'caption',
+  'email',
   'deviceid',
   'mt_instanceid',
   'instanceid',
@@ -41,14 +43,16 @@ String _maskPhone(dynamic value) {
   return '${text.substring(0, 3)}***';
 }
 
-dynamic redactForLog(dynamic value) {
+dynamic redactForLog(dynamic value, {bool hidePhone = false}) {
   if (value is Map) {
     final out = {};
     value.forEach((k, v) {
       if (_isPhoneKey(k)) {
-        out[k] = _maskPhone(v);
+        out[k] = hidePhone ? _redacted : _maskPhone(v);
       } else {
-        out[k] = _isSensitiveKey(k) ? _redacted : redactForLog(v);
+        out[k] = _isSensitiveKey(k)
+            ? _redacted
+            : redactForLog(v, hidePhone: hidePhone);
       }
     });
     return out;
@@ -57,7 +61,9 @@ dynamic redactForLog(dynamic value) {
     return '<bytes: ${value.length}>';
   }
   if (value is List) {
-    return value.map(redactForLog).toList();
+    return value
+        .map((item) => redactForLog(item, hidePhone: hidePhone))
+        .toList();
   }
   return value;
 }

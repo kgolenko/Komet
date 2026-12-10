@@ -2,8 +2,11 @@
 
 `third_party/rlottie` is a **git submodule** pinned to Samsung/rlottie
 `f487eff2f8086b84ae1c7faa0418abec909e874b`. This directory (`rlottie_build/`)
-holds Komet's build glue that lives *outside* the submodule (we can't commit into
-upstream's tree).
+holds Komet's build glue outside the submodule. CMake and CocoaPods both
+compile Komet's `lottieloader.cpp` in place of the pinned upstream loader.
+The replacement bounds the shared model cache by model count and immediately
+trims existing entries when the limit shrinks. Compare it against the new
+upstream loader when updating the pin.
 
 After cloning or pulling, initialize the submodule:
 

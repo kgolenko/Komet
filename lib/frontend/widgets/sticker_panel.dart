@@ -425,6 +425,14 @@ class _StickerPanelState extends State<StickerPanel>
                     )
                   : CachedNetworkImage(
                       imageUrl: s.iconUrl ?? '',
+                      memCacheWidth:
+                          (36 * MediaQuery.devicePixelRatioOf(context))
+                              .round()
+                              .clamp(96, 160),
+                      memCacheHeight:
+                          (36 * MediaQuery.devicePixelRatioOf(context))
+                              .round()
+                              .clamp(96, 160),
                       fit: BoxFit.contain,
                       errorWidget: (_, _, _) => Icon(
                         Symbols.image,

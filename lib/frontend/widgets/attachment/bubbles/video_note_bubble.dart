@@ -542,7 +542,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       child: CachedNetworkImage(
         imageUrl: url,
         fit: BoxFit.cover,
-        memCacheWidth: (_baseSize * dpr).round(),
+        memCacheWidth: (_baseSize * dpr).round().clamp(320, 512),
         fadeInDuration: _swapDuration,
         placeholderFadeInDuration: Duration.zero,
         placeholder: (_, _) => _inlinePreview(preview, null),
@@ -562,6 +562,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       key: key,
       child: Image.memory(
         preview,
+        cacheWidth: 512,
         fit: BoxFit.cover,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,

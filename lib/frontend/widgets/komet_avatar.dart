@@ -93,7 +93,9 @@ class _KometAvatarState extends State<KometAvatar>
       ),
     );
     final url = widget.imageUrl;
-    final cache = (widget.size * 3).round();
+    final cache = (widget.size * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(96, 160);
     return Container(
       width: widget.size,
       height: widget.size,

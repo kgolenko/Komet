@@ -189,6 +189,14 @@ void _installLogCapture() {
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux)) {
+    PaintingBinding.instance.imageCache
+      ..maximumSize = 400
+      ..maximumSizeBytes = 64 * 1024 * 1024;
+  }
   await initKolibri();
   DebugTest.parse(args);
   CallNoMute.parse(args);

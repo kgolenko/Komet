@@ -418,7 +418,7 @@ class _CurrentImageTile extends StatelessWidget {
       label: 'Ваше фото',
       child: path == null
           ? ColoredBox(color: cs.surfaceContainerHighest)
-          : Image.file(File(path), fit: BoxFit.cover),
+          : Image.file(File(path), fit: BoxFit.cover, cacheWidth: 320),
     );
   }
 }

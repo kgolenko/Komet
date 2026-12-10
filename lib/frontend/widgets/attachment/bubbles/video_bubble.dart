@@ -81,7 +81,7 @@ class VideoBubble extends StatelessWidget {
           width: width,
           height: height,
           fit: BoxFit.cover,
-          memCacheWidth: (width * dpr).round(),
+          memCacheWidth: (width * dpr).round().clamp(320, 512),
           fadeInDuration: Duration.zero,
           placeholderFadeInDuration: Duration.zero,
           errorWidget: (_, _, _) => localThumb == null

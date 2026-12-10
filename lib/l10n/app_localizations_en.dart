@@ -2915,4 +2915,55 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get webPushStatusDevice => 'Device';
+
+  @override
+  String get performanceTitle => 'Performance';
+
+  @override
+  String get performanceCacheTitle => 'Message preload';
+
+  @override
+  String get performanceCacheDescription =>
+      'How many logical pixels of messages to prepare outside the visible area. The default is 700 px.';
+
+  @override
+  String performanceCacheValue(int pixels) {
+    return 'Preload distance: $pixels px';
+  }
+
+  @override
+  String get performanceCacheLessMemory => 'Less memory';
+
+  @override
+  String get performanceCacheMorePreload => 'More preloading';
+
+  @override
+  String get performanceCacheLowWarning =>
+      'Messages may appear later during fast scrolling. Keep this setting?';
+
+  @override
+  String get performanceCacheHighWarning =>
+      'A longer preload distance uses more memory. Keep this setting?';
+
+  @override
+  String get performanceCacheConfirm => 'Yes';
+
+  @override
+  String get performanceCacheCancel => 'No';
+
+  @override
+  String get trafficMonitorDisconnected => 'Disconnected';
+
+  @override
+  String trafficMonitorDetailed(int count) {
+    return 'Capture packet contents · $count';
+  }
+
+  @override
+  String trafficMonitorMetadata(int count) {
+    return 'Packet metadata only · $count';
+  }
+
+  @override
+  String get trafficMonitorWaiting => 'Waiting for traffic…';
 }

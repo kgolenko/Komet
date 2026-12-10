@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
@@ -604,21 +603,14 @@ class Api {
   /// лог вёлся вручную из [sendRequest] по локальному счётчику, из-за чего
   /// хендшейк/пинги в дамп не попадали, а seq был смещён относительно провода.
   void _onWireLog(WireLogEvent e) {
-    final payload = _decodeWireJson(e.json);
-    final cmd = _wireCmdCode(e.cmd);
-    if (e.direction == 'out') {
-      DebugSessionLog.instance.recordRequest(e.opcode, e.seq, payload);
-      TrafficMonitor.instance.recordOutgoing(e.opcode, payload, e.seq, 0);
-      return;
-    }
-    // Входящие: ответы матчатся по seq, пуши идут только в монитор трафика.
-    if (e.cmd != 'push') {
-      DebugSessionLog.instance.recordResponse(e.seq, cmd, payload);
-    }
-    TrafficMonitor.instance.recordIncoming(
-      Packet(cmd: cmd, seq: e.seq, opcode: e.opcode, payload: payload),
-      0,
+    TrafficMonitor.instance.recordWire(
+      outgoing: e.direction == 'out',
+      opcode: e.opcode,
+      seq: e.seq,
+      cmd: _wireCmdCode(e.cmd),
+      json: e.json,
     );
+    DebugSessionLog.instance.recordWireUpdate();
   }
 
   static int _wireCmdCode(String cmd) {
@@ -631,14 +623,6 @@ class Api {
         return CmdType.error;
       default:
         return CmdType.request; // 'request' и 'push'
-    }
-  }
-
-  static dynamic _decodeWireJson(String json) {
-    try {
-      return jsonDecode(json);
-    } catch (_) {
-      return json;
     }
   }
 

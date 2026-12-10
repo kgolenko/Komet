@@ -1,19 +1,25 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'persisted_setting.dart';
 
 class AppCacheExtent {
   static const prefKey = 'app_cache_extent';
-  static const double defaultValue = 5000;
-  static const double min = 1000;
-  static const double max = 10000;
-  static const double lowWarnThreshold = 2500;
-  static const double highWarnThreshold = 7000;
+  static const double defaultValue = 700;
+  static const double min = 250;
+  static const double max = 2000;
+  static const double lowWarnThreshold = 550;
+  static const double highWarnThreshold = 1420;
+
+  static const double _legacyDefault = 5000;
 
   static final _setting = PersistedSetting<double>(
     prefKey: prefKey,
     defaultValue: defaultValue,
-    read: (prefs, key) => prefs.getDouble(key),
+    read: (prefs, key) {
+      final saved = prefs.getDouble(key);
+      return saved == _legacyDefault ? defaultValue : saved;
+    },
     write: (prefs, key, value) async {
       await prefs.setDouble(key, value);
     },
@@ -22,13 +28,18 @@ class AppCacheExtent {
 
   static ValueNotifier<double> get current => _setting.current;
 
-  static Future<double> load() => _setting.load();
+  static Future<double> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getDouble(prefKey);
+    final value = await _setting.load();
+    if (saved != null && saved != value) await prefs.setDouble(prefKey, value);
+    return value;
+  }
 
   static Future<void> save(double value) => _setting.save(value);
 
   static double clamp(double v) {
-    if (v < min) return min;
-    if (v > max) return max;
-    return v;
+    if (v.isNaN) return defaultValue;
+    return v.clamp(min, max);
   }
 }

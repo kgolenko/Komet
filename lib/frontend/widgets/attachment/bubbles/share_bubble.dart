@@ -49,7 +49,7 @@ class ShareBubble extends StatelessWidget {
                 width: 280,
                 height: 140,
                 fit: BoxFit.cover,
-                memCacheWidth: 560,
+                memCacheWidth: 512,
                 fadeInDuration: const Duration(milliseconds: 120),
                 errorWidget: (_, _, _) => const SizedBox.shrink(),
               ),

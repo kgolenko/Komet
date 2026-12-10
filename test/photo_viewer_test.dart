@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:komet/backend/modules/messages.dart';
 import 'package:komet/frontend/widgets/photo_viewer.dart';
 import 'package:komet/l10n/app_localizations.dart';
@@ -42,6 +45,41 @@ Future<void> _pumpViewer(
 }
 
 void main() {
+  testWidgets('uses original photo only when the current page is zoomed', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('komet-photo-zoom');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final photo = File('${temp.path}/synthetic.png')
+      ..writeAsBytesSync(img.encodePng(img.Image(width: 16, height: 9)));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PhotoViewerScreen(
+          photos: [PhotoAttachment(localPath: photo.path)],
+        ),
+      ),
+    );
+
+    Finder image() => find.descendant(
+      of: find.byType(InteractiveViewer),
+      matching: find.byType(Image),
+    );
+    final transform = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    expect(tester.widget<Image>(image()).image, isA<ResizeImage>());
+
+    transform.value = Matrix4.diagonal3Values(2, 2, 1);
+    await tester.pump();
+    expect(tester.widget<Image>(image()).image, isA<FileImage>());
+
+    transform.value = Matrix4.identity();
+    await tester.pump();
+    expect(tester.widget<Image>(image()).image, isA<ResizeImage>());
+  });
+
   testWidgets('shows who sent the photo and when', (tester) async {
     await _pumpViewer(tester, message: _message());
 
@@ -128,10 +166,7 @@ void main() {
     await _pumpViewer(
       tester,
       message: _message(),
-      actions: PhotoViewerActions(
-        goToMessage: (_, _) {},
-        delete: (_, _) {},
-      ),
+      actions: PhotoViewerActions(goToMessage: (_, _) {}, delete: (_, _) {}),
     );
     expect(find.byIcon(Symbols.more_vert), findsOneWidget);
 

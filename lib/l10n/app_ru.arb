@@ -987,5 +987,19 @@
   "webPushStatusService": "Сервис",
   "webPushStatusToken": "Токен",
   "webPushStatusLinkedAt": "Привязан",
-  "webPushStatusDevice": "Устройство"
+  "webPushStatusDevice": "Устройство",
+  "performanceTitle": "Производительность",
+  "performanceCacheTitle": "Предзагрузка сообщений",
+  "performanceCacheDescription": "Сколько логических пикселей сообщений подготовить за пределами видимой области. По умолчанию 700 пкс.",
+  "performanceCacheValue": "Область предзагрузки: {pixels} пкс",
+  "performanceCacheLessMemory": "Меньше памяти",
+  "performanceCacheMorePreload": "Больше предзагрузки",
+  "performanceCacheLowWarning": "При быстрой прокрутке сообщения могут появляться с задержкой. Сохранить настройку?",
+  "performanceCacheHighWarning": "Увеличение области предзагрузки расходует больше памяти. Сохранить настройку?",
+  "performanceCacheConfirm": "Да",
+  "performanceCacheCancel": "Нет",
+  "trafficMonitorDisconnected": "Нет соединения",
+  "trafficMonitorDetailed": "Захват содержимого пакетов · {count}",
+  "trafficMonitorMetadata": "Только метаданные пакетов · {count}",
+  "trafficMonitorWaiting": "Ожидание трафика…"
 }

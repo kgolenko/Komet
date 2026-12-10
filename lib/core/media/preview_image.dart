@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 
+import 'image_decode_size.dart';
+
 final Expando<ImageProvider> _providers = Expando<ImageProvider>('preview');
 
 ImageProvider? dataUriImage(Object owner, String? data) {
@@ -11,7 +13,10 @@ ImageProvider? dataUriImage(Object owner, String? data) {
   final comma = data.indexOf(',');
   if (comma < 0) return null;
   try {
-    final provider = MemoryImage(base64Decode(data.substring(comma + 1)));
+    final provider = fitImageDecode(
+      MemoryImage(base64Decode(data.substring(comma + 1))),
+      const Size.square(512),
+    );
     _providers[owner] = provider;
     return provider;
   } catch (_) {

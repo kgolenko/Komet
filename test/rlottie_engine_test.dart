@@ -16,13 +16,19 @@ void main() {
     }
     RlottieEngine.debugLibraryPath = libPath;
 
-    expect(RlottieEngine.instance.available, isTrue,
-        reason: 'library should open');
+    expect(
+      RlottieEngine.instance.available,
+      isTrue,
+      reason: 'library should open',
+    );
 
     final json = File('assets/lottie/ic_settings.json').readAsStringSync();
     const px = 256;
-    final clip = await RlottieEngine.instance
-        .acquire('poc://ic_settings', px, inlineJson: json);
+    final clip = await RlottieEngine.instance.acquire(
+      'poc://ic_settings',
+      px,
+      inlineJson: json,
+    );
 
     expect(clip, isNotNull);
     expect(clip!.frameCount, greaterThan(1));
@@ -52,7 +58,11 @@ void main() {
       }
     }
     expect(opaque, greaterThan(0), reason: 'gear pixels present');
-    expect(transparent, greaterThan(0), reason: 'transparent background present');
+    expect(
+      transparent,
+      greaterThan(0),
+      reason: 'transparent background present',
+    );
 
     final png = await mid.toByteData(format: ui.ImageByteFormat.png);
     final out = Platform.environment['RLOTTIE_PNG_OUT'];
@@ -60,6 +70,18 @@ void main() {
       File(out).writeAsBytesSync(png!.buffer.asUint8List());
       debugPrint('wrote decoded frame PNG: $out');
     }
+
+    final poster = await RlottieEngine.instance.acquire(
+      'poc://synthetic_poster',
+      px,
+      inlineJson: json,
+      firstFrameOnly: true,
+    );
+    expect(poster, isNotNull);
+    expect(poster!.frameCount, 1);
+    expect(poster.ready.value, 1);
+    expect(poster.frameAt(0)!.width, px);
+    RlottieEngine.instance.release(poster);
 
     RlottieEngine.instance.release(clip);
   });

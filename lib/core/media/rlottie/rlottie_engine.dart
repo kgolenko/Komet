@@ -1,6 +1,7 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:collection';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import '../../utils/logger.dart';
 import 'rlottie_disk_cache.dart';
 import 'rlottie_ffi.dart';
+import 'rlottie_memory_budget.dart';
 import 'rlottie_worker.dart';
 
 class RlottieClip {
@@ -16,313 +18,425 @@ class RlottieClip {
 
   final String key;
   final int px;
-
+  final ValueNotifier<int> ready = ValueNotifier(0);
+  final List<ui.Image> _images = [];
   int frameCount = 0;
   int durationMs = 1000;
-  double frameRate = 60;
+  int _active = 0;
 
-  List<ui.Image?> _images = const [];
-  ui.Image? _lastImage;
+  ui.Image? frameAt(int index) =>
+      _images.isEmpty ? null : _images[index.clamp(0, _images.length - 1)];
 
-  final ValueNotifier<int> ready = ValueNotifier(0);
-
-  bool complete = false;
-  int bytes = 0;
-  int lastUsed = 0;
-  int active = 0;
-
-  bool get playable => frameCount > 0;
-
-  ui.Image? frameAt(int index) {
-    if (index < 0 || index >= _images.length) return _lastImage;
-    return _images[index] ?? _lastImage;
+  void _append(ui.Image image) {
+    _images.add(image);
+    ready.value = _images.length;
   }
 
-  void _allocate(int count) {
-    _images = List<ui.Image?>.filled(count, null);
-  }
-
-  void _setFrame(int index, ui.Image image) {
-    if (index < 0 || index >= _images.length) {
+  void _dispose() {
+    for (final image in _images) {
       image.dispose();
-      return;
     }
-    _images[index] = image;
-    _lastImage = image;
-    bytes += px * px * 4;
-    var r = ready.value;
-    while (r < _images.length && _images[r] != null) {
-      r++;
-    }
-    if (r != ready.value) ready.value = r;
-  }
-
-  void dispose() {
-    for (final img in _images) {
-      img?.dispose();
-    }
-    _images = const [];
-    _lastImage = null;
-    bytes = 0;
+    _images.clear();
     ready.dispose();
   }
 }
 
 class _Job {
-  _Job(this.clip, this.url, this.completer);
-  final RlottieClip clip;
+  _Job(this.id, this.url, this.clip, this.inlineJson, this.firstFrameOnly);
+
+  final int id;
   final String url;
-  final Completer<RlottieClip?> completer;
-  List<Uint8List?> rawFrames = const [];
+  final RlottieClip clip;
+  final ready = Completer<RlottieClip?>();
+  final finished = Completer<void>();
+  String? inlineJson;
+  final bool firstFrameOnly;
+  bool running = false;
+  bool cancelled = false;
+  bool keep = false;
+  SendPort? worker;
+}
+
+class _Worker {
+  _Worker(this.port, this.events);
+
+  final SendPort port;
+  final StreamIterator<dynamic> events;
+
+  static Future<_Worker> spawn() async {
+    final receive = ReceivePort();
+    final events = StreamIterator(receive);
+    try {
+      await Isolate.spawn(rlottieWorkerMain, receive.sendPort);
+      if (!await events.moveNext()) throw StateError('rlottie worker stopped');
+      return _Worker(events.current as SendPort, events);
+    } catch (_) {
+      await events.cancel();
+      receive.close();
+      rethrow;
+    }
+  }
+
+  Future<dynamic> next(int jobId) async {
+    if (!await events.moveNext()) throw StateError('rlottie worker stopped');
+    final event = events.current;
+    if (event is RenderError && event.jobId == jobId) {
+      throw _WorkerRenderException(event.message);
+    }
+    return event;
+  }
+
+  Future<void> drain(int jobId) async {
+    while (await events.moveNext()) {
+      final event = events.current;
+      if (event is RenderDone && event.jobId == jobId ||
+          event is RenderError && event.jobId == jobId) {
+        return;
+      }
+    }
+  }
 }
 
 class RlottieEngine {
   RlottieEngine._();
   static final RlottieEngine instance = RlottieEngine._();
-
   static String? debugLibraryPath;
 
-  static const int _maxBytes = 192 * 1024 * 1024;
-  static const int _modelCacheBytes = 20 * 1024 * 1024;
+  static const maxModelCount = 32;
+  static const maxReadyBytes = 64 * 1024 * 1024;
+  static const maxWorkBytes = 16 * 1024 * 1024;
+  static const _maxClipBytes = maxReadyBytes ~/ 8;
+  static const _workPerJob = maxWorkBytes ~/ 2;
 
-  final Map<String, RlottieClip> _clips = {};
-  final Map<String, Future<RlottieClip?>> _loading = {};
-  final Map<int, _Job> _jobs = {};
+  final _budget = RlottieMemoryBudget(
+    readyLimit: maxReadyBytes,
+    workLimit: maxWorkBytes,
+  );
+  final _clips = <String, _Job>{};
+  final _queue = ListQueue<_Job>();
+  final _idleSlots = <int>{0, 1};
+  final _workers = <int, _Worker>{};
 
-  int _totalBytes = 0;
-  int _clock = 0;
-  int _nextJobId = 1;
-  int _rrIndex = 0;
-
+  int _nextId = 0;
   bool? _available;
-  Future<List<SendPort>>? _poolFuture;
 
-  int _tick() => ++_clock;
-  String _keyFor(String url, int px) => '$url@$px';
+  bool get available => _available ??= () {
+    final bindings = RlottieBindings.open(path: debugLibraryPath);
+    if (bindings == null) return false;
+    bindings.configureModelCache(maxModelCount);
+    return true;
+  }();
 
-  bool get available {
-    return _available ??= () {
-      final bindings = RlottieBindings.open(path: debugLibraryPath);
-      if (bindings == null) return false;
-      bindings.configureModelCache(_modelCacheBytes);
-      return true;
-    }();
-  }
-
-  Future<SendPort> _worker() async {
-    final pool = await (_poolFuture ??= _spawnPool());
-    return pool[_rrIndex++ % pool.length];
-  }
-
-  Future<List<SendPort>> _spawnPool() async {
-    final count = (Platform.numberOfProcessors - 1).clamp(1, 3);
-    final ports = <SendPort>[];
-    for (var i = 0; i < count; i++) {
-      final receive = ReceivePort();
-      await Isolate.spawn(rlottieWorkerMain, receive.sendPort);
-      final broadcast = receive.asBroadcastStream();
-      final port = await broadcast.first as SendPort;
-      broadcast.listen(_onWorkerMessage);
-      ports.add(port);
+  Future<RlottieClip?> acquire(
+    String url,
+    int px, {
+    String? inlineJson,
+    ValueListenable<bool>? cancellation,
+    bool firstFrameOnly = false,
+  }) async {
+    if (!available || !_validSize(px) || cancellation?.value == true) {
+      return null;
     }
-    return ports;
-  }
-
-  void _onWorkerMessage(dynamic message) {
-    if (message is ClipMeta) {
-      _onMeta(message);
-    } else if (message is RenderedFrame) {
-      _onFrame(message);
-    } else if (message is RenderDone) {
-      _onDone(message);
-    } else if (message is RenderError) {
-      _onError(message);
-    }
-  }
-
-  void _onMeta(ClipMeta meta) {
-    final job = _jobs[meta.jobId];
-    if (job == null) return;
-    final clip = job.clip
-      ..frameCount = meta.totalFrame
-      ..frameRate = meta.frameRate
-      ..durationMs = meta.durationMs;
-    clip._allocate(meta.totalFrame);
-    job.rawFrames = List<Uint8List?>.filled(meta.totalFrame, null);
-    if (!job.completer.isCompleted) {
-      job.completer.complete(clip);
-    }
-  }
-
-  void _onFrame(RenderedFrame frame) {
-    final job = _jobs[frame.jobId];
-    if (job == null) return;
-    final bytes = frame.data.materialize().asUint8List();
-    if (frame.index < job.rawFrames.length) {
-      job.rawFrames[frame.index] = bytes;
-    }
-    ui.decodeImageFromPixels(
-      bytes,
-      frame.px,
-      frame.px,
-      ui.PixelFormat.bgra8888,
-      (image) {
-        job.clip._setFrame(frame.index, image);
-        _totalBytes += frame.px * frame.px * 4;
-        _evictIfNeeded();
-      },
+    final job = _enqueue(
+      url,
+      px,
+      inlineJson: inlineJson,
+      background: firstFrameOnly,
+      firstFrameOnly: firstFrameOnly,
     );
-  }
-
-  void _onDone(RenderDone done) {
-    final job = _jobs.remove(done.jobId);
-    if (job == null) return;
-    final clip = job.clip..complete = true;
-    final raw = job.rawFrames;
-    if (raw.length == clip.frameCount && !raw.contains(null)) {
-      unawaited(RlottieDiskCache.instance.store(
-        url: job.url,
-        px: clip.px,
-        frameCount: clip.frameCount,
-        frameRate: clip.frameRate,
-        durationMs: clip.durationMs,
-        frames: raw.cast<Uint8List>(),
-      ));
-    }
-    job.rawFrames = const [];
-  }
-
-  void _onError(RenderError error) {
-    final job = _jobs.remove(error.jobId);
-    if (job == null) return;
-    logger.w('rlottie render failed (${job.url}): ${error.message}');
-    if (!job.completer.isCompleted) job.completer.complete(null);
-    if (job.clip.frameCount == 0) {
-      _clips.remove(job.clip.key);
-      job.clip.dispose();
-    }
-  }
-
-  Future<RlottieClip?> acquire(String url, int px, {String? inlineJson}) async {
-    if (!available) return null;
-    final key = _keyFor(url, px);
-
-    final cached = _clips[key];
-    if (cached != null) {
-      cached.lastUsed = _tick();
-      cached.active++;
-      return cached;
-    }
-    final pending = _loading[key];
-    if (pending != null) {
-      final clip = await pending;
-      if (clip != null) {
-        clip.lastUsed = _tick();
-        clip.active++;
+    final cancelled = Completer<RlottieClip?>();
+    void onCancel() {
+      if (cancellation!.value && !cancelled.isCompleted) {
+        cancelled.complete(null);
       }
+    }
+
+    cancellation?.addListener(onCancel);
+    RlottieClip? clip;
+    try {
+      final result = cancellation == null
+          ? await job.ready.future
+          : await Future.any([job.ready.future, cancelled.future]);
+      if (cancellation?.value != true) clip = result;
       return clip;
+    } finally {
+      cancellation?.removeListener(onCancel);
+      if (clip == null) release(job.clip);
     }
-
-    final future = _load(url, px, key, inlineJson);
-    _loading[key] = future;
-    final clip = await future;
-    _loading.remove(key);
-    if (clip != null) {
-      clip.lastUsed = _tick();
-      clip.active++;
-    }
-    return clip;
   }
 
-  Future<RlottieClip?> _load(
-      String url, int px, String key, String? inlineJson) async {
-    if (inlineJson == null) {
-      final disk = await RlottieDiskCache.instance.load(url, px);
-      if (disk != null) {
-        final clip = RlottieClip(key: key, px: px)
-          ..frameCount = disk.frameCount
-          ..frameRate = disk.frameRate
-          ..durationMs = disk.durationMs;
-        clip._allocate(disk.frameCount);
-        _clips[key] = clip;
-        unawaited(_decodeDiskProgressive(clip, disk));
-        return clip;
+  Future<void> prewarm(String url, int px) async {
+    if (!available || !_validSize(px)) return;
+    final job = _enqueue(url, px, background: true);
+    await job.finished.future;
+    release(job.clip);
+  }
+
+  bool _validSize(int px) => px > 0 && px <= 384;
+
+  _Job _enqueue(
+    String url,
+    int px, {
+    String? inlineJson,
+    bool background = false,
+    bool firstFrameOnly = false,
+  }) {
+    final fullKey = '$url@$px';
+    final key = firstFrameOnly ? '$fullKey:first' : fullKey;
+    var job = _clips[key];
+    if (job == null) {
+      job = _Job(
+        ++_nextId,
+        url,
+        RlottieClip(key: key, px: px),
+        inlineJson,
+        firstFrameOnly,
+      );
+      _clips[key] = job;
+      _queue.addLast(job);
+    }
+    job.clip._active++;
+    _budget.setActive(job.id, true);
+    if (!job.running && !job.finished.isCompleted && !background) {
+      _queue.remove(job);
+      _queue.addFirst(job);
+    }
+    _startNext();
+    return job;
+  }
+
+  void _startNext() {
+    while (_queue.isNotEmpty &&
+        _idleSlots.isNotEmpty &&
+        _budget.reserveWork(_workPerJob)) {
+      final job = _queue.removeFirst()..running = true;
+      final slot = _idleSlots.first;
+      _idleSlots.remove(slot);
+      unawaited(_run(job, slot));
+    }
+  }
+
+  void release(RlottieClip clip) {
+    assert(clip._active > 0);
+    if (--clip._active != 0) return;
+    final job = _clips[clip.key];
+    if (job == null || !identical(job.clip, clip)) return;
+    if (job.finished.isCompleted) {
+      _budget.setActive(job.id, false);
+      return;
+    }
+    if (job.keep) {
+      _budget.setActive(job.id, true);
+      return;
+    }
+    job.cancelled = true;
+    _clips.remove(clip.key);
+    job.worker?.send(CancelJob(job.id));
+    if (!job.running) {
+      _queue.remove(job);
+      _finish(job);
+    }
+  }
+
+  Future<void> _run(_Job job, int slot) async {
+    try {
+      final inlineJson = job.inlineJson;
+      job.inlineJson = null;
+      if (inlineJson == null && await _readDisk(job)) return;
+      if (job.cancelled) return;
+      final json = inlineJson ?? await _fetchJson(job.url);
+      if (json == null || job.cancelled) return;
+      final worker = _workers[slot] ??= await _Worker.spawn();
+      if (job.cancelled) return;
+      job.worker = worker.port;
+      await _render(
+        job,
+        worker,
+        json,
+        persist: inlineJson == null && !job.firstFrameOnly,
+      );
+    } catch (error) {
+      if (!job.cancelled) logger.w('rlottie load failed: $error');
+    } finally {
+      _finish(job);
+      _budget.releaseWork(_workPerJob);
+      _idleSlots.add(slot);
+      _startNext();
+    }
+  }
+
+  bool _reserve(_Job job, int requested, int durationMs) {
+    final clip = job.clip;
+    final frameBytes = clip.px * clip.px * 4;
+    final count = job.firstFrameOnly
+        ? 1
+        : math.min(requested, _maxClipBytes ~/ frameBytes);
+    if (!_budget.reserveFrames(job.id, count * frameBytes, () {
+      if (identical(_clips[clip.key], job)) _clips.remove(clip.key);
+      clip._dispose();
+    })) {
+      return false;
+    }
+    clip.frameCount = count;
+    clip.durationMs = durationMs;
+    return true;
+  }
+
+  Future<bool> _readDisk(_Job job) async {
+    final clip = job.clip;
+    final disk = await RlottieDiskCache.instance.open(job.url, clip.px);
+    if (disk == null) return false;
+    try {
+      if (job.cancelled) return true;
+      if (!_reserve(job, disk.frameCount, disk.durationMs)) return true;
+      for (var i = 0; i < clip.frameCount && !job.cancelled; i++) {
+        final source = clip.frameCount == 1
+            ? 0
+            : (i * (disk.frameCount - 1) / (clip.frameCount - 1)).round();
+        await _decodeFrame(job, await disk.readFrame(source));
       }
+      return true;
+    } finally {
+      await disk.close();
     }
-
-    final json = inlineJson ?? await _fetchJson(url);
-    if (json == null) return null;
-
-    final clip = RlottieClip(key: key, px: px);
-    _clips[key] = clip;
-    final jobId = _nextJobId++;
-    final completer = Completer<RlottieClip?>();
-    _jobs[jobId] = _Job(clip, url, completer);
-
-    final port = await _worker();
-    port.send(RenderJob(
-      jobId: jobId,
-      json: json,
-      cacheKey: url,
-      px: px,
-      libPath: debugLibraryPath,
-    ));
-    return completer.future;
   }
 
-  Future<void> _decodeDiskProgressive(RlottieClip clip, DiskClip disk) async {
-    for (var i = 0; i < disk.frameCount; i++) {
-      if (!identical(_clips[clip.key], clip)) return;
-      final image = await _decode(disk.frames[i], clip.px);
-      if (!identical(_clips[clip.key], clip)) {
-        image.dispose();
+  Future<void> _render(
+    _Job job,
+    _Worker worker,
+    String json, {
+    required bool persist,
+  }) async {
+    final clip = job.clip;
+    DiskClipWriter? disk;
+    var ended = false;
+    try {
+      worker.port.send(
+        RenderJob(job.id, json, job.url, clip.px, debugLibraryPath),
+      );
+      final meta = await worker.next(job.id);
+      if (meta is RenderDone) {
+        ended = true;
         return;
       }
-      clip._setFrame(i, image);
-      _totalBytes += clip.px * clip.px * 4;
+      if (job.cancelled ||
+          meta is! ClipMeta ||
+          !_reserve(job, meta.totalFrame, meta.durationMs)) {
+        return;
+      }
+      if (persist) {
+        disk = await RlottieDiskCache.instance.create(
+          url: job.url,
+          px: clip.px,
+          frameCount: clip.frameCount,
+          frameRate: clip.frameCount * 1000 / clip.durationMs,
+          durationMs: clip.durationMs,
+        );
+      }
+      for (var i = 0; i < clip.frameCount && !job.cancelled; i++) {
+        worker.port.send(RenderNext(job.id, i, clip.frameCount));
+        final event = await worker.next(job.id);
+        if (event is RenderDone) {
+          ended = true;
+          return;
+        }
+        if (event is! RenderedFrame || job.cancelled) return;
+        final bytes = event.data.materialize().asUint8List();
+        await _decodeFrame(job, bytes);
+        if (disk != null && !job.cancelled) {
+          try {
+            await disk.writeFrame(bytes);
+          } catch (_) {
+            await disk.close(complete: false);
+            disk = null;
+          }
+        }
+      }
+      if (!job.cancelled) {
+        await worker.next(job.id);
+        ended = true;
+      }
+    } on _WorkerRenderException {
+      ended = true;
+      rethrow;
+    } finally {
+      job.worker = null;
+      if (!ended) {
+        worker.port.send(CancelJob(job.id));
+        await worker.drain(job.id);
+      }
+      await disk?.close(
+        complete: !job.cancelled && clip.ready.value == clip.frameCount,
+      );
     }
-    clip.complete = true;
-    _evictIfNeeded();
   }
 
-  Future<ui.Image> _decode(Uint8List bgra, int px) {
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-        bgra, px, px, ui.PixelFormat.bgra8888, completer.complete);
-    return completer.future;
+  Future<void> _decodeFrame(_Job job, Uint8List bytes) async {
+    if (job.cancelled) return;
+    final clip = job.clip;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      if (job.cancelled) return;
+      final descriptor = ui.ImageDescriptor.raw(
+        buffer,
+        width: clip.px,
+        height: clip.px,
+        pixelFormat: ui.PixelFormat.bgra8888,
+      );
+      try {
+        final codec = await descriptor.instantiateCodec();
+        try {
+          final frame = await codec.getNextFrame();
+          if (job.cancelled || !identical(_clips[clip.key], job)) {
+            frame.image.dispose();
+            return;
+          }
+          clip._append(frame.image);
+          if (!job.ready.isCompleted) job.ready.complete(clip);
+          if (clip.ready.value == clip.frameCount) job.keep = true;
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  void _finish(_Job job) {
+    final clip = job.clip;
+    final count = clip.ready.value;
+    if (job.cancelled || count == 0) {
+      if (identical(_clips[clip.key], job)) _clips.remove(clip.key);
+      _budget.discard(job.id);
+      clip._dispose();
+    } else {
+      clip.frameCount = count;
+      _budget.setActive(job.id, clip._active > 0);
+    }
+    if (!job.ready.isCompleted) job.ready.complete(null);
+    job.finished.complete();
   }
 
   Future<String?> _fetchJson(String url) async {
     try {
       final file = await DefaultCacheManager().getSingleFile(url);
-      return await file.readAsString();
-    } catch (e) {
-      logger.w('rlottie fetch failed ($url): $e');
+      if (await file.length() > 1024 * 1024) return null;
+      return file.readAsString();
+    } catch (error) {
+      logger.w('rlottie fetch failed: $error');
       return null;
     }
   }
+}
 
-  Future<void> prewarm(String url, int px) async {
-    if (!available) return;
-    final clip = await acquire(url, px);
-    if (clip != null) release(clip);
-  }
+class _WorkerRenderException implements Exception {
+  const _WorkerRenderException(this.message);
 
-  void release(RlottieClip clip) {
-    if (clip.active > 0) clip.active--;
-    clip.lastUsed = _tick();
-    _evictIfNeeded();
-  }
+  final String message;
 
-  void _evictIfNeeded() {
-    if (_totalBytes <= _maxBytes) return;
-    final candidates = _clips.values.where((c) => c.active <= 0).toList()
-      ..sort((a, b) => a.lastUsed.compareTo(b.lastUsed));
-    for (final clip in candidates) {
-      if (_totalBytes <= _maxBytes) break;
-      _totalBytes -= clip.bytes;
-      _clips.remove(clip.key);
-      clip.dispose();
-    }
-  }
+  @override
+  String toString() => message;
 }
