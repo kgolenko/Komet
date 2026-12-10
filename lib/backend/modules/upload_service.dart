@@ -10,6 +10,7 @@ import '../../core/storage/app_database.dart';
 import '../../core/utils/logger.dart';
 import '../../main.dart' show fileUploader, messagesModule;
 import '../../models/attachment.dart';
+import 'chats.dart';
 import 'file_uploader.dart';
 import 'messages.dart';
 import 'upload_notification_service.dart';
@@ -243,7 +244,10 @@ class UploadService {
           scheduledTime: scheduledTime,
         );
         if (sent == null) return null;
-        return CachedMessage.fromPushPayload(accountId, chatId, sent);
+        return CachedMessage.fromPushPayload(accountId, chatId, {
+          ...sent,
+          'sender': int.tryParse(sent['sender']?.toString() ?? '') ?? accountId,
+        });
       },
     );
   }
@@ -518,6 +522,10 @@ class UploadService {
     Future<CachedMessage?> Function(UploadJob job) upload,
   ) async {
     _jobs[job.id] = job;
+    final pendingPhoto = job.kind == UploadKind.photo && !job.scheduled
+        ? job.placeholder
+        : null;
+    if (pendingPhoto != null) chats.showPendingPhoto(pendingPhoto);
     UploadNotificationService.begin(
       job.id,
       kind: job.kind,
@@ -538,6 +546,7 @@ class UploadService {
     _jobs.remove(job.id);
 
     if (failure != null) {
+      if (pendingPhoto != null) chats.removePendingPhoto(pendingPhoto);
       logger.w('UploadService: ${job.id} — $failure');
       if (!job.scheduled) {
         _replaceInSessionCache(job.accountId, job.chatId, job.id, null);
@@ -572,12 +581,23 @@ class UploadService {
 
     final message = real!;
     try {
-      await AppDatabase.saveMessages([message.toDbRow()]);
+      await AppDatabase.saveMessages([
+        message.toDbRow(),
+      ], keepExisting: job.kind == UploadKind.photo);
       if (message.id != job.id) {
         await AppDatabase.deleteMessage(job.accountId, job.chatId, job.id);
       }
     } catch (e) {
       logger.w('UploadService: не удалось сохранить сообщение: $e');
+    }
+    if (job.kind == UploadKind.photo) {
+      try {
+        await chats.confirmOutgoingPhoto(message);
+      } catch (e) {
+        logger.w('UploadService: не удалось обновить превью фото: $e');
+      } finally {
+        if (pendingPhoto != null) chats.removePendingPhoto(pendingPhoto);
+      }
     }
     _replaceInSessionCache(job.accountId, job.chatId, job.id, message);
     _remember(job.id, message);

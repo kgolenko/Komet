@@ -12,7 +12,7 @@ import '../../core/storage/token_storage.dart';
 import '../../core/utils/logger.dart';
 import '../../core/utils/text_format.dart';
 import '../../models/attachment.dart';
-import 'chats.dart' show chats;
+import 'chats.dart' show chats, messageIdToTime;
 
 class ContactCache {
   static final Map<int, String> _nameCache = {};
@@ -360,54 +360,58 @@ class VideoUploadInfo {
 
 class ReplyInfo {
   final String? messageId;
+  final int? chatId;
   final int senderId;
   final String? text;
   final int? time;
   final List<MessageAttachment>? attachments;
+  final bool deleted;
 
   const ReplyInfo({
     this.messageId,
+    this.chatId,
     required this.senderId,
     this.text,
     this.time,
     this.attachments,
+    this.deleted = false,
   });
 
-  bool get missing => previewText().isEmpty;
+  bool get needsResolution =>
+      !deleted && messageId != null && (senderId == 0 || previewText().isEmpty);
 
   static ReplyInfo? fromPayload(Map<String, dynamic>? payload) {
-    if (payload == null) return null;
-    final link = payload['link'];
-    if (link is! Map) return null;
-    if ((link['type'] as String?)?.toUpperCase() != 'REPLY') return null;
-
-    final msg = link['message'];
-    if (msg is! Map) {
-      final mid = link['messageId'];
-      if (mid == null) return null;
-      return ReplyInfo(messageId: mid.toString(), senderId: 0);
+    final link = payload?['link'];
+    if (link is! Map || link['type']?.toString().toUpperCase() != 'REPLY') {
+      return null;
     }
-
-    List<MessageAttachment>? attaches;
-    final raw = msg['attaches'];
-    if (raw is List && raw.isNotEmpty) {
-      attaches = raw
-          .whereType<Map>()
-          .map((a) => MessageAttachment.fromMap(Map<String, dynamic>.from(a)))
-          .toList();
-    }
-
-    final sender = msg['sender'];
+    final raw = link['message'];
+    final original = raw is Map ? Map<String, dynamic>.from(raw) : null;
+    final id = original?['id']?.toString();
     return ReplyInfo(
-      messageId: msg['id']?.toString(),
-      senderId: sender is int
-          ? sender
-          : int.tryParse(sender?.toString() ?? '') ?? 0,
-      text: msg['text']?.toString(),
-      time: msg['time'] is int ? msg['time'] as int : null,
-      attachments: attaches,
+      messageId: id != null && id.isNotEmpty && id != '0'
+          ? id
+          : link['messageId']?.toString(),
+      chatId: int.tryParse(link['chatId']?.toString() ?? ''),
+      senderId: int.tryParse(original?['sender']?.toString() ?? '') ?? 0,
+      text: original?['text']?.toString(),
+      time: int.tryParse(original?['time']?.toString() ?? ''),
+      attachments: original == null
+          ? null
+          : CachedMessage.parseAttachments(original).$1,
+      deleted: original?['status'] == 'REMOVED',
     );
   }
+
+  ReplyInfo withOriginal(CachedMessage original) => ReplyInfo(
+    messageId: original.id,
+    chatId: original.chatId,
+    senderId: original.senderId == 0 ? senderId : original.senderId,
+    text: original.text ?? text,
+    time: original.time == 0 ? time : original.time,
+    attachments: original.attachments ?? attachments,
+    deleted: original.deleted || original.status == 'REMOVED',
+  );
 
   String previewText() {
     final t = text;
@@ -694,6 +698,69 @@ class MessagesModule {
   final Api _api;
 
   MessagesModule(this._api);
+
+  final _replyRequests = <(int, int, String), Future<CachedMessage?>>{};
+
+  Future<ReplyInfo?> resolveReply(CachedMessage message) async {
+    final reply = message.replyInfo;
+    if (reply == null || !reply.needsResolution) return reply;
+
+    final key = (
+      message.accountId,
+      reply.chatId ?? message.chatId,
+      reply.messageId!,
+    );
+    final request = _replyRequests.putIfAbsent(
+      key,
+      () => _loadReplyOriginal(key.$1, key.$2, key.$3).whenComplete(() {
+        _replyRequests.remove(key);
+      }),
+    );
+    final original = await request;
+    return original == null ? reply : reply.withOriginal(original);
+  }
+
+  Future<CachedMessage?> _loadReplyOriginal(
+    int accountId,
+    int chatId,
+    String messageId,
+  ) async {
+    try {
+      final row = await AppDatabase.loadMessage(accountId, chatId, messageId);
+      if (row != null) return CachedMessage.fromDbRow(row);
+
+      final wireId = int.tryParse(messageId);
+      if (wireId == null || wireId == 0) return null;
+      final response = await _api.sendRequest(Opcode.msgGet, {
+        'chatId': chatId,
+        'messageIds': [wireId],
+      }, silent: true);
+      final payload = response.payload;
+      if (!response.isOk || payload is! Map) return null;
+      final messages = payload['messages'];
+      if (messages is! List) return null;
+      for (final raw in messages.whereType<Map>()) {
+        if (raw['id']?.toString() != messageId) continue;
+        final original = _parseMessage(raw, accountId, chatId);
+        if (original == null) return null;
+        if (original.status != 'REMOVED') {
+          try {
+            if ((await AppDatabase.loadChat(accountId, chatId)).isNotEmpty) {
+              await AppDatabase.saveMessages([
+                original.toDbRow(),
+              ], keepExisting: true);
+            }
+          } catch (e) {
+            logger.w('Не удалось сохранить оригинал цитаты: $e');
+          }
+        }
+        return original;
+      }
+    } catch (e) {
+      logger.w('Не удалось загрузить цитату: $e');
+    }
+    return null;
+  }
 
   Future<List<CachedMessage>> fetchHistory(
     int accountId,
@@ -1544,7 +1611,26 @@ class MessagesModule {
       payload: payload,
       maxAttempts: maxAttempts,
       retryDelay: retryDelay,
-      onResult: _sentMessageMap,
+      onResult: (response) {
+        final sent = _sentMessageMap(response);
+        if (sent == null) return null;
+        final id = int.tryParse(sent['id']?.toString() ?? '');
+        if (id == null || id <= 0) return null;
+        final text = sent['text']?.toString();
+        final attachments = sent['attaches'];
+        return {
+          ...sent,
+          'id': id,
+          'time':
+              int.tryParse(sent['time']?.toString() ?? '') ??
+              messageIdToTime(id),
+          'text': text == null || text.isEmpty ? caption : text,
+          if (attachments is! List || attachments.isEmpty)
+            'attaches': [
+              for (final _ in photoTokens) {'_type': 'PHOTO'},
+            ],
+        };
+      },
       onExhausted: null,
     );
   }

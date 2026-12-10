@@ -857,7 +857,6 @@ class _ChatScreenState extends State<ChatScreen>
     _pushSub = api.pushStream
         .where(
           (p) =>
-              p.opcode == Opcode.notifMark ||
               p.opcode == Opcode.notifTyping ||
               p.opcode == Opcode.notifMsgDelayed,
         )
@@ -1385,6 +1384,7 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _loadUntilUnreadReady() async {
     await _walkHistoryBack(
       reached: () {
+        if (!_awaitingPosition) return true;
         if (_unreadAnchorTime == null) _resolveCountBasedAnchor();
         final ua = _unreadAnchorTime;
         return ua != null && _messages.indexWhere((m) => m.time > ua) > 0;
@@ -1392,7 +1392,9 @@ class _ChatScreenState extends State<ChatScreen>
       maxPages: 15,
     );
     if (!mounted) return;
-    if (_unreadAnchorTime == null) _resolveCountBasedAnchor();
+    if (_awaitingPosition && _unreadAnchorTime == null) {
+      _resolveCountBasedAnchor();
+    }
     final ua = _unreadAnchorTime;
     final idx = ua == null ? -1 : _messages.indexWhere((m) => m.time > ua);
     _positioningInFlight = false;
@@ -1693,6 +1695,9 @@ class _ChatScreenState extends State<ChatScreen>
         current.pinnedMsgTime == fresh.pinnedMsgTime &&
         current.pinnedMsgIsPreview == fresh.pinnedMsgIsPreview &&
         current.owner == fresh.owner &&
+        current.unreadCount == fresh.unreadCount &&
+        current.lastMsgTime == fresh.lastMsgTime &&
+        mapEquals(current.participants, fresh.participants) &&
         current.options.length == fresh.options.length &&
         current.options.containsAll(fresh.options) &&
         current.admins.length == fresh.admins.length &&
@@ -1700,6 +1705,7 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     setState(() => chat = fresh);
+    _syncOtherReadTime();
   }
 
   Future<void> _runBadgeRefresh() async {
@@ -2446,8 +2452,6 @@ class _ChatScreenState extends State<ChatScreen>
   void _onIncomingPush(Packet packet) {
     if (!mounted) return;
     switch (packet.opcode) {
-      case Opcode.notifMark:
-        _onMessageRead(packet);
       case Opcode.notifTyping:
         _onTyping(packet);
       case Opcode.notifMsgDelayed:
@@ -3256,6 +3260,14 @@ class _ChatScreenState extends State<ChatScreen>
         _bumpMessages();
       case MessageReactionsChangedEvent(:final messageId, :final reactionInfo):
         _reactionNotifiers[messageId]?.value = reactionInfo;
+      case MessageReadEvent(:final accountId, :final mark, :final unreadCount):
+        if (accountId != _myId || mark < _readMarkTime) return;
+        _readMarkTime = mark;
+        final anchor = unreadCount == 0 ? null : mark;
+        if (anchor == null) _awaitingPosition = false;
+        if (_unreadAnchorTime == anchor) return;
+        _unreadAnchorTime = anchor;
+        _bumpMessages();
     }
   }
 
@@ -3921,22 +3933,6 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _clearTyping(int userId) {
     ChatActivityStore.instance.clearUser(widget.chatId, userId);
-  }
-
-  void _onMessageRead(Packet packet) {
-    final payload = packet.payload;
-    if (payload is! Map) return;
-    if (payload['chatId'] != widget.chatId) return;
-    final userId = payload['userId'];
-    if (userId is! int || userId == _myId) return;
-    final mark = payload['mark'];
-    if (mark is! int) return;
-    if (payload['setAsUnread'] == true) return;
-    final c = chat;
-    if (c == null) return;
-    if (c.participants[userId] == mark) return;
-    c.participants[userId] = mark;
-    _syncOtherReadTime();
   }
 
   static String _formatLabel(AppLocalizations l10n, TextFormat format) {
@@ -4926,6 +4922,44 @@ class _ChatScreenState extends State<ChatScreen>
       context,
       stickerId: stickerId,
       knownSetId: int.tryParse(sticker.stickerPackId ?? ''),
+    );
+  }
+
+  Future<void> _openReply(ReplyInfo reply, String fromId) async {
+    final id = reply.messageId;
+    if (id == null) return;
+    final sourceChatId = reply.chatId ?? widget.chatId;
+    final time = reply.time ?? messageIdToTime(int.tryParse(id) ?? 0);
+    if (sourceChatId == widget.chatId) {
+      if (_messages.any((message) => message.id == id)) {
+        _jumpToMessage(id, fromId: fromId);
+      } else {
+        _pushReturnAnchor(fromId);
+        setState(_beginTargetNavigation);
+        await _runGoToMessage(id, time);
+      }
+      return;
+    }
+
+    await chats.ensureChatCached(api, _myId, sourceChatId);
+    if (!mounted) return;
+    final rows = await chats.getChat(_myId, sourceChatId);
+    if (!mounted) return;
+    final source = rows.firstOrNull;
+    if (source == null) {
+      showCustomNotification(context, 'Чат недоступен');
+      return;
+    }
+    pushSwipeable(
+      context,
+      (_) => ChatScreen(
+        chatId: sourceChatId,
+        name: source.title ?? 'Чат',
+        imageUrl: source.iconUrl ?? '',
+        chatType: source.type,
+        initialMessageId: id,
+        initialMessageTime: time,
+      ),
     );
   }
 
@@ -6036,8 +6070,8 @@ class _ChatScreenState extends State<ChatScreen>
                                 ),
                                 reactionAnimation: _reactionAnimation,
                                 uploadProgress: _photoProgressFor(message),
-                                onReplyTap: (id) =>
-                                    _jumpToMessage(id, fromId: message.id),
+                                onReplyTap: (reply) =>
+                                    unawaited(_openReply(reply, message.id)),
                                 onAvatarTap: _openSenderProfile,
                                 onForwardedSourceTap: _openForwardedSource,
                                 onStickerTap: _openStickerPack,

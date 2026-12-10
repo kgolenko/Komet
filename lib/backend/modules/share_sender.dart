@@ -308,12 +308,6 @@ class ShareSender {
     }
     if (jobs.isEmpty) return;
 
-    final label = photos.length > 1 ? 'Изображения' : 'Изображение';
-    final preview = _preview(
-      kind: ChatPreviewKind.photo,
-      files: photos,
-      label: caption.isEmpty ? label : null,
-    );
     final placeholder = CachedMessage(
       id: tempId,
       accountId: accountId,
@@ -326,25 +320,6 @@ class ShareSender {
     );
 
     await _persist(placeholder);
-    final text = caption.isEmpty ? label : caption;
-    await _bumpChat(
-      accountId: accountId,
-      chatId: chatId,
-      messageId: tempId,
-      time: now,
-      text: text,
-      preview: preview,
-      status: 'sending',
-    );
-    _track(
-      tempId,
-      accountId: accountId,
-      chatId: chatId,
-      text: text,
-      preview: preview,
-      time: now,
-    );
-
     unawaited(
       UploadService.instance.sendPhotos(
         accountId: accountId,

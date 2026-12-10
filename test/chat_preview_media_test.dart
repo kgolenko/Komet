@@ -37,11 +37,11 @@ void main() {
       final media = _media(msg);
       expect(media.kind, ChatPreviewKind.photo);
       expect(media.captioned, isFalse);
-      expect(media.label, 'Изображение');
+      expect(media.label, 'Фото');
       expect(media.detail, isNull);
       expect(media.thumbs.map((t) => t.source), [_thumbA]);
       expect(media.thumbs.single.video, isFalse);
-      expect(messagePreviewText(msg), 'Изображение');
+      expect(messagePreviewText(msg), 'Фото');
     });
 
     test('фото с подписью оставляет текст сообщения', () {
@@ -67,7 +67,7 @@ void main() {
         ],
       };
       final media = _media(msg);
-      expect(media.label, 'Изображения');
+      expect(media.label, 'Фото');
       expect(media.thumbs.map((t) => t.source), [_thumbA, _thumbB, _thumbC]);
       expect(media.thumbs.map((t) => t.video), [false, true, false]);
     });
@@ -132,9 +132,9 @@ void main() {
       };
       final media = _media(msg);
       expect(media.kind, ChatPreviewKind.photo);
-      expect(media.label, '↪ Изображение');
+      expect(media.label, '↪ Фото');
       expect(media.thumbs, hasLength(1));
-      expect(messagePreviewText(msg), '↪ Изображение');
+      expect(messagePreviewText(msg), '↪ Фото');
     });
 
     test('клавиатура бота не считается вложением', () {
