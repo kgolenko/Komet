@@ -11,6 +11,7 @@ import 'package:komet/core/config/app_colors.dart';
 import 'package:komet/core/config/app_composer_background.dart';
 import 'package:komet/core/config/app_composer_style.dart';
 import 'package:komet/core/config/app_frost.dart';
+import 'package:komet/frontend/screens/chats/chat/message_edit_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/upload_status.dart';
 import 'package:komet/frontend/screens/chats/chat/video_note_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/voice_record_controller.dart';
@@ -18,8 +19,10 @@ import 'package:komet/frontend/widgets/composer_morph_icon.dart';
 import 'package:komet/frontend/widgets/glossy_pill.dart';
 import 'package:komet/frontend/widgets/liquid_glass.dart';
 import 'package:komet/frontend/widgets/message_link_editor.dart';
-import 'package:komet/frontend/widgets/rich_message_controller.dart';
+import 'package:komet/l10n/app_localizations.dart';
+
 import '../desktop_attachments.dart';
+import 'composer_text_field.dart';
 
 class ComposerInputBar extends StatelessWidget {
   const ComposerInputBar({
@@ -35,7 +38,10 @@ class ComposerInputBar extends StatelessWidget {
     required this.myId,
     required this.hasText,
     required this.uploadStatus,
-    required this.messageController,
+    required this.messageEdit,
+    required this.onEditPrevious,
+    required this.onCancelEdit,
+    required this.onSaveEdit,
     required this.messageFocusNode,
     required this.voiceRec,
     required this.note,
@@ -52,7 +58,6 @@ class ComposerInputBar extends StatelessWidget {
     this.onClipboardImage,
     this.onClipboardImageError,
     required this.formatElapsed,
-    required this.contextMenuBuilder,
     this.allowLinkFormatting = true,
     required this.isMuted,
     required this.onToggleMute,
@@ -62,7 +67,7 @@ class ComposerInputBar extends StatelessWidget {
     this.showStickerButton = true,
     this.showAttachButton = true,
     this.forceSend = false,
-    this.hintText = 'Message',
+    required this.hintText,
     this.bottomSafe = true,
     this.vignette = false,
   });
@@ -78,7 +83,10 @@ class ComposerInputBar extends StatelessWidget {
   final int myId;
   final ValueListenable<bool> hasText;
   final ValueListenable<UploadStatus> uploadStatus;
-  final RichMessageController messageController;
+  final MessageEditController messageEdit;
+  final bool Function() onEditPrevious;
+  final bool Function() onCancelEdit;
+  final VoidCallback onSaveEdit;
   final FocusNode messageFocusNode;
   final VoiceRecordController voiceRec;
   final VideoNoteController note;
@@ -95,7 +103,6 @@ class ComposerInputBar extends StatelessWidget {
   final ValueChanged<Uint8List>? onClipboardImage;
   final ValueChanged<PlatformException>? onClipboardImageError;
   final String Function(int ms) formatElapsed;
-  final Widget Function(BuildContext, EditableTextState) contextMenuBuilder;
   final bool allowLinkFormatting;
   final bool isMuted;
   final VoidCallback onToggleMute;
@@ -115,16 +122,31 @@ class ComposerInputBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<List<CachedMessage>>(
       valueListenable: forwardMessages,
-      builder: (context, forwards, _) => _build(context, forwards),
+      builder: (context, forwards, _) => ListenableBuilder(
+        listenable: messageEdit,
+        builder: (context, _) => _build(context, forwards, messageEdit.message),
+      ),
     );
   }
 
-  Widget _build(BuildContext context, List<CachedMessage> forwards) {
+  Widget _build(
+    BuildContext context,
+    List<CachedMessage> forwards,
+    CachedMessage? editing,
+  ) {
     final cs = Theme.of(context).colorScheme;
     final mutedIcon = cs.onSurfaceVariant.withValues(alpha: 0.85);
     final hasForward = forwards.isNotEmpty;
 
-    if (chatType == "CHANNEL" && !hasForward) {
+    void submit() {
+      if (messageEdit.isEditing) {
+        onSaveEdit();
+      } else if (hasText.value || _hasAttachments || hasForward || forceSend) {
+        onSendText();
+      }
+    }
+
+    if (chatType == "CHANNEL" && !hasForward && editing == null) {
       if (!channelSubscribed) {
         return SafeArea(
           child: Padding(
@@ -207,9 +229,14 @@ class ComposerInputBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _messagePreview(cs, forwards),
-          ?attachmentPreview,
+          if (editing != null)
+            _editPreview(context, editing)
+          else ...[
+            _messagePreview(cs, forwards),
+            ?attachmentPreview,
+          ],
           Padding(
+            key: const ValueKey('composer-controls'),
             padding: EdgeInsets.symmetric(
               horizontal: _barSideInset,
               vertical: _barVerticalInset,
@@ -268,7 +295,8 @@ class ComposerInputBar extends StatelessWidget {
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    if (showStickerButton) ...[
+                                    if (showStickerButton &&
+                                        editing == null) ...[
                                       GestureDetector(
                                         behavior: HitTestBehavior.opaque,
                                         onTap: onToggleStickerPanel,
@@ -282,65 +310,50 @@ class ComposerInputBar extends StatelessWidget {
                                       const SizedBox(width: 12),
                                     ],
                                     Expanded(
-                                      child: Focus(
-                                        onKeyEvent: (node, event) {
-                                          if (event is KeyDownEvent &&
-                                              event.logicalKey ==
-                                                  LogicalKeyboardKey.enter &&
-                                              !HardwareKeyboard
-                                                  .instance
-                                                  .isShiftPressed) {
-                                            if (hasText.value ||
-                                                _hasAttachments ||
-                                                hasForward ||
-                                                forceSend) {
-                                              onSendText();
-                                            }
-                                            return KeyEventResult.handled;
-                                          }
-                                          return KeyEventResult.ignored;
-                                        },
-                                        child: MessageLinkShortcuts(
-                                          controller: messageController,
-                                          enabled: allowLinkFormatting,
-                                          child: DesktopImagePaste(
-                                            onImage: onClipboardImage,
-                                            onError: onClipboardImageError,
-                                            child: TextField(
-                                              controller: messageController,
-                                              focusNode: messageFocusNode,
-                                              style: TextStyle(
-                                                color: cs.onSurface,
+                                      key: const ValueKey('composer-field'),
+                                      child: MessageLinkShortcuts(
+                                        controller: messageEdit.composer,
+                                        enabled: allowLinkFormatting,
+                                        child: DesktopImagePaste(
+                                          onImage: editing == null
+                                              ? onClipboardImage
+                                              : null,
+                                          onError: onClipboardImageError,
+                                          child: ComposerTextField(
+                                            controller: messageEdit.composer,
+                                            focusNode: messageFocusNode,
+                                            readOnly: messageEdit.isSaving,
+                                            allowLinkFormatting:
+                                                allowLinkFormatting,
+                                            onSubmit: submit,
+                                            onEditPrevious: onEditPrevious,
+                                            onCancelEdit: onCancelEdit,
+                                            style: TextStyle(
+                                              color: cs.onSurface,
+                                              fontSize: 16,
+                                            ),
+                                            decoration: InputDecoration(
+                                              hintText: editing == null
+                                                  ? hintText
+                                                  : AppLocalizations.of(
+                                                      context,
+                                                    )!.composerHint,
+                                              hintStyle: TextStyle(
+                                                color: cs.onSurfaceVariant,
                                                 fontSize: 16,
                                               ),
-                                              maxLines: null,
-                                              keyboardType:
-                                                  TextInputType.multiline,
-                                              textCapitalization:
-                                                  TextCapitalization.sentences,
-                                              textAlignVertical:
-                                                  TextAlignVertical.center,
-                                              contextMenuBuilder:
-                                                  contextMenuBuilder,
-                                              decoration: InputDecoration(
-                                                hintText: hintText,
-                                                hintStyle: TextStyle(
-                                                  color: cs.onSurfaceVariant,
-                                                  fontSize: 16,
-                                                ),
-                                                border: InputBorder.none,
-                                                isDense: true,
-                                                contentPadding:
-                                                    const EdgeInsets.symmetric(
-                                                      vertical: 10,
-                                                    ),
-                                              ),
+                                              border: InputBorder.none,
+                                              isDense: true,
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 10,
+                                                  ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                    if (showAttachButton)
+                                    if (showAttachButton && editing == null)
                                       _AttachButton(
                                         hasText: hasText,
                                         onOpen: onOpenAttach,
@@ -438,6 +451,7 @@ class ComposerInputBar extends StatelessWidget {
                       AnimatedBuilder(
                         animation: attachAnim,
                         builder: (context, child) {
+                          if (editing != null) return _saveEditButton(context);
                           final t = attachAnim.value;
                           return Transform.translate(
                             offset: Offset(t * 80, 0),
@@ -699,6 +713,69 @@ class ComposerInputBar extends StatelessWidget {
       onTap: onPickReplyChat,
       customBorder: const CircleBorder(),
       child: Padding(padding: const EdgeInsets.all(4), child: icon),
+    );
+  }
+
+  Widget _editPreview(BuildContext context, CachedMessage message) {
+    final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 8, 0),
+      child: Row(
+        children: [
+          Icon(Symbols.edit, color: cs.primary, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.composerEditing,
+                  style: TextStyle(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (message.text case final text? when text.isNotEmpty)
+                  Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: cs.onSurfaceVariant),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: l10n.composerCancelEdit,
+            onPressed: messageEdit.isSaving ? null : onCancelEdit,
+            icon: const Icon(Symbols.close),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _saveEditButton(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final saving = messageEdit.isSaving;
+    return Tooltip(
+      message: AppLocalizations.of(context)!.composerSaveEdit,
+      child: _actionSurface(
+        color: _flat ? Colors.transparent : cs.surfaceContainerHighest,
+        onTap: saving ? null : onSaveEdit,
+        child: SizedBox.square(
+          dimension: _controlSize,
+          child: Center(
+            child: saving
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(Symbols.check, color: cs.primary),
+          ),
+        ),
+      ),
     );
   }
 

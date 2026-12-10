@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:convert' show base64Encode, jsonEncode;
+import 'dart:convert' show base64Encode;
 import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -83,6 +83,7 @@ import 'chat/view/sticker_panel_view.dart';
 import 'chat/view/command_panel_view.dart';
 import 'chat/view/mention_panel_view.dart';
 import 'chat/mention_panel_controller.dart';
+import 'chat/message_edit_controller.dart';
 import 'chat/view/selection_bar.dart';
 import 'chat/view/chat_header.dart';
 import 'chat/view/shimmer_loading.dart';
@@ -101,7 +102,6 @@ import '../../commands/slash_command.dart';
 import '../../widgets/rich_message_controller.dart';
 import '../../widgets/desktop_shortcuts.dart';
 import '../../widgets/desktop_detail_pane.dart';
-import '../../widgets/message_link_editor.dart';
 import '../../../core/utils/text_format.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/connection_status.dart';
@@ -132,7 +132,6 @@ import 'chat/retain_offset_physics.dart';
 import 'profile_action_sheets.dart';
 import '../../../core/media/media_playback.dart';
 import '../../widgets/media_playback_pill.dart';
-import '../../../core/config/app_fonts.dart';
 import '../../../core/config/app_shape.dart';
 
 class _DateSeparatorItem {
@@ -374,7 +373,12 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver, ReloadOnReconnect {
-  final RichMessageController _messageController = RichMessageController();
+  final RichMessageController _draftController = RichMessageController();
+  late final MessageEditController _messageEdit = MessageEditController(
+    _draftController,
+  );
+  RichMessageController get _messageController => _messageEdit.composer;
+  Object? _editLookup;
   final FocusNode _messageFocusNode = FocusNode();
   double _keyboardReserve = 0;
   bool _keyboardWasOpen = false;
@@ -809,7 +813,7 @@ class _ChatScreenState extends State<ChatScreen>
     _uploadEventSub = UploadService.instance.events.listen(_onUploadEvent);
     _syncUploadStatus();
     chats.chatsChanged.addListener(_onChatsBump);
-    _messageController.addListener(_onTextChanged);
+    _messageEdit.composerChanges.addListener(_onTextChanged);
     _scrollController.addListener(_onScrollForDate);
     _scrollController.addListener(_maybeLoadMoreHistory);
     _scrollController.addListener(_recordScrollPixels);
@@ -836,12 +840,17 @@ class _ChatScreenState extends State<ChatScreen>
     _showAttachmentPanel.addListener(_onAttachPanelToggle);
     _commandPanel = CommandPanelController(
       vsync: this,
-      textOf: () => _messageController.text,
+      textOf: () => _messageEdit.isEditing ? '' : _messageController.text,
       onSelected: _onCommandSelected,
     );
     _mentionPanel = MentionPanelController(
       vsync: this,
-      chatId: widget.chatId,
+      loadMembers: (marker, count) => chats.getChatMembers(
+        api,
+        widget.chatId,
+        marker: marker,
+        count: count,
+      ),
       enabled: _mentionsAvailable,
       selfId: () => _myId,
       valueOf: () => _messageController.value,
@@ -949,6 +958,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (!_historyKickedOff) return;
     unawaited(_loadHistory());
     unawaited(_loadChatDetails());
+    unawaited(_mentionPanel.preload());
   }
 
   Future<void> _loadChatDetails() async {
@@ -1004,6 +1014,9 @@ class _ChatScreenState extends State<ChatScreen>
     final p = await AppDatabase.loadActiveProfile();
     if (!mounted) return;
     _myId = p?.id ?? 0;
+    _mentionPanel.update();
+    await _chatController.loadEditTimeout();
+    if (!mounted) return;
     if (p != null && p.id != 0) {
       final myName = [
         p.firstName,
@@ -1136,6 +1149,7 @@ class _ChatScreenState extends State<ChatScreen>
     } else {
       _routeSettle.bind(context);
     }
+    unawaited(_mentionPanel.preload());
     _routeSettle.run(_kickoffHistory);
   }
 
@@ -2294,7 +2308,7 @@ class _ChatScreenState extends State<ChatScreen>
     _otherUnread.dispose();
     _animojiHold.dispose();
     _saveDraft();
-    _messageController.removeListener(_onTextChanged);
+    _messageEdit.composerChanges.removeListener(_onTextChanged);
     _scrollController.removeListener(_onScrollForDate);
     _scrollController.removeListener(_maybeLoadMoreHistory);
     _scrollController.removeListener(_recordScrollPixels);
@@ -2364,7 +2378,8 @@ class _ChatScreenState extends State<ChatScreen>
     _selectedIds.dispose();
     _textSelection.dispose();
     _textSelectionDrag.dispose();
-    _messageController.dispose();
+    _messageEdit.dispose();
+    _draftController.dispose();
     _messageFocusNode.dispose();
     _stickers.dispose();
     _scrollController.dispose();
@@ -2400,7 +2415,6 @@ class _ChatScreenState extends State<ChatScreen>
       start: query.start,
       end: query.end,
     );
-    _mentionPanel.update();
     _messageFocusNode.requestFocus();
   }
 
@@ -2414,7 +2428,9 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _restoreDraft() {
-    if (_myId == 0 || _commentsMode || _messageController.text.isNotEmpty) {
+    if (_myId == 0 ||
+        _commentsMode ||
+        _draftController.text.isNotEmpty) {
       return;
     }
     final shared = widget.initialText?.trim();
@@ -2422,18 +2438,18 @@ class _ChatScreenState extends State<ChatScreen>
     final useSharedText = shared != null && shared.isNotEmpty;
     final text = useSharedText ? shared : draft?.text;
     if (text == null || text.isEmpty) return;
-    _messageController.text = text;
+    _draftController.text = text;
     if (!useSharedText && draft != null) {
-      _messageController.setFormatRanges(draft.links);
+      _draftController.setFormatRanges(draft.links);
     }
-    _messageController.selection = TextSelection.collapsed(
+    _draftController.selection = TextSelection.collapsed(
       offset: text.length,
     );
   }
 
   void _saveDraft() {
     if (_myId == 0 || _commentsMode) return;
-    final content = _messageController.buildContent();
+    final content = _draftController.buildContent();
     unawaited(
       DraftStore.instance.set(
         _myId,
@@ -2905,7 +2921,10 @@ class _ChatScreenState extends State<ChatScreen>
                   myId: _myId,
                   hasText: _hasText,
                   uploadStatus: _uploadStatus,
-                  messageController: _messageController,
+                  messageEdit: _messageEdit,
+                  onEditPrevious: _editPreviousMessage,
+                  onCancelEdit: _cancelMessageEdit,
+                  onSaveEdit: _saveMessageEdit,
                   messageFocusNode: _messageFocusNode,
                   voiceRec: _voiceRec,
                   note: _note,
@@ -2939,8 +2958,6 @@ class _ChatScreenState extends State<ChatScreen>
                       : () => unawaited(_pickReplyChat()),
                   formatElapsed: formatVoiceElapsed,
                   allowLinkFormatting: !_encryptionEnabled,
-                  contextMenuBuilder: (ctx, state) =>
-                      _formatContextMenu(_messageController, ctx, state),
                   isMuted: chat?.isMuted ?? false,
                   onToggleMute: _toggleChatMute,
                   channelSubscribed: !_previewChat,
@@ -2954,8 +2971,8 @@ class _ChatScreenState extends State<ChatScreen>
                           context,
                         )!.chatDesktopAttachmentCaption
                       : _commentsMode
-                      ? 'Комментарий'
-                      : 'Message',
+                      ? AppLocalizations.of(context)!.commentsWrite
+                      : AppLocalizations.of(context)!.composerHint,
                 ),
               ),
               StickerPanelView(
@@ -3037,68 +3054,138 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
-  bool _canEditMessage(CachedMessage message) {
-    if (message.senderId != _myId) return false;
-    if (message.id.startsWith('temp_')) return false;
-    if (message.isControl) return false;
-    final status = message.status;
-    if (status == 'sending' || status == 'error') return false;
+  bool _canEditMessage(CachedMessage message) =>
+      !_encryptionEnabled &&
+      (_commentsMode || widget.chatType != 'CHANNEL' || !_previewChat) &&
+      _chatController.canEditMessage(message);
+
+  bool get _canEditPrevious =>
+      _messageEdit.canEditPrevious &&
+      !_encryptionEnabled &&
+      _mentionPanel.anim.isDismissed &&
+      _commandPanel.anim.isDismissed &&
+      !_stickers.showPanel.value &&
+      _stickers.anim.isDismissed &&
+      !_showAttachmentPanel.value &&
+      _attachAnim.isDismissed &&
+      _desktopAttachments.isEmpty &&
+      !_preparingDesktopAttachments;
+
+  bool _editPreviousMessage() {
+    if (!_canEditPrevious) return false;
+    final current = _messageEdit.message;
+    final target = _chatController.editableMessageBefore(current);
+    if (target != null) return _startEditMessage(target);
+    if (_commentsMode || _myId == 0) return false;
+    if (_editLookup == null) unawaited(_findCachedEditTarget(current));
     return true;
   }
 
-  Future<void> _startEditMessage(CachedMessage message) async {
-    final cs = Theme.of(context).colorScheme;
+  Future<void> _findCachedEditTarget(CachedMessage? current) async {
+    final lookup = Object();
+    _editLookup = lookup;
+    final value = _messageController.value;
+    bool stillRequested() =>
+        mounted &&
+        identical(_editLookup, lookup) &&
+        _isRouteCurrent &&
+        _messageFocusNode.hasFocus &&
+        _messageController.value == value &&
+        _messageEdit.message == current &&
+        _canEditPrevious;
+    try {
+      final cached = await _chatController.findCachedEditTarget(
+        current,
+        stillRequested: stillRequested,
+      );
+      if (!stillRequested()) return;
+      final target = _chatController.editableMessageBefore(current) ?? cached;
+      if (target != null) _startEditMessage(target);
+    } catch (error) {
+      logger.w('Could not find an earlier editable message: $error');
+    } finally {
+      if (identical(_editLookup, lookup)) _editLookup = null;
+    }
+  }
 
-    final content =
-        await showModalBottomSheet<
-          ({String text, List<Map<String, dynamic>> elements})
-        >(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: cs.surfaceContainerHigh,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          builder: (sheetContext) => _EditMessageSheet(
-            text: message.text ?? '',
-            formatRanges: message.formatRanges,
-            allowLinkFormatting: !_encryptionEnabled,
-            contextMenuBuilder: _formatContextMenu,
-          ),
-        );
+  bool _startEditMessage(CachedMessage message) {
+    if (!_canEditMessage(message) ||
+        _voiceRec.isRecording.value ||
+        _note.isRecording.value ||
+        !_messageEdit.start(message)) {
+      return false;
+    }
+    _showAttachmentPanel.value = false;
+    _stickers.hide();
+    _messageFocusNode.requestFocus();
+    return true;
+  }
 
-    if (content == null || !mounted) return;
+  bool _cancelMessageEdit() {
+    final hadLookup = _editLookup != null;
+    _editLookup = null;
+    if (!_messageEdit.cancel()) return hadLookup;
+    _messageFocusNode.requestFocus();
+    return true;
+  }
 
+  Future<void> _saveMessageEdit() async {
+    final message = _messageEdit.message;
+    if (message == null || _messageEdit.isSaving) return;
+    final l10n = AppLocalizations.of(context)!;
+    final content = _messageController.buildContent();
     final rawText = content.text;
     final newText = rawText.trim();
-    final elements = trimFormatElements(content.elements, rawText, newText);
-
-    final original = RichMessageController(text: message.text ?? '')
-      ..setFormatRanges(message.formatRanges);
-    final oldElements = original.elementsForSend();
-    original.dispose();
-    if (newText == (message.text ?? '') &&
-        _sameElements(elements, oldElements)) {
+    if (newText.isEmpty) {
+      showCustomNotification(context, l10n.composerEditEmpty);
       return;
     }
-
-    final ok = await messagesModule.editMessage(
-      widget.chatId,
-      message.id,
-      text: newText,
-      elements: elements,
-    );
+    if (!_messageEdit.hasChanges) {
+      _cancelMessageEdit();
+      return;
+    }
+    if (!_messageEdit.beginSave()) return;
+    _editLookup = null;
+    final elements = trimFormatElements(content.elements, rawText, newText);
+    CachedMessage? current;
+    var ok = false;
+    try {
+      current = _messages.where((m) => m.id == message.id).firstOrNull;
+      if (current == null && !_commentsMode) {
+        final row = await AppDatabase.loadMessage(
+          _myId,
+          widget.chatId,
+          message.id,
+        );
+        if (row != null) current = CachedMessage.fromDbRow(row);
+      }
+      if (!mounted) return;
+      if (current == null || !_canEditMessage(current)) {
+        _messageEdit.finishSave(success: false);
+        showCustomNotification(context, l10n.composerEditUnavailable);
+        return;
+      }
+      ok = await messagesModule.editMessage(
+        widget.chatId,
+        message.id,
+        text: newText,
+        elements: elements,
+      );
+    } catch (error) {
+      logger.w('Failed to edit message: $error');
+    }
     if (!mounted) return;
+    _messageEdit.finishSave(success: ok);
     if (!ok) {
       Haptics.error();
-      showCustomNotification(context, 'Не удалось изменить сообщение');
+      showCustomNotification(context, l10n.composerEditFailed);
       return;
     }
 
     final idx = _messages.indexWhere((m) => m.id == message.id);
-    if (idx != -1) {
-      final old = _messages[idx];
-      final newHistory = KometSettings.viewRedacted.value
+    final old = idx == -1 ? current : _messages[idx];
+    if (old != null && !old.deleted) {
+      final newHistory = KometSettings.viewRedacted.value && old.text != newText
           ? CachedMessage.appendEditHistory(
               old.editHistory,
               old.text,
@@ -3110,16 +3197,19 @@ class _ChatScreenState extends State<ChatScreen>
         accountId: old.accountId,
         chatId: old.chatId,
         senderId: old.senderId,
-        text: newText.isEmpty ? null : newText,
+        text: newText,
         time: old.time,
         status: 'EDITED',
         payload: {...?old.payload, 'elements': elements},
         attachments: old.attachments,
         isControl: old.isControl,
+        deleted: old.deleted,
         editHistory: newHistory,
       );
-      _messages[idx] = edited;
-      _bumpMessages();
+      if (idx != -1) {
+        _messages[idx] = edited;
+        _bumpMessages();
+      }
       unawaited(_persistOutgoing(edited));
     }
     Haptics.send();
@@ -3967,119 +4057,6 @@ class _ChatScreenState extends State<ChatScreen>
     ChatActivityStore.instance.clearUser(widget.chatId, userId);
   }
 
-  static String _formatLabel(AppLocalizations l10n, TextFormat format) {
-    switch (format) {
-      case TextFormat.heading:
-        return 'Заголовок';
-      case TextFormat.strong:
-        return l10n.composerFormatBold;
-      case TextFormat.emphasized:
-        return l10n.composerFormatItalic;
-      case TextFormat.underline:
-        return l10n.composerFormatUnderline;
-      case TextFormat.strikethrough:
-        return l10n.composerFormatStrikethrough;
-      case TextFormat.monospaced:
-        return l10n.composerFormatMonospace;
-      case TextFormat.quote:
-        return l10n.composerFormatQuote;
-      case TextFormat.link:
-        return l10n.composerLinkTitle;
-      case TextFormat.animoji:
-        return 'Animoji';
-      case TextFormat.userMention:
-        return 'Упоминание';
-    }
-  }
-
-  Widget _formatContextMenu(
-    RichMessageController controller,
-    BuildContext context,
-    EditableTextState editableState,
-  ) {
-    final l10n = AppLocalizations.of(context)!;
-    final selection = controller.selection;
-    final hasSelection = selection.isValid && !selection.isCollapsed;
-    final formatItems = <ContextMenuButtonItem>[];
-    if (hasSelection) {
-      for (final format in composerFormats) {
-        final active = controller.isFormatActive(format);
-        formatItems.add(
-          ContextMenuButtonItem(
-            label: '${active ? '✓ ' : ''}${_formatLabel(l10n, format)}',
-            onPressed: () {
-              controller.toggleFormat(format);
-              editableState.hideToolbar();
-            },
-          ),
-        );
-      }
-    }
-    final linkSelection = _encryptionEnabled ? null : controller.linkSelection;
-    if (linkSelection != null) {
-      formatItems.add(
-        ContextMenuButtonItem(
-          label: l10n.composerLinkTitle,
-          onPressed: () {
-            editableState.hideToolbar();
-            unawaited(
-              editMessageLink(editableState.context, controller, linkSelection),
-            );
-          },
-        ),
-      );
-    }
-    if (!hasSelection) {
-      return AdaptiveTextSelectionToolbar.buttonItems(
-        anchors: editableState.contextMenuAnchors,
-        buttonItems: [...formatItems, ...editableState.contextMenuButtonItems],
-      );
-    }
-    var showFormats = false;
-    return StatefulBuilder(
-      builder: (context, setMenuState) =>
-          AdaptiveTextSelectionToolbar.buttonItems(
-            anchors: editableState.contextMenuAnchors,
-            buttonItems: showFormats
-                ? [
-                    ContextMenuButtonItem(
-                      label: MaterialLocalizations.of(
-                        context,
-                      ).backButtonTooltip,
-                      onPressed: () => setMenuState(() => showFormats = false),
-                    ),
-                    ...formatItems,
-                  ]
-                : [
-                    ContextMenuButtonItem(
-                      label: l10n.composerFormatMenu,
-                      onPressed: () => setMenuState(() => showFormats = true),
-                    ),
-                    ...editableState.contextMenuButtonItems,
-                  ],
-          ),
-    );
-  }
-
-  static bool _sameElements(
-    List<Map<String, dynamic>> a,
-    List<Map<String, dynamic>> b,
-  ) {
-    if (a.length != b.length) return false;
-    List<String> canon(List<Map<String, dynamic>> elements) => [
-      for (final element in elements)
-        jsonEncode([
-          element['type'],
-          element['from'],
-          element['length'],
-          element['entityId'],
-          (element['attributes'] as Map?)?['url'],
-        ]),
-    ]..sort();
-
-    return listEquals(canon(a), canon(b));
-  }
-
   Future<String?> _encryptOutgoing(String text) async {
     if (!_encryptionEnabled || _myId == 0) return text;
     final result = await ChatCryptoService.instance.encrypt(
@@ -4131,7 +4108,7 @@ class _ChatScreenState extends State<ChatScreen>
       : _sendDesktopAttachments();
 
   Future<void> _sendTextMessage() async {
-    final content = _messageController.buildContent();
+    final content = _draftController.buildContent();
     final rawText = content.text;
     final text = rawText.trim();
     if (text.isEmpty || _myId == 0) return;
@@ -4139,14 +4116,14 @@ class _ChatScreenState extends State<ChatScreen>
     if (AppCommands.current.value && text.startsWith('/')) {
       final command = findSlashCommand(text);
       if (command == null) {
-        _messageController.clear();
+        _draftController.clear();
         _hasText.value = false;
         showCustomNotification(context, 'ТАКОЙ КОМАНДЫ НЕТУ🚨🚨🚨');
         return;
       }
       if (command.run != null) {
         final args = commandArgs(text);
-        _messageController.clear();
+        _draftController.clear();
         _hasText.value = false;
         unawaited(command.run!(_commandContext(args)));
         return;
@@ -4216,7 +4193,7 @@ class _ChatScreenState extends State<ChatScreen>
     _hasText.value = false;
     _lastSentId = tempId;
     _messages.add(composed);
-    _messageController.clear();
+    _draftController.clear();
     if (!_commentsMode &&
         DraftStore.instance.get(_myId, widget.chatId) != null) {
       unawaited(DraftStore.instance.clear(_myId, widget.chatId));
@@ -4521,7 +4498,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _scheduleMessage() async {
     if (_desktopAttachments.isNotEmpty) return;
-    final content = _messageController.buildContent();
+    final content = _draftController.buildContent();
     final text = content.text.trim();
     if (text.isEmpty || _myId == 0) return;
 
@@ -4540,7 +4517,7 @@ class _ChatScreenState extends State<ChatScreen>
       );
       if (!mounted) return;
       _hasText.value = false;
-      _messageController.clear();
+      _draftController.clear();
       Haptics.send();
       _markHasScheduled();
       showCustomNotification(
@@ -5062,6 +5039,8 @@ class _ChatScreenState extends State<ChatScreen>
       _showAttachmentPanel.value = false;
     } else if (_stickers.showPanel.value) {
       _stickers.hide();
+    } else if (_messageEdit.isEditing || _editLookup != null) {
+      _cancelMessageEdit();
     } else if (widget.onClose case final onClose?) {
       onClose();
     } else {
@@ -6616,7 +6595,9 @@ class _ChatScreenState extends State<ChatScreen>
       !_note.isRecording.value;
 
   bool get _canStageDesktopAttachments =>
-      _canComposeDesktopAttachments && !_preparingDesktopAttachments;
+      _canComposeDesktopAttachments &&
+      !_messageEdit.isEditing &&
+      !_preparingDesktopAttachments;
 
   bool _desktopAttachmentAllowed(DesktopAttachment attachment) =>
       !_encryptionEnabled || attachment.kind == DesktopAttachmentKind.photo;
@@ -6757,9 +6738,9 @@ class _ChatScreenState extends State<ChatScreen>
         return;
       }
 
-      final caption = _messageController.buildContent().text.trim();
+      final caption = _draftController.buildContent().text.trim();
       setState(_desktopAttachments.clear);
-      _messageController.clear();
+      _draftController.clear();
       if (DraftStore.instance.get(_myId, widget.chatId) != null) {
         unawaited(DraftStore.instance.clear(_myId, widget.chatId));
       }
@@ -8270,103 +8251,6 @@ class _ChatMessageListState extends State<_ChatMessageList> {
     return ValueListenableBuilder<int>(
       valueListenable: widget.host._messagesRev,
       builder: (context, _, _) => widget.host._buildMessagesListContent(),
-    );
-  }
-}
-
-class _EditMessageSheet extends StatefulWidget {
-  final String text;
-  final Iterable<FormatRange> formatRanges;
-  final bool allowLinkFormatting;
-  final Widget Function(
-    RichMessageController controller,
-    BuildContext context,
-    EditableTextState editableState,
-  )
-  contextMenuBuilder;
-
-  const _EditMessageSheet({
-    required this.text,
-    required this.formatRanges,
-    required this.allowLinkFormatting,
-    required this.contextMenuBuilder,
-  });
-
-  @override
-  State<_EditMessageSheet> createState() => _EditMessageSheetState();
-}
-
-class _EditMessageSheetState extends State<_EditMessageSheet> {
-  late final RichMessageController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = RichMessageController(text: widget.text)
-      ..setFormatRanges(widget.formatRanges);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 20,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 20,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Изменить сообщение',
-            style: TextStyle(
-              color: cs.onSurface,
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              fontFamily: displayFontOf(context),
-            ),
-          ),
-          const SizedBox(height: 16),
-          MessageLinkShortcuts(
-            controller: _controller,
-            enabled: widget.allowLinkFormatting,
-            child: TextField(
-              controller: _controller,
-              autofocus: true,
-              minLines: 1,
-              maxLines: 6,
-              textCapitalization: TextCapitalization.sentences,
-              style: TextStyle(color: cs.onSurface),
-              contextMenuBuilder: (ctx, state) =>
-                  widget.contextMenuBuilder(_controller, ctx, state),
-              decoration: InputDecoration(
-                hintText: 'Текст сообщения',
-                filled: true,
-                fillColor: cs.surfaceContainerHighest,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(context).pop(_controller.buildContent()),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
     );
   }
 }

@@ -18,7 +18,8 @@ class MentionPanelView extends StatelessWidget {
           valueListenable: mentionPanel.loadingMore,
           builder: (context, loading, _) => MentionSuggestionsPanel(
             candidates: matches,
-            loadingMore: loading && mentionPanel.hasMore,
+            loadingMore: loading,
+            hasMore: mentionPanel.hasMore,
             onSelected: mentionPanel.select,
             onLoadMore: mentionPanel.loadMore,
           ),

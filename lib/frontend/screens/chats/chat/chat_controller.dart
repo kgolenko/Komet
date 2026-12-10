@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -51,6 +52,90 @@ class ChatController extends ChangeNotifier {
   ) => oldestRenderedTime != null && oldestRenderedTime >= gap.tailTime;
 
   bool Function() isMounted = () => true;
+
+  Duration? _editTimeout;
+
+  Future<void> loadEditTimeout() async {
+    if (myId == 0) return;
+    try {
+      final info = await AppDatabase.getLoginInfo(myId);
+      if (info == null) return;
+      final login = jsonDecode(info);
+      if (login is! Map) return;
+      final server = login['server'];
+      final seconds = server is Map ? server['edit-timeout'] : null;
+      _editTimeout = seconds is int && seconds > 0
+          ? Duration(seconds: seconds)
+          : null;
+    } catch (error) {
+      logger.w('Could not load the message edit timeout: $error');
+    }
+  }
+
+  bool canEditMessage(CachedMessage message) {
+    if (myId == 0 || message.senderId != myId || message.chatId != chatId) {
+      return false;
+    }
+    if (int.tryParse(message.id) == null ||
+        message.isControl ||
+        message.deleted ||
+        message.isDelayed) {
+      return false;
+    }
+    if (message.status == 'sending' || message.status == 'error') return false;
+    final timeout = _editTimeout;
+    return timeout == null ||
+        DateTime.now().millisecondsSinceEpoch - message.time <
+            timeout.inMilliseconds;
+  }
+
+  CachedMessage? editableMessageBefore(CachedMessage? current) {
+    final currentIndex = current == null
+        ? messages.length
+        : messages.lastIndexWhere((message) => message.id == current.id);
+    for (var index = currentIndex - 1; index >= 0; index--) {
+      final message = messages[index];
+      if (_isEditableText(message)) {
+        return message;
+      }
+    }
+    return null;
+  }
+
+  bool _isEditableText(CachedMessage message) =>
+      message.text?.trim().isNotEmpty == true &&
+      (message.attachments?.isEmpty ?? true) &&
+      canEditMessage(message);
+
+  Future<CachedMessage?> findCachedEditTarget(
+    CachedMessage? current, {
+    required bool Function() stillRequested,
+  }) async {
+    if (myId == 0) return null;
+    var before =
+        current != null && !messages.any((message) => message.id == current.id)
+        ? current.time
+        : messages.firstOrNull?.time ??
+              DateTime.now().millisecondsSinceEpoch + 1;
+    final timeout = _editTimeout;
+    final cutoff = timeout == null
+        ? 0
+        : DateTime.now().millisecondsSinceEpoch - timeout.inMilliseconds;
+    while (before > cutoff && stillRequested()) {
+      final page = await loadOlderFromDb(
+        before,
+        true,
+        limit: historyInitialLimit,
+      );
+      if (!stillRequested() || page.isEmpty) return null;
+      final target = page.where(_isEditableText).firstOrNull;
+      if (target != null || page.length < historyInitialLimit) return target;
+      final next = page.last.time;
+      if (next >= before) return null;
+      before = next;
+    }
+    return null;
+  }
 
   void bump() {
     messagesRev.value++;
