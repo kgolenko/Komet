@@ -19,10 +19,7 @@ String? attachPreviewLabel(dynamic attaches) {
   final type = (first['_type'] as String? ?? '').toUpperCase();
   switch (type) {
     case 'PHOTO':
-      return (
-        label: _mediaAttachCount(attaches) > 1 ? 'Изображения' : 'Изображение',
-        detail: null,
-      );
+      return (label: 'Фото', detail: null);
     case 'VIDEO':
       if (_isVideoNote(first)) return (label: 'Видео-сообщение', detail: null);
       return (label: 'Видео', detail: null);
@@ -127,16 +124,6 @@ Map? _firstPreviewAttach(dynamic attaches) {
   return null;
 }
 
-int _mediaAttachCount(dynamic attaches) {
-  if (attaches is! List) return 0;
-  var count = 0;
-  for (final attach in attaches.whereType<Map>()) {
-    final type = (attach['_type'] as String? ?? '').toUpperCase();
-    if (type == 'PHOTO' || (type == 'VIDEO' && !_isVideoNote(attach))) count++;
-  }
-  return count;
-}
-
 bool _isVideoNote(Map attach) {
   final raw = attach['videoType'];
   if (raw is int) return raw == 1;
@@ -180,7 +167,9 @@ String? messagePreviewText(Map msg) {
   return _bodyPreviewText(msg);
 }
 
-String? messagePreviewMedia(Map msg) {
+String? messagePreviewMedia(Map msg) => messagePreviewMediaData(msg)?.encode();
+
+ChatPreviewMedia? messagePreviewMediaData(Map msg) {
   final origin = _forwardOrigin(msg);
   final body = origin ?? msg;
   if (body is! Map) return null;
@@ -201,7 +190,7 @@ String? messagePreviewMedia(Map msg) {
     thumbs: _previewThumbs(body['attaches']),
     label: label,
     detail: parts?.detail,
-  ).encode();
+  );
 }
 
 dynamic _forwardOrigin(Map msg) {

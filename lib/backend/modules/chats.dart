@@ -424,6 +424,19 @@ class MessageMarkedDeletedEvent extends MessageEvent {
   const MessageMarkedDeletedEvent(super.chatId, this.messageId);
 }
 
+class MessageReadEvent extends MessageEvent {
+  final int accountId;
+  final int mark;
+  final int unreadCount;
+
+  const MessageReadEvent(
+    super.chatId,
+    this.accountId,
+    this.mark,
+    this.unreadCount,
+  );
+}
+
 class MessageReactionsChangedEvent extends MessageEvent {
   final String messageId;
   final Map<String, dynamic>? reactionInfo;
@@ -466,30 +479,11 @@ class ChatsModule {
     String messageId,
     int mark,
   ) async {
-    final rows = await AppDatabase.loadChat(accountId, chatId);
-    if (rows.isEmpty) return;
-    final row = Map<String, dynamic>.from(rows.first);
-    if ((row['unread_count'] as int? ?? 0) == 0) return;
-
-    final msgIdNum = int.tryParse(messageId);
-    if (msgIdNum != null && !KometSettings.antiRead.value) {
-      try {
-        await api.sendRequest(Opcode.chatMark, {
-          'type': 'READ_MESSAGE',
-          'chatId': chatId,
-          'messageId': msgIdNum,
-          'mark': mark,
-        }, silent: true);
-      } catch (_) {}
-    }
-
-    final cached = CachedChat.fromDbRow(row);
-    final currentMark = cached.participants[accountId] ?? 0;
-    final participants = Map<int, int>.from(cached.participants)
-      ..[accountId] = mark > currentMark ? mark : currentMark;
-    final updated = cached.copyWith(unreadCount: 0, participants: participants);
-    await AppDatabase.saveChats([updated.toDbRow()]);
-    _bump();
+    final updated = await _updateChat(accountId, chatId, (chat) {
+      if (chat.unreadCount == 0) return null;
+      return _withReadMark(chat, accountId, mark, unread: 0);
+    });
+    if (updated) await _sendReadMark(api, chatId, messageId, mark);
   }
 
   Future<void> markReadUpTo(
@@ -500,29 +494,49 @@ class ChatsModule {
     int mark, {
     required int remaining,
   }) async {
-    await _updateChat(accountId, chatId, (chat) {
-      final currentMark = chat.participants[accountId] ?? 0;
-      final next = remaining < 0 ? 0 : remaining;
-      if (mark < currentMark ||
-          (mark == currentMark && chat.unreadCount == next)) {
-        return null;
-      }
-      final participants = Map<int, int>.from(chat.participants)
-        ..[accountId] = mark;
-      return chat.copyWith(unreadCount: next, participants: participants);
-    });
+    await _updateChat(
+      accountId,
+      chatId,
+      (chat) => _withReadMark(chat, accountId, mark, unread: remaining),
+    );
+    await _sendReadMark(api, chatId, messageId, mark);
+  }
 
+  Future<void> _sendReadMark(
+    Api api,
+    int chatId,
+    String messageId,
+    int mark,
+  ) async {
     final msgIdNum = int.tryParse(messageId);
-    if (msgIdNum != null && !KometSettings.antiRead.value) {
-      try {
-        await api.sendRequest(Opcode.chatMark, {
-          'type': 'READ_MESSAGE',
-          'chatId': chatId,
-          'messageId': msgIdNum,
-          'mark': mark,
-        }, silent: true);
-      } catch (_) {}
+    if (msgIdNum == null || KometSettings.antiRead.value) return;
+    try {
+      await api.sendRequest(Opcode.chatMark, {
+        'type': 'READ_MESSAGE',
+        'chatId': chatId,
+        'messageId': msgIdNum,
+        'mark': mark,
+      }, silent: true);
+    } catch (_) {}
+  }
+
+  CachedChat? _withReadMark(
+    CachedChat chat,
+    int userId,
+    int mark, {
+    int? unread,
+  }) {
+    final currentMark = chat.participants[userId] ?? 0;
+    final nextUnread = unread == null || unread >= 0 ? unread : 0;
+    if (mark < currentMark ||
+        (mark == currentMark &&
+            (nextUnread == null || nextUnread == chat.unreadCount))) {
+      return null;
     }
+    return chat.copyWith(
+      participants: {...chat.participants, userId: mark},
+      unreadCount: nextUnread,
+    );
   }
 
   Future<int?> markUnread(Api api, int accountId, int chatId, int mark) async {
@@ -577,6 +591,88 @@ class ChatsModule {
     });
   }
 
+  final _pendingPhotos = <(int, int), Map<String, CachedMessage>>{};
+
+  void showPendingPhoto(CachedMessage message) {
+    final key = (message.accountId, message.chatId);
+    (_pendingPhotos[key] ??= {})[message.id] = message;
+    _bump();
+  }
+
+  void removePendingPhoto(CachedMessage message) {
+    final key = (message.accountId, message.chatId);
+    final pending = _pendingPhotos[key];
+    if (pending == null || pending.remove(message.id) == null) return;
+    if (pending.isEmpty) _pendingPhotos.remove(key);
+    _bump();
+  }
+
+  Future<void> confirmOutgoingPhoto(CachedMessage message) async {
+    await _updateChat(
+      message.accountId,
+      message.chatId,
+      (chat) => _withPhotoPreview(chat, message),
+    );
+  }
+
+  CachedChat? _withPhotoPreview(CachedChat chat, CachedMessage message) {
+    final id = int.tryParse(message.id);
+    final lastTime = chat.lastMsgTime ?? 0;
+    final lastId = chat.lastMsgId;
+    if (id == null || id != lastId) {
+      if (message.time < lastTime ||
+          (message.time == lastTime &&
+              id != null &&
+              lastId != null &&
+              id < lastId)) {
+        return null;
+      }
+    }
+
+    final body = <String, dynamic>{
+      ...?message.payload,
+      'text': message.text,
+      'attaches': [
+        for (final attachment in message.attachments ?? const [])
+          attachment.toMap(),
+      ],
+    };
+    final photo = messagePreviewMediaData(body);
+    if (photo == null || photo.kind != ChatPreviewKind.photo) return null;
+    final existing = id != null && lastId == id ? chat.lastMsgMedia : null;
+    final preview =
+        existing != null &&
+            existing.kind == ChatPreviewKind.photo &&
+            existing.thumbs.length > photo.thumbs.length
+        ? ChatPreviewMedia(
+            kind: photo.kind,
+            thumbs: existing.thumbs,
+            label: photo.label,
+          )
+        : photo;
+    return chat.copyWith(
+      lastMsgId: id,
+      lastMsgText: messagePreviewText(body),
+      lastMsgElements: messagePreviewElements(body),
+      lastMsgPreview: preview.encode(),
+      lastMsgTime: message.time,
+      lastEventTime: message.time > chat.lastEventTime
+          ? message.time
+          : chat.lastEventTime,
+      lastMsgSenderId: message.senderId,
+      lastMsgStatus: id == null ? 'sending' : 'sent',
+    );
+  }
+
+  CachedChat _withPendingPhoto(CachedChat chat) {
+    final pending = _pendingPhotos[(chat.accountId, chat.id)];
+    if (pending == null) return chat;
+    for (final message in pending.values) {
+      chat = _withPhotoPreview(chat, message) ?? chat;
+    }
+    return chat;
+  }
+
   final ValueNotifier<int> chatsChanged = ValueNotifier(0);
   void _bump() => chatsChanged.value = chatsChanged.value + 1;
 
@@ -620,15 +716,13 @@ class ChatsModule {
     int chatId,
     CachedChat? Function(CachedChat chat) mutate,
   ) async {
-    final rows = await AppDatabase.loadChat(accountId, chatId);
-    if (rows.isEmpty) return false;
-    final updated = mutate(CachedChat.fromDbRow(rows.first));
-    if (updated == null) return false;
-    final row = Map<String, dynamic>.from(rows.first)
-      ..addAll(updated.toDbRow());
-    await AppDatabase.saveChats([row]);
-    _bump();
-    return true;
+    final changed = await AppDatabase.updateChat(
+      accountId,
+      chatId,
+      (row) => mutate(CachedChat.fromDbRow(row))?.toDbRow(),
+    );
+    if (changed) _bump();
+    return changed;
   }
 
   static Map<String, dynamic>? _decodePayload(dynamic raw) {
@@ -652,7 +746,9 @@ class ChatsModule {
   void attachGlobalPushHandlers(Api api) {
     _globalPushSub?.cancel();
     _globalStateSub?.cancel();
-    _globalPushSub = api.pushStream.listen(_enqueueGlobalPush);
+    _globalPushSub = api.pushStream.listen(
+      (packet) => _enqueueGlobalPush(api, packet),
+    );
     _globalStateSub = api.stateStream.listen(_handleSessionState);
   }
 
@@ -684,20 +780,22 @@ class ChatsModule {
     SharedContentModule.clearMediaIndex();
   }
 
-  void _enqueueGlobalPush(Packet packet) {
-    _pushQueue = _pushQueue.then((_) => _handleGlobalPush(packet)).catchError((
-      Object e,
-    ) {
-      logger.w('Ошибка обработки пуша: $e');
-    });
+  void _enqueueGlobalPush(Api api, Packet packet) {
+    _pushQueue = _pushQueue
+        .then((_) => _handleGlobalPush(api, packet))
+        .catchError((Object e) {
+          logger.w('Ошибка обработки пуша: $e');
+        });
   }
 
-  Future<void> _handleGlobalPush(Packet packet) async {
+  Future<void> _handleGlobalPush(Api api, Packet packet) async {
     switch (packet.opcode) {
       case Opcode.notifMessage:
         await _handleNotifMessage(packet);
       case Opcode.notifMark:
-        await _handleNotifMark(packet);
+        await _handleNotifMark(api, packet);
+      case Opcode.notifChat:
+        await _handleChatReadSnapshot(packet.payload);
       case Opcode.notifMsgReactionsChanged:
         await _handleNotifMsgReactionsChanged(packet);
       case Opcode.notifMsgDelete:
@@ -798,7 +896,8 @@ class ChatsModule {
       if (rows.isEmpty) return;
     }
 
-    if (status == 'REMOVED' && msgIdStr != null) {
+    if (status == 'REMOVED') {
+      if (msgIdStr == null) return;
       final keepDeleted = KometSettings.viewDeleted.value;
       if (keepDeleted) {
         await AppDatabase.markMessageDeleted(accountId, chatId, msgIdStr);
@@ -880,51 +979,70 @@ class ChatsModule {
       }
     }
 
-    final cached = CachedChat.fromDbRow(rows.first);
-    final isStaleLast =
-        status != 'REMOVED' &&
-        msgIdInt != null &&
-        cached.lastMsgId == msgIdInt &&
-        status != 'EDITED';
-    if (isStaleLast) {
-      _bump();
-      return;
-    }
-
-    final newRow = Map<String, dynamic>.from(rows.first);
-    if (status != 'REMOVED') {
-      if (msgIdInt != null) newRow['last_msg_id'] = msgIdInt;
-      if (msgTime != null) {
-        newRow['last_msg_time'] = msgTime;
-        if (status != 'EDITED') {
-          newRow['last_event_time'] = msgTime;
-        }
-      }
-      newRow['last_msg_text'] = messagePreviewText(msg);
-      newRow['last_msg_elements'] = messagePreviewElements(msg);
-      newRow['last_msg_preview'] = messagePreviewMedia(msg);
-      if (senderId != null) newRow['last_msg_sender'] = senderId;
-      newRow['last_msg_status'] = 'sent';
-    }
-    if (unread != null) newRow['unread_count'] = unread;
-
-    if (msgIdInt != null &&
-        status != 'REMOVED' &&
-        senderId != accountId &&
-        messageMentionsUser(msg, accountId)) {
-      newRow['last_mention_msg_id'] = msgIdInt;
-    }
-
+    final previewPayload = emittedMessage?.payload ?? msg;
     final pinned = _extractPinnedMessage(msg);
-    if (pinned != null) {
-      newRow['pinned_msg_id'] = pinned.id;
-      newRow['pinned_msg_text'] = pinned.text;
-      newRow['pinned_msg_time'] = pinned.time;
-      newRow['pinned_msg_is_preview'] = pinned.isPreview ? 1 : 0;
-    }
-
-    await AppDatabase.saveChats([newRow]);
-    _bump();
+    final changed = await AppDatabase.updateChat(accountId, chatId, (row) {
+      final cached = CachedChat.fromDbRow(row);
+      final sameMessage = msgIdInt != null && cached.lastMsgId == msgIdInt;
+      final lastTime = cached.lastMsgTime ?? 0;
+      final isOlder =
+          msgTime != null &&
+          (msgTime < lastTime ||
+              (msgTime == lastTime &&
+                  msgIdInt != null &&
+                  cached.lastMsgId != null &&
+                  msgIdInt < cached.lastMsgId!));
+      final changes = <String, dynamic>{};
+      if (status == 'EDITED' ? sameMessage : !isOlder) {
+        final preview = messagePreviewMedia(previewPayload);
+        final existingPhoto =
+            sameMessage && cached.lastMsgMedia?.kind == ChatPreviewKind.photo;
+        if (!sameMessage ||
+            status == 'EDITED' ||
+            (preview != null && !existingPhoto)) {
+          changes.addAll({
+            'last_msg_text': messagePreviewText(previewPayload),
+            'last_msg_elements': messagePreviewElements(previewPayload),
+            'last_msg_preview': preview,
+          });
+        } else if (existingPhoto &&
+            preview != null &&
+            cached.lastMsgMedia!.thumbs.isEmpty) {
+          changes['last_msg_preview'] = preview;
+        }
+        if (!sameMessage) {
+          if (msgIdInt != null) changes['last_msg_id'] = msgIdInt;
+          if (msgTime != null) {
+            changes['last_msg_time'] = msgTime;
+            if (msgTime > cached.lastEventTime) {
+              changes['last_event_time'] = msgTime;
+            }
+          }
+          changes['last_msg_status'] = 'sent';
+        }
+        if (senderId != null) changes['last_msg_sender'] = senderId;
+      }
+      final mark = cached.participants[accountId] ?? 0;
+      if (unread != null && !isOlder && (msgTime == null || msgTime > mark)) {
+        changes['unread_count'] = unread;
+      }
+      if (msgIdInt != null &&
+          msgIdInt > (cached.lastMentionMsgId ?? 0) &&
+          senderId != accountId &&
+          messageMentionsUser(msg, accountId)) {
+        changes['last_mention_msg_id'] = msgIdInt;
+      }
+      if (pinned != null) {
+        changes.addAll({
+          'pinned_msg_id': pinned.id,
+          'pinned_msg_text': pinned.text,
+          'pinned_msg_time': pinned.time,
+          'pinned_msg_is_preview': pinned.isPreview ? 1 : 0,
+        });
+      }
+      return changes;
+    });
+    if (changed || emittedMessage != null) _bump();
   }
 
   ({int? id, String? text, int? time, bool isPreview})? _extractPinnedMessage(
@@ -1116,27 +1234,150 @@ class ChatsModule {
     _bump();
   }
 
-  Future<void> _handleNotifMark(Packet packet) async {
+  Future<void> _handleNotifMark(Api api, Packet packet) async {
     final payload = packet.payload;
-    if (payload is! Map) return;
+    if (payload is! Map || payload['setAsUnread'] == true) return;
     final chatId = payload['chatId'];
-    if (chatId is! int) return;
     final userId = payload['userId'];
-    if (userId is! int) return;
     final mark = payload['mark'];
-    if (mark is! int) return;
-    if (payload['setAsUnread'] == true) return;
+    if (chatId is! int || userId is! int || mark is! int) return;
 
     final accountId = await TokenStorage.getActiveAccountId();
     if (accountId == null) return;
+    if (userId != accountId) {
+      await _updateChat(
+        accountId,
+        chatId,
+        (chat) => _withReadMark(chat, userId, mark),
+      );
+      return;
+    }
+
+    final unread = payload['unread'] ?? payload['newMessages'];
+    if (unread is int) {
+      await _applyRemoteRead(accountId, chatId, mark, unread: unread);
+      return;
+    }
 
     final rows = await AppDatabase.loadChat(accountId, chatId);
     if (rows.isEmpty) return;
-    final cached = CachedChat.fromDbRow(rows.first);
-    if (cached.participants[userId] == mark) return;
-    cached.participants[userId] = mark;
-    await AppDatabase.saveChats([cached.toDbRow()]);
-    _bump();
+    final chat = CachedChat.fromDbRow(rows.single);
+    final priorMark = chat.participants[accountId] ?? 0;
+    if (mark < priorMark) return;
+    final lastTime = chat.lastMsgTime;
+    if (lastTime != null && mark >= lastTime) {
+      await _applyRemoteRead(
+        accountId,
+        chatId,
+        mark,
+        unread: 0,
+        throughLastMessage: true,
+      );
+      return;
+    }
+
+    final read = await AppDatabase.countIncomingMessagesRead(
+      accountId,
+      chatId,
+      after: priorMark,
+      through: mark,
+    );
+    await _applyRemoteRead(
+      accountId,
+      chatId,
+      mark,
+      readSince: (priorMark, read),
+    );
+    unawaited(_refreshRemoteUnread(api, accountId, chatId, mark));
+  }
+
+  Future<void> _handleChatReadSnapshot(dynamic payload) async {
+    if (payload is! Map || payload['chat'] is! Map) return;
+    final accountId = await TokenStorage.getActiveAccountId();
+    if (accountId != null) await _applyReadSnapshot(payload['chat'], accountId);
+  }
+
+  Future<void> _applyReadSnapshot(
+    Map info,
+    int accountId, {
+    int? minimumMark,
+  }) async {
+    final chatId = info['id'];
+    final unread = info['newMessages'];
+    if (chatId is! int || unread is! int) return;
+    final mark = parseParticipants(info['participants'])[accountId];
+    if (mark == null || (minimumMark != null && mark < minimumMark)) return;
+    final lastMessage = info['lastMessage'];
+    final latestTime =
+        (lastMessage is Map ? lastMessage['time'] : null) ??
+        info['lastEventTime'];
+    await _applyRemoteRead(
+      accountId,
+      chatId,
+      mark,
+      unread: unread,
+      snapshotTime: int.tryParse(latestTime?.toString() ?? ''),
+    );
+  }
+
+  Future<void> _applyRemoteRead(
+    int accountId,
+    int chatId,
+    int mark, {
+    int? unread,
+    bool throughLastMessage = false,
+    int? snapshotTime,
+    (int, int)? readSince,
+  }) async {
+    CachedChat? updated;
+    final changed = await _updateChat(accountId, chatId, (chat) {
+      final lastTime = chat.lastMsgTime ?? 0;
+      if ((throughLastMessage && lastTime > mark) ||
+          (snapshotTime != null && lastTime > snapshotTime)) {
+        return null;
+      }
+      final currentMark = chat.participants[accountId] ?? 0;
+      final localUnread = readSince?.$1 == currentMark
+          ? chat.unreadCount - readSince!.$2
+          : null;
+      return updated = _withReadMark(
+        chat,
+        accountId,
+        mark,
+        unread: unread ?? localUnread,
+      );
+    });
+    if (changed && updated != null) {
+      _messageEventsController.add(
+        MessageReadEvent(chatId, accountId, mark, updated!.unreadCount),
+      );
+    }
+  }
+
+  Future<void> _refreshRemoteUnread(
+    Api api,
+    int accountId,
+    int chatId,
+    int mark,
+  ) async {
+    try {
+      final response = await api.sendRequest(Opcode.chatInfo, {
+        'chatIds': [chatId],
+      }, silent: true);
+      final payload = response.payload;
+      if (!response.isOk || payload is! Map) return;
+      final list = payload['chats'];
+      if (list is! List) return;
+      final info = list
+          .whereType<Map>()
+          .where((chat) => chat['id'] == chatId)
+          .firstOrNull;
+      if (info != null) {
+        await _applyReadSnapshot(info, accountId, minimumMark: mark);
+      }
+    } catch (e) {
+      logger.w('Не удалось обновить непрочитанные сообщения чата: $e');
+    }
   }
 
   final Set<int> _pendingContactUpdates = {};
@@ -1398,8 +1639,14 @@ class ChatsModule {
         accountId,
         includeHidden: includeHidden,
       );
-      final chats = rows.map(CachedChat.fromDbRow).toList();
-      return chats;
+      final list = rows
+          .map(CachedChat.fromDbRow)
+          .map(_withPendingPhoto)
+          .toList();
+      if (_pendingPhotos.isNotEmpty) {
+        list.sort((a, b) => b.lastEventTime.compareTo(a.lastEventTime));
+      }
+      return list;
     } catch (e) {
       logger.e("Ошибка при получении чатов: $e");
       return [];

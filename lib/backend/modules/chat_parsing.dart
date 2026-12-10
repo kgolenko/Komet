@@ -1,4 +1,5 @@
 import '../../core/utils/logger.dart';
+import '../../models/chat_preview_media.dart';
 import 'chat_preview.dart';
 import 'chats.dart';
 
@@ -39,8 +40,8 @@ CachedChat? parseChatRow(
       contactsMap,
       existing,
     );
-    final lastMessage = _resolveLastMessage(chat['lastMessage']);
     final previous = existing[id];
+    final lastMessage = _resolveLastMessage(chat['lastMessage'], previous);
     final sameLastMessage =
         previous != null &&
         lastMessage.id != null &&
@@ -69,7 +70,10 @@ CachedChat? parseChatRow(
           (sameLastMessage ? previous.lastMsgSenderId : null),
       lastMsgStatus: sameLastMessage ? previous.lastMsgStatus : null,
       unreadCount: (chat['newMessages'] as int?) ?? 0,
-      lastEventTime: (chat['lastEventTime'] as int?) ?? 0,
+      lastEventTime:
+          (chat['lastEventTime'] as int?) ??
+          (sameLastMessage ? previous.lastEventTime : lastMessage.time) ??
+          0,
       cachedAt: cachedAt,
       favIndex: muteFav.favIndex,
       dontDisturbUntil: muteFav.dontDisturbUntil,
@@ -142,7 +146,7 @@ CachedChat? parseChatRow(
   String? preview,
   int? senderId,
 })
-_resolveLastMessage(dynamic lastMsg) {
+_resolveLastMessage(dynamic lastMsg, CachedChat? previous) {
   if (lastMsg is! Map) {
     return (
       id: null,
@@ -153,13 +157,49 @@ _resolveLastMessage(dynamic lastMsg) {
       senderId: null,
     );
   }
+  final id = _asIntOrNull(lastMsg['id']);
+  final sameMessage = id != null && previous?.lastMsgId == id;
+  final time =
+      _asIntOrNull(lastMsg['time']) ??
+      (sameMessage ? previous!.lastMsgTime : null);
+  final senderId = _asIntOrNull(lastMsg['sender']);
+  final media = messagePreviewMedia(lastMsg);
+  final oldMedia = sameMessage ? previous!.lastMsgMedia : null;
+  if (media == null &&
+      oldMedia?.kind == ChatPreviewKind.photo &&
+      lastMsg['status'] != 'REMOVED') {
+    final caption = lastMsg['text']?.toString();
+    if (caption == null) {
+      return (
+        id: id,
+        time: time,
+        senderId: senderId,
+        text: previous!.lastMsgText,
+        elements: previous.lastMsgElements,
+        preview: previous.lastMsgPreview,
+      );
+    }
+    final photo = ChatPreviewMedia(
+      kind: ChatPreviewKind.photo,
+      thumbs: oldMedia!.thumbs,
+      label: caption.isEmpty ? 'Фото' : null,
+    );
+    return (
+      id: id,
+      time: time,
+      senderId: senderId,
+      text: photo.label ?? caption,
+      elements: messagePreviewElements(lastMsg),
+      preview: photo.encode(),
+    );
+  }
   return (
-    id: _asIntOrNull(lastMsg['id']),
-    time: _asIntOrNull(lastMsg['time']),
+    id: id,
+    time: time,
     text: messagePreviewText(lastMsg),
     elements: messagePreviewElements(lastMsg),
-    preview: messagePreviewMedia(lastMsg),
-    senderId: _asIntOrNull(lastMsg['sender']),
+    preview: media,
+    senderId: senderId,
   );
 }
 

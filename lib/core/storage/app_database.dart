@@ -838,23 +838,79 @@ class AppDatabase {
           final accountId = row['account_id'];
           final chatId = row['id'];
           if (accountId is! int || chatId is! int) continue;
-          await txn.delete(
-            'chat_participants',
-            where: 'account_id = ? AND chat_id = ?',
-            whereArgs: [accountId, chatId],
+          await _saveChatParticipants(
+            txn,
+            accountId,
+            chatId,
+            row['participants'],
           );
-          for (final pid in _participantIdsFromRaw(row['participants'])) {
-            await txn.insert('chat_participants', {
-              'account_id': accountId,
-              'chat_id': chatId,
-              'participant_id': pid,
-            }, conflictAlgorithm: ConflictAlgorithm.ignore);
-          }
         }
       });
     } catch (e) {
       logger.e("Ошибка при сохранении чата: $e");
     }
+  }
+
+  static Future<void> _saveChatParticipants(
+    Transaction txn,
+    int accountId,
+    int chatId,
+    Object? participants,
+  ) async {
+    await txn.delete(
+      'chat_participants',
+      where: 'account_id = ? AND chat_id = ?',
+      whereArgs: [accountId, chatId],
+    );
+    for (final pid in _participantIdsFromRaw(participants)) {
+      await txn.insert('chat_participants', {
+        'account_id': accountId,
+        'chat_id': chatId,
+        'participant_id': pid,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  static Future<bool> updateChat(
+    int accountId,
+    int chatId,
+    Map<String, dynamic>? Function(Map<String, dynamic> row) update,
+  ) async {
+    final db = await _instance;
+    const where = 'account_id = ? AND id = ?';
+    final args = [accountId, chatId];
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'chats_cache',
+        where: where,
+        whereArgs: args,
+      );
+      if (rows.isEmpty) return false;
+      final row = rows.single;
+      final changes = update(row);
+      if (changes == null) return false;
+      final changedFields = {
+        for (final entry in changes.entries)
+          if (row[entry.key] != entry.value) entry.key: entry.value,
+      };
+      if (changedFields.isEmpty) return false;
+      await txn.update(
+        'chats_cache',
+        changedFields,
+        where: where,
+        whereArgs: args,
+      );
+      if ((changes['type'] ?? row['type']) == 'DIALOG' &&
+          changedFields.containsKey('participants')) {
+        await _saveChatParticipants(
+          txn,
+          accountId,
+          chatId,
+          changes['participants'],
+        );
+      }
+      return true;
+    });
   }
 
   static Future<void> repairLastMessageSenders(int accountId) async {
@@ -1103,7 +1159,10 @@ class AppDatabase {
     );
   }
 
-  static Future<void> saveMessages(List<Map<String, dynamic>> rows) async {
+  static Future<void> saveMessages(
+    List<Map<String, dynamic>> rows, {
+    bool keepExisting = false,
+  }) async {
     final db = await _instance;
     await db.transaction((txn) async {
       final batch = txn.batch();
@@ -1111,7 +1170,9 @@ class AppDatabase {
         batch.insert(
           'messages',
           row,
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          conflictAlgorithm: keepExisting
+              ? ConflictAlgorithm.ignore
+              : ConflictAlgorithm.replace,
         );
       }
       await batch.commit(noResult: true);
@@ -1155,6 +1216,22 @@ class AppDatabase {
       orderBy: 'time DESC',
       limit: limit,
     );
+  }
+
+  static Future<int> countIncomingMessagesRead(
+    int accountId,
+    int chatId, {
+    required int after,
+    required int through,
+  }) async {
+    final db = await _instance;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS total FROM messages '
+      'WHERE account_id = ? AND chat_id = ? AND deleted = 0 '
+      'AND sender_id != ? AND time > ? AND time <= ?',
+      [accountId, chatId, accountId, after, through],
+    );
+    return rows.single['total'] as int;
   }
 
   static Future<List<Map<String, dynamic>>> loadMessagesBetween(

@@ -614,6 +614,40 @@ class _ReactionAnimojiGlyphState extends State<_ReactionAnimojiGlyph> {
   }
 }
 
+class _ReplyQuoteResolver extends StatefulWidget {
+  const _ReplyQuoteResolver({required this.message, required this.builder});
+
+  final CachedMessage message;
+  final Widget Function(ReplyInfo) builder;
+
+  @override
+  State<_ReplyQuoteResolver> createState() => _ReplyQuoteResolverState();
+}
+
+class _ReplyQuoteResolverState extends State<_ReplyQuoteResolver> {
+  late Future<ReplyInfo?> _reply = messagesModule.resolveReply(widget.message);
+
+  @override
+  void didUpdateWidget(covariant _ReplyQuoteResolver oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.message.payload, widget.message.payload) ||
+        oldWidget.message.accountId != widget.message.accountId ||
+        oldWidget.message.chatId != widget.message.chatId) {
+      _reply = messagesModule.resolveReply(widget.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<ReplyInfo?>(
+    future: _reply,
+    builder: (context, snapshot) => widget.builder(
+      snapshot.connectionState == ConnectionState.done
+          ? (snapshot.data ?? widget.message.replyInfo!)
+          : widget.message.replyInfo!,
+    ),
+  );
+}
+
 class MessageBubble extends StatelessWidget {
   static final Color _reactionChipBg = Colors.black.withValues(alpha: 0.18);
   static const BorderRadius _reactionChipRadius = BorderRadius.all(
@@ -639,7 +673,7 @@ class MessageBubble extends StatelessWidget {
   final ValueListenable<ReactionAnimationEvent?>? reactionAnimation;
   final ReactionAnimojiResolver? reactionAnimojiResolver;
   final ValueListenable<List<double>>? uploadProgress;
-  final void Function(String messageId)? onReplyTap;
+  final ValueChanged<ReplyInfo>? onReplyTap;
   final void Function(int senderId)? onAvatarTap;
   final ForwardedSourceTap? onForwardedSourceTap;
   final void Function(StickerAttachment sticker)? onStickerTap;
@@ -1126,7 +1160,7 @@ class MessageBubble extends StatelessWidget {
                 if (reply != null) ...[
                   _CapIntrinsicWidth(
                     cap: maxBubbleWidth * _replyWidthShare,
-                    child: _buildReplyQuote(context, cs, textColor, reply),
+                    child: _buildReplyQuote(cs, textColor, reply),
                   ),
                   const SizedBox(height: 4),
                 ],
@@ -1150,7 +1184,7 @@ class MessageBubble extends StatelessWidget {
                       right: padding == EdgeInsets.zero ? 8 : 0,
                       bottom: 4,
                     ),
-                    child: _buildReplyQuote(context, cs, textColor, reply),
+                    child: _buildReplyQuote(cs, textColor, reply),
                   ),
                 ),
             ],
@@ -1929,12 +1963,17 @@ class MessageBubble extends StatelessWidget {
         : Text(text, style: style),
   );
 
-  Widget _buildReplyQuote(
-    BuildContext context,
-    ColorScheme cs,
-    Color textColor,
-    ReplyInfo reply,
-  ) {
+  Widget _buildReplyQuote(ColorScheme cs, Color textColor, ReplyInfo reply) {
+    if (!reply.needsResolution) {
+      return _renderReplyQuote(cs, textColor, reply);
+    }
+    return _ReplyQuoteResolver(
+      message: message,
+      builder: (resolved) => _renderReplyQuote(cs, textColor, resolved),
+    );
+  }
+
+  Widget _renderReplyQuote(ColorScheme cs, Color textColor, ReplyInfo reply) {
     final accent = _senderColor(reply.senderId);
     final name = reply.senderId == myId
         ? 'Вы'
@@ -1942,7 +1981,7 @@ class MessageBubble extends StatelessWidget {
     final rawPreview = reply.previewText();
     final quotedId = reply.messageId;
 
-    if (reply.missing) {
+    if (reply.deleted) {
       return Container(
         padding: const EdgeInsets.fromLTRB(8, 3, 8, 3),
         decoration: BoxDecoration(
@@ -1951,7 +1990,7 @@ class MessageBubble extends StatelessWidget {
           border: Border(left: BorderSide(color: accent, width: 3)),
         ),
         child: Text(
-          'сообщение удалено',
+          'Сообщение удалено',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -1987,7 +2026,7 @@ class MessageBubble extends StatelessWidget {
           if (rawPreview.isNotEmpty)
             DecryptedContent(
               accountId: message.accountId,
-              chatId: message.chatId,
+              chatId: reply.chatId ?? message.chatId,
               messageId: quotedId ?? '',
               cipherText: quotedId == null ? '' : rawPreview,
               builder: (decryption) => Text(
@@ -2012,12 +2051,11 @@ class MessageBubble extends StatelessWidget {
       ),
     );
 
-    final mid = reply.messageId;
     final cb = onReplyTap;
-    if (mid != null && mid != '0' && cb != null) {
+    if (quotedId != null && quotedId != '0' && cb != null) {
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => cb(mid),
+        onTap: () => cb(reply),
         child: quote,
       );
     }
