@@ -430,13 +430,21 @@ class _ChatScreenState extends State<ChatScreen>
   final ValueNotifier<ReactionAnimationEvent?> _reactionAnimation =
       ValueNotifier(null);
   int _reactionAnimationToken = 0;
-  ChatReactionSettings? _chatReactionSettings;
+  ChatReactionSettings _chatReactionSettings =
+      ChatReactionSettings.unrestricted;
+  int _chatDetailsRequest = 0;
   final ValueNotifier<int> _scheduledCount = ValueNotifier(0);
 
-  bool get _usesChatReactionSettings =>
-      const {'CHAT', 'GROUP', 'CHANNEL'}.contains(chat?.type ?? widget.chatType);
+  bool get _usesChatReactionSettings => const {
+    'CHAT',
+    'GROUP',
+    'CHANNEL',
+  }.contains(chat?.type ?? widget.chatType);
 
-  ChatReactionSettings? _reactionSettingsFor(CachedMessage message) {
+  ChatReactionSettings _reactionSettingsFor(CachedMessage message) {
+    if (message.isControl || message.id.startsWith('temp_')) {
+      return ChatReactionSettings.disabled;
+    }
     if (_commentsMode && message.id != widget.commentPostId) {
       return ChatReactionSettings.unrestricted;
     }
@@ -477,7 +485,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _reactToMessage(CachedMessage message, String emoji) {
-    if (!mounted || _reactionSettingsFor(message)?.allows(emoji) != true) {
+    if (!mounted || !_reactionSettingsFor(message).allows(emoji)) {
       return;
     }
     final notifier = _reactionNotifierFor(message);
@@ -792,6 +800,8 @@ class _ChatScreenState extends State<ChatScreen>
     _previewChat = widget.channelSubscribed == false;
     _chatController.chatId = widget.chatId;
     _chatController.isMounted = () => mounted;
+    final post = widget.postMessage;
+    if (_commentsMode && post != null) _messages = [post];
     ChatScreen._open.add(this);
     if (supportsDesktopAttachments) {
       setDesktopFileDropHandler(ChatScreen._handleDesktopFileDrop);
@@ -965,24 +975,35 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _loadChatDetails() async {
     if (!_usesChatReactionSettings) return;
     final session = api.sessionEpoch;
+    final request = ++_chatDetailsRequest;
+    bool isCurrent() =>
+        mounted &&
+        api.sessionEpoch == session &&
+        _chatDetailsRequest == request;
+
+    var settings = ChatReactionSettings.unrestricted;
     try {
       final info = await chats.getChatInfo(api, widget.chatId);
-      if (!mounted || api.sessionEpoch != session || info == null) return;
-      if ((chat?.type ?? widget.chatType) == 'CHANNEL') {
-        final link = info['link'];
-        if (link is String && link.isNotEmpty) _channelLink = link;
+      if (!isCurrent()) return;
+      final link = info?['link'];
+      if ((chat?.type ?? widget.chatType) == 'CHANNEL' &&
+          link is String &&
+          link.isNotEmpty) {
+        _channelLink = link;
       }
-      final settings = await messagesModule.resolveChatReactionSettings(
+      settings = await messagesModule.resolveChatReactionSettings(
         widget.chatId,
-        info['reactions'],
+        info?['reactions'],
       );
-      if (mounted && api.sessionEpoch == session) {
-        setState(() => _chatReactionSettings = settings);
+      if (settings.isActive &&
+          settings.includedReactionIds == null &&
+          !AnimojiModule.fallbackReactions.any(settings.allows)) {
+        await EmojiKeywordIndex.instance.ensureLoaded();
       }
-    } catch (_) {
-      if (mounted && api.sessionEpoch == session) {
-        setState(() => _chatReactionSettings = null);
-      }
+    } catch (_) {}
+    if (isCurrent() && settings != _chatReactionSettings) {
+      _chatReactionSettings = settings;
+      _messagesRev.value++;
     }
   }
 
@@ -1065,7 +1086,7 @@ class _ChatScreenState extends State<ChatScreen>
       });
       _mergePendingMedia();
       _syncReactionNotifiersFromMessages();
-      _requestCommentCounts();
+      unawaited(_requestCommentCounts());
       _revealOrHoldInitial();
       return;
     }
@@ -1086,7 +1107,7 @@ class _ChatScreenState extends State<ChatScreen>
         _messagesRev.value++;
       });
       _mergePendingMedia();
-      _requestCommentCounts();
+      unawaited(_requestCommentCounts());
       _revealOrHoldInitial();
     }
   }
@@ -2103,7 +2124,7 @@ class _ChatScreenState extends State<ChatScreen>
     bool markLoaded = false,
   }) {
     final changed = _chatController.mergeLatest(decodedDesc);
-    _requestCommentCounts();
+    unawaited(_requestCommentCounts());
 
     if (!changed && !markLoaded) return;
 
@@ -2121,7 +2142,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
-  void _requestCommentCounts() {
+  Future<void> _requestCommentCounts() async {
     if (_commentsMode) return;
     if ((chat?.type ?? widget.chatType) != 'CHANNEL') return;
     final pending = <String>[];
@@ -2132,13 +2153,15 @@ class _ChatScreenState extends State<ChatScreen>
       pending.add(m.id);
     }
     if (pending.isEmpty) return;
-    unawaited(
-      commentsModule.fetchInfo(
+    try {
+      await commentsModule.fetchInfo(
         accountId: _myId,
         chatId: widget.chatId,
         postIds: pending,
-      ),
-    );
+      );
+    } catch (_) {
+      _commentCountsRequested.removeAll(pending);
+    }
   }
 
   void _onCommentsInfo(Map<String, CommentsInfo> info) {
@@ -2182,7 +2205,7 @@ class _ChatScreenState extends State<ChatScreen>
   void _refreshCommentCount(String postId) {
     if (!mounted) return;
     _commentCountsRequested.remove(postId);
-    _requestCommentCounts();
+    unawaited(_requestCommentCounts());
   }
 
   CachedMessage _stripInlineKeyboard(CachedMessage post) {
@@ -2197,17 +2220,32 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _loadCommentsHistory() async {
     final post = widget.postMessage;
-    final loaded = await commentsModule.fetchHistory(
-      _myId,
-      widget.chatId,
-      widget.commentPostId!,
-      fromTime: post?.time ?? DateTime.now().millisecondsSinceEpoch,
-      forward: 30,
-      backward: 0,
-    );
+    final List<CachedMessage> loaded;
+    try {
+      loaded = await commentsModule.fetchHistory(
+        _myId,
+        widget.chatId,
+        widget.commentPostId!,
+        fromTime: post?.time ?? DateTime.now().millisecondsSinceEpoch,
+        forward: 30,
+        backward: 0,
+      );
+    } catch (_) {
+      if (mounted && _isLoading) {
+        setState(() {
+          _commentsHasMore = false;
+          _isLoading = false;
+          _onLoadingFinished();
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     final comments = [...loaded]..sort((a, b) => a.time.compareTo(b.time));
-    _messages = post != null ? [post, ...comments] : comments;
+    final currentPost = _messages
+        .where((message) => message.id == widget.commentPostId)
+        .firstOrNull;
+    _messages = [?(currentPost ?? post), ...comments];
     _commentsHasMore = comments.isNotEmpty;
     _syncReactionNotifiersFromMessages();
     unawaited(_resolveCommentNames(comments));
@@ -6245,13 +6283,10 @@ class _ChatScreenState extends State<ChatScreen>
                               final reactionSettings = _reactionSettingsFor(
                                 message,
                               );
-                              final onReact =
-                                  message.isControl ||
-                                      message.id.startsWith('temp_') ||
-                                      reactionSettings?.isActive != true
-                                  ? null
-                                  : (String emoji) =>
-                                        _reactToMessage(message, emoji);
+                              final onReact = reactionSettings.isActive
+                                  ? (String emoji) =>
+                                        _reactToMessage(message, emoji)
+                                  : null;
                               final bubble = MessageBubble(
                                 message: message,
                                 isMe: isMe,
@@ -7971,7 +8006,7 @@ class _SelectableMessageRow extends StatefulWidget {
   final Future<List<({int id, String title})>> Function()? loadReportReasons;
   final Future<bool> Function(int reasonId)? onReport;
   final void Function(String emoji)? onReact;
-  final ChatReactionSettings? reactionSettings;
+  final ChatReactionSettings reactionSettings;
   final ValueListenable<Map<String, dynamic>?>? reactions;
 
   const _SelectableMessageRow({
@@ -8001,7 +8036,7 @@ class _SelectableMessageRow extends StatefulWidget {
     this.loadReportReasons,
     this.onReport,
     this.onReact,
-    this.reactionSettings,
+    required this.reactionSettings,
     this.reactions,
   });
 
@@ -8058,6 +8093,9 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     final onReact = widget.onReact;
     final selectedReaction = widget.reactions?.value?['yourReaction']
         ?.toString();
+    final available = onReact == null
+        ? const <ReactionEmoji>[]
+        : _reactionEmojis(settings);
     showMessageActions(
       context: ctx,
       snapshot: snapshot,
@@ -8086,25 +8124,23 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       isPinned: _isPinnedNow(),
       onReact: onReact,
       selectedReaction: selectedReaction,
-      quickReactions: onReact == null || settings == null
-          ? const []
-          : _quickReactionEmojis(settings, selectedReaction),
-      loadReactionEmojis: settings == null
+      quickReactions: _quickReactionEmojis(available, selectedReaction),
+      reactionEmojis: available,
+      loadReactionEmojis: onReact == null
           ? null
           : () async {
               await animojiModule.ensureLoaded();
-              return _reactionEmojis(settings).toList();
+              return _reactionEmojis(settings);
             },
       onDispose: controller.dispose,
     );
   }
 
   List<ReactionEmoji> _quickReactionEmojis(
-    ChatReactionSettings settings,
+    List<ReactionEmoji> available,
     String? selected,
   ) {
     const limit = 6;
-    final available = _reactionEmojis(settings).toList();
     if (available.length <= limit) return available;
     final quick = available.sublist(0, limit);
     if (selected == null) return quick;
@@ -8116,20 +8152,12 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     return quick;
   }
 
-  Iterable<ReactionEmoji> _reactionEmojis(ChatReactionSettings settings) {
-    final list = animojiModule.animojis;
-    return list.isEmpty
-        ? AnimojiModule.fallbackReactions
-              .where(settings.allows)
-              .map((e) => ReactionEmoji(emoji: e))
-        : list.where((a) => settings.allows(a.emoji)).map(_toReactionEmoji);
-  }
-
-  ReactionEmoji _toReactionEmoji(Animoji a) => ReactionEmoji(
-    emoji: a.emoji,
-    animationUrl: a.lottieUrl,
-    staticUrl: a.iconUrl,
-  );
+  List<ReactionEmoji> _reactionEmojis(ChatReactionSettings settings) =>
+      ReactionEmoji.available(
+        animojis: animojiModule.animojis,
+        fallback: AnimojiModule.fallbackReactions,
+        settings: settings,
+      );
 
   void _onSecondaryTapDown(TapDownDetails details) {
     _openTimer?.cancel();
@@ -8150,7 +8178,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     }
     final react = widget.onReact;
     if (react != null &&
-        widget.reactionSettings?.allows('❤️') == true &&
+        widget.reactionSettings.allows('❤️') &&
         (_openTimer?.isActive ?? false)) {
       _openTimer?.cancel();
       _openTimer = null;

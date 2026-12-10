@@ -149,6 +149,7 @@ class LottieHoldScope extends InheritedWidget {
 class LottiePlayer extends StatefulWidget {
   final String lottieUrl;
   final String? fallbackUrl;
+  final Widget? fallback;
   final double? size;
   final int? memCacheWidth;
   final bool shimmer;
@@ -161,6 +162,7 @@ class LottiePlayer extends StatefulWidget {
     super.key,
     required this.lottieUrl,
     this.fallbackUrl,
+    this.fallback,
     this.size,
     this.memCacheWidth,
     this.shimmer = true,
@@ -578,16 +580,22 @@ class _LottiePlayerState extends State<LottiePlayer>
           _scheduleFallbackCompletion(composition.duration);
         }
       },
+      frameBuilder: widget.fallback == null
+          ? null
+          : (_, child, composition) =>
+                composition == null ? _staticFallback(box ?? 96.0) : child,
       errorBuilder: (context, _, _) => _staticFallback(box ?? 96.0),
     );
   }
 
   Widget _staticFallback(double box, {bool waiting = true}) {
+    Widget placeholder(bool shimmer) => widget.fallback == null && shimmer
+        ? LottieShimmer(size: box)
+        : SizedBox(width: box, height: box, child: widget.fallback);
+
     final url = widget.fallbackUrl ?? '';
     if (url.isEmpty) {
-      return widget.shimmer && waiting
-          ? LottieShimmer(size: box)
-          : SizedBox(width: box, height: box);
+      return placeholder(widget.shimmer && waiting);
     }
     return CachedNetworkImage(
       imageUrl: url,
@@ -598,10 +606,8 @@ class _LottiePlayerState extends State<LottiePlayer>
           widget.memCacheWidth ??
           (box * MediaQuery.devicePixelRatioOf(context)).round().clamp(96, 512),
       fadeInDuration: const Duration(milliseconds: 120),
-      placeholder: (_, _) => waiting && widget.shimmer
-          ? LottieShimmer(size: box)
-          : SizedBox(width: box, height: box),
-      errorWidget: (_, _, _) => SizedBox(width: box, height: box),
+      placeholder: (_, _) => placeholder(waiting && widget.shimmer),
+      errorWidget: (_, _, _) => placeholder(false),
     );
   }
 }
@@ -609,6 +615,7 @@ class _LottiePlayerState extends State<LottiePlayer>
 class LottieImage extends StatelessWidget {
   final String? url;
   final String? lottieUrl;
+  final Widget? fallback;
   final double? size;
   final int? memCacheWidth;
   final bool shimmer;
@@ -621,6 +628,7 @@ class LottieImage extends StatelessWidget {
     super.key,
     this.url,
     this.lottieUrl,
+    this.fallback,
     this.size,
     this.memCacheWidth,
     this.shimmer = true,
@@ -636,6 +644,7 @@ class LottieImage extends StatelessWidget {
       return LottiePlayer(
         lottieUrl: lottieUrl!,
         fallbackUrl: url,
+        fallback: fallback,
         size: size,
         memCacheWidth: memCacheWidth,
         shimmer: shimmer,
@@ -649,8 +658,12 @@ class LottieImage extends StatelessWidget {
   }
 
   Widget _static(BuildContext context) {
+    Widget placeholder(bool shimmer) => fallback == null && shimmer
+        ? LottieShimmer(size: size)
+        : SizedBox(width: size, height: size, child: fallback);
+
     final src = url ?? '';
-    if (src.isEmpty) return SizedBox(width: size, height: size);
+    if (src.isEmpty) return placeholder(false);
     return CachedNetworkImage(
       imageUrl: src,
       width: size,
@@ -662,10 +675,8 @@ class LottieImage extends StatelessWidget {
               .round()
               .clamp(96, 512)),
       fadeInDuration: const Duration(milliseconds: 120),
-      placeholder: (_, _) => shimmer
-          ? LottieShimmer(size: size)
-          : SizedBox(width: size, height: size),
-      errorWidget: (_, _, _) => SizedBox(width: size, height: size),
+      placeholder: (_, _) => placeholder(shimmer),
+      errorWidget: (_, _, _) => placeholder(false),
     );
   }
 }

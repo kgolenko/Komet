@@ -3,7 +3,7 @@ import '../core/utils/emoji_keyword_index.dart';
 class ChatReactionSettings {
   final bool isActive;
   final bool _included;
-  final Set<String> _reactionIds;
+  final Map<String, String> _reactionIds;
 
   const ChatReactionSettings._(
     this.isActive,
@@ -12,19 +12,29 @@ class ChatReactionSettings {
   );
 
   static const unrestricted = ChatReactionSettings._(true, false, {});
+  static const disabled = ChatReactionSettings._(false, false, {});
+
+  Iterable<String>? get includedReactionIds =>
+      _included ? _reactionIds.values : null;
 
   static ChatReactionSettings? fromMap(Map<dynamic, dynamic> map) {
     final isActive = map['isActive'];
-    if (isActive is! bool) return null;
-    final reactionIds = map['reactionIds'];
-    return ChatReactionSettings._(isActive, map['included'] == true, {
-      if (reactionIds is List)
-        for (final emoji in reactionIds.whereType<String>())
-          EmojiKeywordIndex.normalize(emoji),
-    });
+    if (isActive == false) return disabled;
+    final included = map['included'];
+    final ids = map['reactionIds'];
+    if (isActive != true || included is! bool || ids is! List) return null;
+
+    final reactionIds = <String, String>{};
+    for (final emoji in ids) {
+      if (emoji is! String) return null;
+      final normalized = EmojiKeywordIndex.normalize(emoji);
+      if (normalized.trim().isEmpty) return null;
+      reactionIds[normalized] = emoji;
+    }
+    return ChatReactionSettings._(true, included, reactionIds);
   }
 
   bool allows(String emoji) =>
       isActive &&
-      _reactionIds.contains(EmojiKeywordIndex.normalize(emoji)) == _included;
+      _reactionIds.containsKey(EmojiKeywordIndex.normalize(emoji)) == _included;
 }

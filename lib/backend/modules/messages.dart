@@ -1328,34 +1328,37 @@ class MessagesModule {
     return _api.sendRequestOk(Opcode.msgDelete, payload);
   }
 
-  Future<ChatReactionSettings?> resolveChatReactionSettings(
+  Future<ChatReactionSettings> resolveChatReactionSettings(
     int chatId,
     Object? summary,
   ) async {
     if (summary is Map &&
-        (summary['isActive'] == false ||
-            summary['chatId'] != null ||
-            summary['updateTime'] == 0)) {
-      return ChatReactionSettings.fromMap(summary);
+        (summary['chatId'] == null || summary['chatId'] == chatId)) {
+      final settings = ChatReactionSettings.fromMap(summary);
+      if (settings != null) return settings;
     }
 
-    final response = await _api.sendRequestMap(
-      Opcode.reactionsSettingsGetByChatId,
-      {
-        'chatIds': [chatId],
-      },
-    );
-    final settings = response?['chatReactionsSettings'];
-    if (settings is! List) return null;
-    if (settings.isEmpty && summary == null) {
-      return ChatReactionSettings.unrestricted;
-    }
-    for (final entry in settings.whereType<Map>()) {
-      if (entry['chatId'] == chatId) {
-        return ChatReactionSettings.fromMap(entry);
+    try {
+      final response = await _api.sendRequest(
+        Opcode.reactionsSettingsGetByChatId,
+        {
+          'chatIds': [chatId],
+        },
+        silent: true,
+      );
+      final payload = response.payload;
+      final entries = response.isOk && payload is Map
+          ? payload['chatReactionsSettings']
+          : null;
+      if (entries is List) {
+        for (final entry in entries.whereType<Map>()) {
+          if (entry['chatId'] != chatId) continue;
+          final settings = ChatReactionSettings.fromMap(entry);
+          if (settings != null) return settings;
+        }
       }
-    }
-    return null;
+    } catch (_) {}
+    return ChatReactionSettings.unrestricted;
   }
 
   Future<({bool ok, Map<String, dynamic>? info})> setReaction(

@@ -11,6 +11,8 @@ import '../../core/utils/emoji_keyword_index.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/haptics.dart';
 import '../../l10n/app_localizations.dart';
+import '../../models/animoji.dart';
+import '../../models/chat_reaction_settings.dart';
 import 'custom_notification.dart';
 import 'desktop_shortcuts.dart';
 import 'komet_avatar.dart';
@@ -24,6 +26,39 @@ class ReactionEmoji {
   final String? staticUrl;
 
   const ReactionEmoji({required this.emoji, this.animationUrl, this.staticUrl});
+
+  static List<ReactionEmoji> available({
+    required List<Animoji> animojis,
+    required Iterable<String> fallback,
+    required ChatReactionSettings settings,
+  }) {
+    if (!settings.isActive) return const [];
+    final choices = <String, ReactionEmoji>{
+      for (final a in animojis)
+        if (settings.allows(a.emoji))
+          EmojiKeywordIndex.normalize(a.emoji): ReactionEmoji(
+            emoji: a.emoji,
+            animationUrl: a.lottieUrl,
+            staticUrl: a.iconUrl,
+          ),
+    };
+    final included = settings.includedReactionIds;
+    if (included != null || choices.isEmpty) {
+      for (final emoji in included ?? fallback.where(settings.allows)) {
+        choices.putIfAbsent(
+          EmojiKeywordIndex.normalize(emoji),
+          () => ReactionEmoji(emoji: emoji),
+        );
+      }
+    }
+    if (choices.isEmpty && included == null) {
+      return [
+        for (final emoji in EmojiKeywordIndex.instance.all)
+          if (settings.allows(emoji)) ReactionEmoji(emoji: emoji),
+      ];
+    }
+    return choices.values.toList();
+  }
 }
 
 class MessageReader {
@@ -132,6 +167,7 @@ void showMessageActions({
     ReactionEmoji(emoji: '😭'),
     ReactionEmoji(emoji: '😍'),
   ],
+  List<ReactionEmoji>? reactionEmojis,
   Future<List<ReactionEmoji>> Function()? loadReactionEmojis,
   MessageActionsInteraction interaction =
       MessageActionsInteraction.dragAndRelease,
@@ -172,6 +208,7 @@ void showMessageActions({
         onReact: onReact,
         selectedReaction: selectedReaction,
         quickReactions: quickReactions,
+        reactionEmojis: reactionEmojis,
         loadReactionEmojis: loadReactionEmojis,
         onDismiss: () {
           if (entry.mounted) entry.remove();
@@ -212,6 +249,7 @@ class _MessageActionsLayer extends StatefulWidget {
   final void Function(String emoji)? onReact;
   final String? selectedReaction;
   final List<ReactionEmoji> quickReactions;
+  final List<ReactionEmoji>? reactionEmojis;
   final Future<List<ReactionEmoji>> Function()? loadReactionEmojis;
 
   const _MessageActionsLayer({
@@ -243,6 +281,7 @@ class _MessageActionsLayer extends StatefulWidget {
     this.onReact,
     this.selectedReaction,
     this.quickReactions = const [],
+    this.reactionEmojis,
     this.loadReactionEmojis,
   });
 
@@ -297,7 +336,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
   void initState() {
     super.initState();
     if (_reactionsEnabled && !_isClick) {
-      EmojiKeywordIndex.instance.ensureLoaded();
+      EmojiKeywordIndex.instance.ensureLoaded().catchError((_) {});
     }
     _animController = AnimationController(
       vsync: this,
@@ -984,6 +1023,7 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
     _pickerCache ??= RepaintBoundary(
       child: _ReactionEmojiPicker(
         onPick: _onReactionPicked,
+        initialEmojis: widget.reactionEmojis,
         loadEmojis: widget.loadReactionEmojis,
       ),
     );
@@ -1616,8 +1656,13 @@ class _Action {
 
 class _ReactionEmojiPicker extends StatefulWidget {
   final ValueChanged<String> onPick;
+  final List<ReactionEmoji>? initialEmojis;
   final Future<List<ReactionEmoji>> Function()? loadEmojis;
-  const _ReactionEmojiPicker({required this.onPick, this.loadEmojis});
+  const _ReactionEmojiPicker({
+    required this.onPick,
+    this.initialEmojis,
+    this.loadEmojis,
+  });
 
   @override
   State<_ReactionEmojiPicker> createState() => _ReactionEmojiPickerState();
@@ -1644,29 +1689,45 @@ class _ReactionEmojiPickerState extends State<_ReactionEmojiPicker> {
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    await EmojiKeywordIndex.instance.ensureLoaded();
-    final loader = widget.loadEmojis;
-    final emojis = loader != null
-        ? await loader()
-        : EmojiKeywordIndex.instance.all
-              .map((e) => ReactionEmoji(emoji: e))
-              .toList();
-    if (!mounted) return;
-    setState(() {
-      _all = emojis;
-      _results = _all;
+    final initial = widget.initialEmojis;
+    if (initial != null) {
+      _all = _results = initial;
       _loaded = true;
-    });
+    }
+    _loadKeywords();
+    final loader = widget.loadEmojis;
+    if (loader != null) _refreshEmojis(loader);
   }
 
-  void _onQueryChanged(String value) {
+  Future<void> _loadKeywords() async {
+    try {
+      await EmojiKeywordIndex.instance.ensureLoaded();
+      if (!mounted) return;
+      if (widget.loadEmojis == null && !_loaded) {
+        _all = EmojiKeywordIndex.instance.all
+            .map((e) => ReactionEmoji(emoji: e))
+            .toList();
+      }
+    } catch (_) {}
+    if (mounted) _onQueryChanged(_query, loaded: widget.loadEmojis == null);
+  }
+
+  Future<void> _refreshEmojis(
+    Future<List<ReactionEmoji>> Function() load,
+  ) async {
+    try {
+      final emojis = await load();
+      if (!mounted) return;
+      _all = emojis;
+    } catch (_) {}
+    if (mounted) _onQueryChanged(_query, loaded: true);
+  }
+
+  void _onQueryChanged(String value, {bool loaded = false}) {
     final q = value.trim();
     setState(() {
       _query = q;
+      _loaded = _loaded || loaded;
       if (q.isEmpty) {
         _results = _all;
       } else {
@@ -1818,21 +1879,14 @@ class _ReactionGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final anim = reaction.animationUrl;
-    final still = reaction.staticUrl;
-    final hasAsset =
-        (anim != null && anim.isNotEmpty) ||
-        (still != null && still.isNotEmpty);
-    if (!hasAsset) {
-      return Center(
-        child: Text(reaction.emoji, style: TextStyle(fontSize: size * 0.9)),
-      );
-    }
     return LottieImage(
-      lottieUrl: anim,
-      url: still,
+      lottieUrl: reaction.animationUrl,
+      url: reaction.staticUrl,
       size: size,
       memCacheWidth: (size * 3).round(),
+      fallback: Center(
+        child: Text(reaction.emoji, style: TextStyle(fontSize: size * 0.9)),
+      ),
     );
   }
 }
