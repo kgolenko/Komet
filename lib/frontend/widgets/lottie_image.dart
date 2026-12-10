@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:lottie/lottie.dart';
 
@@ -46,21 +47,85 @@ class LottieLoadGovernor {
   }
 }
 
-class LottieScrollScope extends InheritedWidget {
-  final ValueListenable<bool> isScrolling;
-
+class LottieScrollScope extends StatefulWidget {
   const LottieScrollScope({
     super.key,
+    required this.isScrolling,
+    required this.child,
+  });
+
+  final ValueListenable<bool> isScrolling;
+  final Widget child;
+
+  @override
+  State<LottieScrollScope> createState() => _LottieScrollScopeState();
+}
+
+class _LottieScrollScopeState extends State<LottieScrollScope> {
+  static const _maxPlaying = 6;
+  final _players = <_LottiePlayerState>{};
+  bool _scheduled = false;
+
+  void schedule() {
+    if (_scheduled || !mounted) return;
+    _scheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted) return;
+      final visible = _players.where((player) => player._visible).toList()
+        ..sort(
+          (a, b) => (a._permitted ? 0 : 1).compareTo(b._permitted ? 0 : 1),
+        );
+      final next = visible.take(_maxPlaying).toSet();
+      final visiblePlayers = visible.toSet();
+      for (final player in _players) {
+        player._setVisibility(
+          visiblePlayers.contains(player),
+          next.contains(player),
+        );
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    schedule();
+    return _LottieGridScope(
+      owner: this,
+      isScrolling: widget.isScrolling,
+      child: NotificationListener<LayoutChangedNotification>(
+        onNotification: (_) {
+          schedule();
+          return false;
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (_) {
+            schedule();
+            return false;
+          },
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _LottieGridScope extends InheritedWidget {
+  const _LottieGridScope({
+    required this.owner,
     required this.isScrolling,
     required super.child,
   });
 
-  static ValueListenable<bool>? of(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<LottieScrollScope>()
-      ?.isScrolling;
+  final _LottieScrollScopeState owner;
+  final ValueListenable<bool> isScrolling;
+
+  static _LottieGridScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_LottieGridScope>();
 
   @override
-  bool updateShouldNotify(LottieScrollScope oldWidget) =>
+  bool updateShouldNotify(_LottieGridScope oldWidget) =>
       !identical(oldWidget.isScrolling, isScrolling);
 }
 
@@ -73,9 +138,8 @@ class LottieHoldScope extends InheritedWidget {
     required super.child,
   });
 
-  static ValueListenable<bool>? of(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<LottieHoldScope>()
-      ?.isHeld;
+  static ValueListenable<bool>? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LottieHoldScope>()?.isHeld;
 
   @override
   bool updateShouldNotify(LottieHoldScope oldWidget) =>
@@ -120,6 +184,14 @@ class _LottiePlayerState extends State<LottiePlayer>
   late final Ticker _ticker;
   late final bool _native;
   RlottieClip? _clip;
+  _LottieScrollScopeState? _grid;
+  ScrollPosition? _viewportPosition;
+  bool _visibilityScheduled = false;
+  bool _permitted = false;
+  bool _inViewport = false;
+  bool _tickerEnabled = true;
+  int _generation = 0;
+  ValueNotifier<bool>? _cancellation;
   ValueListenable<bool>? _scrollState;
   ValueListenable<bool>? _holdState;
   int? _px;
@@ -138,7 +210,17 @@ class _LottiePlayerState extends State<LottiePlayer>
 
   bool get _isScrolling => _scrollState?.value ?? false;
   bool get _isHeld => _holdState?.value ?? false;
+  bool get _tracksVisibility => _grid != null || _viewportPosition != null;
+  bool get _canPlay => _tickerEnabled && (!_tracksVisibility || _permitted);
+  bool get _canShowPoster =>
+      _tickerEnabled &&
+      _grid != null &&
+      _inViewport &&
+      !_permitted &&
+      (widget.fallbackUrl?.isEmpty ?? true);
+  bool get _canPresent => _canPlay || _canShowPoster;
   bool get _canLoad =>
+      _canPresent &&
       !_isScrolling &&
       !_isHeld &&
       (widget.eager || !LottieLoadGovernor.instance.throttled.value);
@@ -147,6 +229,7 @@ class _LottiePlayerState extends State<LottiePlayer>
   void initState() {
     super.initState();
     _native = RlottieEngine.instance.available;
+    if (!_native) Lottie.cache.maximumSize = 64;
     _ticker = createTicker(_onTick);
     LottieLoadGovernor.instance.throttled.addListener(_onGateChanged);
   }
@@ -154,7 +237,31 @@ class _LottiePlayerState extends State<LottiePlayer>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final state = LottieScrollScope.of(context);
+    final scope = _LottieGridScope.of(context);
+    if (!identical(_grid, scope?.owner)) {
+      _grid?._players.remove(this);
+      _grid?.schedule();
+      _grid = scope?.owner;
+      _grid?._players.add(this);
+      _permitted = false;
+      _inViewport = false;
+      _resetRequest();
+    }
+    final position = _grid == null
+        ? Scrollable.maybeOf(context)?.position
+        : null;
+    if (!identical(position, _viewportPosition)) {
+      _viewportPosition?.removeListener(_scheduleViewportCheck);
+      _viewportPosition = position;
+      _viewportPosition?.addListener(_scheduleViewportCheck);
+      _permitted = false;
+      _inViewport = false;
+      _resetRequest();
+    }
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (!_tickerEnabled) _resetRequest();
+    _grid?.schedule();
+    final state = scope?.isScrolling;
     if (!identical(state, _scrollState)) {
       _scrollState?.removeListener(_onGateChanged);
       _scrollState = state;
@@ -171,21 +278,10 @@ class _LottiePlayerState extends State<LottiePlayer>
   @override
   void didUpdateWidget(LottiePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.lottieUrl != widget.lottieUrl) {
-      _ticker.stop();
-      _releaseClip();
-      _deferTimer?.cancel();
-      _deferTimer = null;
-      _started = false;
-      _showedFrames = false;
-      _playheadMs = 0.0;
-      _speed = 1.0;
-      _targetSpeed = _isScrolling ? _slowSpeed : 1.0;
-      _lastElapsedMs = null;
-      if (_frameIndex.value != 0) _frameIndex.value = 0;
-      _completed = false;
-      _fallbackCompletionTimer?.cancel();
-      _fallbackCompletionTimer = null;
+    if (oldWidget.lottieUrl != widget.lottieUrl ||
+        oldWidget.size != widget.size ||
+        (_grid != null && oldWidget.fallbackUrl != widget.fallbackUrl)) {
+      _resetRequest();
     } else if (oldWidget.animate != widget.animate ||
         oldWidget.repeat != widget.repeat) {
       _resetPlayback();
@@ -201,13 +297,83 @@ class _LottiePlayerState extends State<LottiePlayer>
     LottieLoadGovernor.instance.throttled.removeListener(_onGateChanged);
     _scrollState?.removeListener(_onGateChanged);
     _holdState?.removeListener(_onGateChanged);
+    _viewportPosition?.removeListener(_scheduleViewportCheck);
+    _grid?._players.remove(this);
+    _grid?.schedule();
     _ticker.dispose();
     _releaseClip();
     _frameIndex.dispose();
     super.dispose();
   }
 
+  void _scheduleViewportCheck() {
+    if (_visibilityScheduled || _viewportPosition == null) return;
+    _visibilityScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _visibilityScheduled = false;
+      if (mounted && _viewportPosition != null) {
+        final visible = _visible;
+        _setVisibility(visible, visible);
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  bool get _visible {
+    if (!_tickerEnabled || (_grid != null && _isHeld) || !mounted) {
+      return false;
+    }
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    var area = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+    RenderObject child = box;
+    for (var parent = child.parent; parent != null; parent = child.parent) {
+      if (parent is RenderOffstage && parent.offstage ||
+          parent is RenderSliverOffstage && parent.offstage) {
+        return false;
+      }
+      final clip = parent.describeApproximatePaintClip(child);
+      if (clip != null) {
+        area = area.intersect(
+          MatrixUtils.transformRect(parent.getTransformTo(null), clip),
+        );
+        if (area.isEmpty) return false;
+      }
+      child = parent;
+    }
+    final view = View.of(context);
+    return area.overlaps(
+      Offset.zero & (view.physicalSize / view.devicePixelRatio),
+    );
+  }
+
+  void _setVisibility(bool visible, bool permitted) {
+    if (_inViewport == visible && _permitted == permitted) return;
+    setState(() {
+      _inViewport = visible;
+      _permitted = permitted;
+      _resetRequest();
+    });
+  }
+
+  void _resetRequest() {
+    _resetPlayback();
+    _releaseClip();
+    _deferTimer?.cancel();
+    _deferTimer = null;
+    _started = false;
+    _showedFrames = false;
+    _speed = 1;
+    _targetSpeed = _isScrolling ? _slowSpeed : 1;
+  }
+
   void _releaseClip() {
+    _generation++;
+    _cancellation?.value = true;
+    _cancellation = null;
     final clip = _clip;
     if (clip != null) {
       clip.ready.removeListener(_onReady);
@@ -257,6 +423,7 @@ class _LottiePlayerState extends State<LottiePlayer>
 
   void _onGateChanged() {
     if (!mounted) return;
+    _grid?.schedule();
     _targetSpeed = _isScrolling ? _slowSpeed : 1.0;
     final clip = _clip;
     if (clip != null) {
@@ -274,9 +441,9 @@ class _LottiePlayerState extends State<LottiePlayer>
   }
 
   void _maybeStartTicker(RlottieClip clip) {
-    if (!widget.animate || _completed) return;
+    if (!_canPlay || !widget.animate || _completed) return;
     if (clip.frameCount <= 1) {
-      if (!widget.repeat) _completePlayback();
+      if (!widget.repeat && clip.ready.value > 0) _completePlayback();
       return;
     }
     final lead = clip.frameCount < _leadFrames ? clip.frameCount : _leadFrames;
@@ -304,8 +471,9 @@ class _LottiePlayerState extends State<LottiePlayer>
     _fallbackCompletionTimer = null;
     final callback = widget.onCompleted;
     if (callback == null) return;
+    final generation = _generation;
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (mounted) callback();
+      if (mounted && generation == _generation) callback();
     });
   }
 
@@ -315,11 +483,14 @@ class _LottiePlayerState extends State<LottiePlayer>
   }
 
   void _ensure(double box) {
-    if (_clip != null) return;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final raw = (box * dpr.clamp(1.0, 2.0)).clamp(96.0, 384.0);
-    _px = (raw / 32).ceil() * 32;
-    if (_started) return;
+    final px = (raw / 32).ceil() * 32;
+    if (px != _px) {
+      _resetRequest();
+      _px = px;
+    }
+    if (_started || !_canPresent) return;
     if (_canLoad) {
       _startLoad();
     } else if (!_isScrolling && !_isHeld) {
@@ -329,42 +500,73 @@ class _LottiePlayerState extends State<LottiePlayer>
 
   void _forceDeferredLoad() {
     _deferTimer = null;
-    if (mounted && !_started && _clip == null && !_isScrolling && !_isHeld) {
+    if (mounted &&
+        _canPresent &&
+        !_started &&
+        _clip == null &&
+        !_isScrolling &&
+        !_isHeld) {
       _startLoad();
     }
   }
 
   void _startLoad() {
     final px = _px;
-    if (_started || px == null) return;
+    if (_started || px == null || !_canPresent || !_native) return;
     _deferTimer?.cancel();
     _deferTimer = null;
     _started = true;
-    RlottieEngine.instance.acquire(widget.lottieUrl, px).then((clip) {
-      if (clip == null) return;
-      if (!mounted) {
-        RlottieEngine.instance.release(clip);
-        return;
-      }
-      clip.ready.addListener(_onReady);
-      setState(() => _clip = clip);
-      _maybeStartTicker(clip);
-    });
+    final generation = _generation;
+    final cancellation = ValueNotifier(false);
+    _cancellation = cancellation;
+    unawaited(
+      RlottieEngine.instance
+          .acquire(
+            widget.lottieUrl,
+            px,
+            cancellation: cancellation,
+            firstFrameOnly: _canShowPoster,
+          )
+          .then((clip) {
+            if (clip == null) return;
+            if (!mounted || generation != _generation || !_canPresent) {
+              RlottieEngine.instance.release(clip);
+              return;
+            }
+            clip.ready.addListener(_onReady);
+            setState(() => _clip = clip);
+            _maybeStartTicker(clip);
+          })
+          .whenComplete(() {
+            if (identical(_cancellation, cancellation)) _cancellation = null;
+            cancellation.dispose();
+          }),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_native) return _nativeFallback();
     final size = widget.size;
-    if (size != null) return _buildNativeFrame(size);
-    return LayoutBuilder(
-      builder: (_, constraints) => _buildNativeFrame(
-        constraints.hasBoundedWidth ? constraints.biggest.shortestSide : 96.0,
-      ),
-    );
+    _scheduleViewportCheck();
+    if (_grid == null) {
+      if (!_canPlay) return _staticFallback(size ?? 96, waiting: false);
+      if (!_native) return _nativeFallback(size);
+    }
+    final child = size == null
+        ? LayoutBuilder(
+            builder: (_, constraints) => _buildFrame(
+              constraints.hasBoundedWidth
+                  ? constraints.biggest.shortestSide
+                  : 96.0,
+            ),
+          )
+        : _buildFrame(size);
+    return _grid == null ? child : SizeChangedLayoutNotifier(child: child);
   }
 
-  Widget _buildNativeFrame(double box) {
+  Widget _buildFrame(double box) {
+    if (!_canPresent) return _staticFallback(box, waiting: false);
+    if (!_native) return _nativeFallback(box, poster: _canShowPoster);
     _ensure(box);
     final clip = _clip;
     if (clip == null ||
@@ -384,25 +586,30 @@ class _LottiePlayerState extends State<LottiePlayer>
     );
   }
 
-  Widget _nativeFallback() {
+  Widget _nativeFallback(double? box, {bool poster = false}) {
+    final generation = _generation;
     return Lottie.network(
       widget.lottieUrl,
-      width: widget.size,
-      height: widget.size,
+      key: ValueKey(widget.lottieUrl),
+      width: box,
+      height: box,
       fit: BoxFit.contain,
       frameRate: FrameRate.max,
-      animate: widget.animate,
+      animate: widget.animate && !poster,
       repeat: widget.repeat,
-      onLoaded: (composition) =>
-          _scheduleFallbackCompletion(composition.duration),
-      errorBuilder: (context, _, _) => _staticFallback(widget.size ?? 96.0),
+      onLoaded: (composition) {
+        if (!poster && mounted && generation == _generation) {
+          _scheduleFallbackCompletion(composition.duration);
+        }
+      },
+      errorBuilder: (context, _, _) => _staticFallback(box ?? 96.0),
     );
   }
 
-  Widget _staticFallback(double box) {
+  Widget _staticFallback(double box, {bool waiting = true}) {
     final url = widget.fallbackUrl ?? '';
     if (url.isEmpty) {
-      return widget.shimmer
+      return widget.shimmer && waiting
           ? LottieShimmer(size: box)
           : SizedBox(width: box, height: box);
     }
@@ -411,9 +618,13 @@ class _LottiePlayerState extends State<LottiePlayer>
       width: box,
       height: box,
       fit: BoxFit.contain,
-      memCacheWidth: widget.memCacheWidth,
+      memCacheWidth:
+          widget.memCacheWidth ??
+          (box * MediaQuery.devicePixelRatioOf(context)).round().clamp(96, 512),
       fadeInDuration: const Duration(milliseconds: 120),
-      placeholder: (_, _) => LottieShimmer(size: box),
+      placeholder: (_, _) => waiting && widget.shimmer
+          ? LottieShimmer(size: box)
+          : SizedBox(width: box, height: box),
       errorWidget: (_, _, _) => SizedBox(width: box, height: box),
     );
   }
@@ -458,10 +669,10 @@ class LottieImage extends StatelessWidget {
         onCompleted: onCompleted,
       );
     }
-    return _static();
+    return _static(context);
   }
 
-  Widget _static() {
+  Widget _static(BuildContext context) {
     final src = url ?? '';
     if (src.isEmpty) return SizedBox(width: size, height: size);
     return CachedNetworkImage(
@@ -469,7 +680,11 @@ class LottieImage extends StatelessWidget {
       width: size,
       height: size,
       fit: BoxFit.contain,
-      memCacheWidth: memCacheWidth,
+      memCacheWidth:
+          memCacheWidth ??
+          (((size ?? 160) * MediaQuery.devicePixelRatioOf(context))
+              .round()
+              .clamp(96, 512)),
       fadeInDuration: const Duration(milliseconds: 120),
       placeholder: (_, _) => shimmer
           ? LottieShimmer(size: size)

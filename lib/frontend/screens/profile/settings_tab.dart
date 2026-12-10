@@ -950,6 +950,7 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                 CachedNetworkImage(
                   imageUrl: _profile!.baseRawUrl!,
                   fit: BoxFit.cover,
+                  memCacheWidth: 512,
                   fadeInDuration: const Duration(milliseconds: 250),
                   errorWidget: (_, _, _) => const SizedBox.shrink(),
                 ),

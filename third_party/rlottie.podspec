@@ -15,6 +15,7 @@ Pod::Spec.new do |s|
   s.source_files = [
     'rlottie/inc/*.h',
     'rlottie_build/apple/config.h',
+    'rlottie_build/lottieloader.cpp',
     'rlottie/src/lottie/*.{cpp,h}',
     'rlottie/src/lottie/zip/*.{cpp,h}',
     'rlottie/src/lottie/rapidjson/**/*.h',
@@ -28,6 +29,7 @@ Pod::Spec.new do |s|
   # rapidjson.h); on Apple clang they must not be compiled — the module build
   # would otherwise hit their `#error "Use this header only with MSVC"`.
   s.exclude_files = [
+    'rlottie/src/lottie/lottieloader.cpp',
     'rlottie/src/vector/pixman/*.S',
     'rlottie/src/lottie/rapidjson/msinttypes/*.h',
   ]

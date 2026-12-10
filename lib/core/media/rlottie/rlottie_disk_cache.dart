@@ -1,6 +1,4 @@
-import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -10,18 +8,51 @@ import '../../utils/logger.dart';
 
 class DiskClip {
   DiskClip({
+    required RandomAccessFile file,
     required this.px,
     required this.frameCount,
     required this.frameRate,
     required this.durationMs,
-    required this.frames,
-  });
+  }) : _file = file;
 
+  final RandomAccessFile _file;
   final int px;
   final int frameCount;
   final double frameRate;
   final int durationMs;
-  final List<Uint8List> frames;
+
+  Future<Uint8List> readFrame(int index) async {
+    final frameBytes = px * px * 4;
+    await _file.setPosition(RlottieDiskCache._headerBytes + index * frameBytes);
+    final frame = await _file.read(frameBytes);
+    if (frame.length != frameBytes) throw const FormatException();
+    return frame;
+  }
+
+  Future<void> close() => _file.close();
+}
+
+class DiskClipWriter {
+  DiskClipWriter(this._file, this._temp, this._destination, this._evict);
+
+  final RandomAccessFile _file;
+  final File _temp;
+  final File _destination;
+  final Future<void> Function() _evict;
+
+  Future<void> writeFrame(Uint8List frame) => _file.writeFrom(frame);
+
+  Future<void> close({required bool complete}) async {
+    try {
+      await _file.close();
+      if (complete) {
+        await _temp.rename(_destination.path);
+        await _evict();
+      }
+    } finally {
+      if (await _temp.exists()) await _temp.delete();
+    }
+  }
 }
 
 class RlottieDiskCache {
@@ -29,158 +60,116 @@ class RlottieDiskCache {
   static final RlottieDiskCache instance = RlottieDiskCache._();
 
   static const _magic = 0x4b524c46;
-  static const _version = 2;
-  static const int _maxBytes = 256 * 1024 * 1024;
+  static const _version = 3;
+  static const _headerBytes = 28;
+  static const _maxBytes = 256 * 1024 * 1024;
 
-  Directory? _dir;
   Future<Directory>? _dirFuture;
+  int _temporaryId = 0;
 
   Future<Directory> _directory() {
     return _dirFuture ??= () async {
       final base = await getApplicationSupportDirectory();
       final dir = Directory('${base.path}/rlottie_frames');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      _dir = dir;
+      await dir.create(recursive: true);
       return dir;
     }();
   }
 
-  String _key(String url, int px) {
-    final digest = sha1.convert(url.codeUnits).toString().substring(0, 20);
-    return '${digest}_$px.krlf';
-  }
-
   Future<File> _file(String url, int px) async {
     final dir = await _directory();
-    return File('${dir.path}/${_key(url, px)}');
+    final digest = sha1.convert(url.codeUnits).toString().substring(0, 20);
+    return File('${dir.path}/${digest}_$px.krlf');
   }
 
-  Future<DiskClip?> load(String url, int px) async {
+  Future<DiskClip?> open(String url, int px) async {
+    RandomAccessFile? handle;
     try {
       final file = await _file(url, px);
       if (!await file.exists()) return null;
-      final bytes = await file.readAsBytes();
-      final clip = await _decode(bytes);
-      if (clip != null) {
-        unawaited(file.setLastModified(DateTime.now()).catchError((_) {}));
+      handle = await file.open();
+      final bytes = await handle.read(_headerBytes);
+      if (bytes.length != _headerBytes) return null;
+      final header = ByteData.sublistView(bytes);
+      if (header.getUint32(0) != _magic ||
+          header.getUint8(4) != _version ||
+          header.getUint32(8) != px) {
+        return null;
       }
+      final frameCount = header.getUint32(12);
+      final durationMs = header.getUint32(24);
+      final frameRate = header.getFloat64(16);
+      if (frameCount == 0 ||
+          durationMs == 0 ||
+          !frameRate.isFinite ||
+          frameRate <= 0 ||
+          await handle.length() != _headerBytes + frameCount * px * px * 4) {
+        return null;
+      }
+      await file.setLastModified(DateTime.now());
+      final clip = DiskClip(
+        file: handle,
+        px: px,
+        frameCount: frameCount,
+        frameRate: frameRate,
+        durationMs: durationMs,
+      );
+      handle = null;
       return clip;
     } catch (e) {
-      logger.w('RlottieDiskCache.load failed: $e');
+      logger.w('RlottieDiskCache.open failed: $e');
       return null;
+    } finally {
+      await handle?.close();
     }
   }
 
-  Future<void> store({
+  Future<DiskClipWriter?> create({
     required String url,
     required int px,
     required int frameCount,
     required double frameRate,
     required int durationMs,
-    required List<Uint8List> frames,
   }) async {
-    if (frames.isEmpty || frames.length != frameCount) return;
+    RandomAccessFile? handle;
+    File? temp;
     try {
-      final bytes = await _encode(px, frameCount, frameRate, durationMs, frames);
       final file = await _file(url, px);
-      await file.writeAsBytes(bytes, flush: false);
-      unawaited(_evict());
+      temp = File('${file.path}.$pid.${_temporaryId++}.tmp');
+      handle = await temp.open(mode: FileMode.write);
+      final header = ByteData(_headerBytes)
+        ..setUint32(0, _magic)
+        ..setUint8(4, _version)
+        ..setUint32(8, px)
+        ..setUint32(12, frameCount)
+        ..setFloat64(16, frameRate)
+        ..setUint32(24, durationMs);
+      await handle.writeFrom(header.buffer.asUint8List());
+      return DiskClipWriter(handle, temp, file, _evict);
     } catch (e) {
-      logger.w('RlottieDiskCache.store failed: $e');
+      await handle?.close();
+      if (temp != null && await temp.exists()) await temp.delete();
+      logger.w('RlottieDiskCache.create failed: $e');
+      return null;
     }
-  }
-
-  static Future<Uint8List> _encode(
-    int px,
-    int frameCount,
-    double frameRate,
-    int durationMs,
-    List<Uint8List> frames,
-  ) {
-    return Isolate.run(() {
-      final frameBytes = px * px * 4;
-      final payload = Uint8List(frameBytes * frameCount);
-      for (var i = 0; i < frameCount; i++) {
-        payload.setRange(i * frameBytes, (i + 1) * frameBytes, frames[i]);
-      }
-      for (var i = frameCount - 1; i >= 1; i--) {
-        final cur = i * frameBytes;
-        final prev = (i - 1) * frameBytes;
-        for (var b = 0; b < frameBytes; b++) {
-          payload[cur + b] ^= payload[prev + b];
-        }
-      }
-      final compressed = gzip.encode(payload);
-      final header = ByteData(28);
-      header.setUint32(0, _magic);
-      header.setUint8(4, _version);
-      header.setUint32(8, px);
-      header.setUint32(12, frameCount);
-      header.setFloat64(16, frameRate);
-      header.setUint32(24, durationMs);
-      final out = BytesBuilder();
-      out.add(header.buffer.asUint8List());
-      out.add(compressed);
-      return out.toBytes();
-    });
-  }
-
-  static Future<DiskClip?> _decode(Uint8List bytes) {
-    return Isolate.run(() {
-      if (bytes.length < 28) return null;
-      final header = ByteData.sublistView(bytes, 0, 28);
-      if (header.getUint32(0) != _magic) return null;
-      if (header.getUint8(4) != _version) return null;
-      final px = header.getUint32(8);
-      final frameCount = header.getUint32(12);
-      final frameRate = header.getFloat64(16);
-      final durationMs = header.getUint32(24);
-      final frameBytes = px * px * 4;
-      final payload = Uint8List.fromList(gzip.decode(bytes.sublist(28)));
-      if (payload.length != frameBytes * frameCount) return null;
-      for (var i = 1; i < frameCount; i++) {
-        final cur = i * frameBytes;
-        final prev = (i - 1) * frameBytes;
-        for (var b = 0; b < frameBytes; b++) {
-          payload[cur + b] ^= payload[prev + b];
-        }
-      }
-      final frames = <Uint8List>[];
-      for (var i = 0; i < frameCount; i++) {
-        frames.add(Uint8List.sublistView(
-            payload, i * frameBytes, (i + 1) * frameBytes));
-      }
-      return DiskClip(
-        px: px,
-        frameCount: frameCount,
-        frameRate: frameRate,
-        durationMs: durationMs,
-        frames: frames,
-      );
-    });
   }
 
   Future<void> _evict() async {
     try {
-      final dir = _dir ?? await _directory();
-      final files = await dir
-          .list()
-          .where((e) => e is File && e.path.endsWith('.krlf'))
-          .cast<File>()
-          .toList();
+      final dir = await _directory();
       var total = 0;
       final stats = <(File, FileStat)>[];
-      for (final f in files) {
-        final st = await f.stat();
-        total += st.size;
-        stats.add((f, st));
+      await for (final entity in dir.list()) {
+        if (entity is! File || !entity.path.endsWith('.krlf')) continue;
+        final stat = await entity.stat();
+        total += stat.size;
+        stats.add((entity, stat));
       }
-      if (total <= _maxBytes) return;
       stats.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
-      for (final (file, st) in stats) {
+      for (final (file, stat) in stats) {
         if (total <= _maxBytes) break;
-        total -= st.size;
-        await file.delete().catchError((_) => file);
+        if (await file.exists()) await file.delete();
+        total -= stat.size;
       }
     } catch (e) {
       logger.w('RlottieDiskCache.evict failed: $e');
@@ -191,8 +180,8 @@ class RlottieDiskCache {
     try {
       final dir = await _directory();
       if (await dir.exists()) await dir.delete(recursive: true);
-      _dir = null;
+    } finally {
       _dirFuture = null;
-    } catch (_) {}
+    }
   }
 }

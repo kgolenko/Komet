@@ -1,21 +1,15 @@
 import 'dart:ffi';
 import 'dart:isolate';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart';
 
 import 'rlottie_ffi.dart';
 
 class RenderJob {
-  const RenderJob({
-    required this.jobId,
-    required this.json,
-    required this.cacheKey,
-    required this.px,
-    this.libPath,
-  });
+  const RenderJob(this.id, this.json, this.cacheKey, this.px, this.libPath);
 
-  final int jobId;
+  final int id;
   final String json;
   final String cacheKey;
   final int px;
@@ -23,31 +17,27 @@ class RenderJob {
 }
 
 class ClipMeta {
-  const ClipMeta({
-    required this.jobId,
-    required this.totalFrame,
-    required this.frameRate,
-    required this.durationMs,
-  });
+  const ClipMeta(this.jobId, this.totalFrame, this.durationMs);
 
   final int jobId;
   final int totalFrame;
-  final double frameRate;
   final int durationMs;
 }
 
+class RenderNext {
+  const RenderNext(this.jobId, this.index, this.frameCount);
+
+  final int jobId;
+  final int index;
+  final int frameCount;
+}
+
 class RenderedFrame {
-  const RenderedFrame({
-    required this.jobId,
-    required this.index,
-    required this.data,
-    required this.px,
-  });
+  const RenderedFrame(this.jobId, this.index, this.data);
 
   final int jobId;
   final int index;
   final TransferableTypedData data;
-  final int px;
 }
 
 class RenderDone {
@@ -66,86 +56,98 @@ class CancelJob {
   final int jobId;
 }
 
-const double _maxCacheFps = 30.0;
-
 void rlottieWorkerMain(SendPort toMain) {
   final port = ReceivePort();
   toMain.send(port.sendPort);
 
-  final cancelled = <int>{};
+  _RenderingClip? clip;
   RlottieBindings? bindings;
   String? boundLibPath;
 
+  void finish(_RenderingClip current) {
+    current.close();
+    clip = null;
+    toMain.send(RenderDone(current.job.id));
+  }
+
   port.listen((message) {
-    if (message is CancelJob) {
-      cancelled.add(message.jobId);
-      return;
-    }
-    if (message is! RenderJob) return;
-
-    final job = message;
-    cancelled.remove(job.jobId);
-
-    if (bindings == null || boundLibPath != job.libPath) {
-      bindings = RlottieBindings.open(path: job.libPath);
-      boundLibPath = job.libPath;
-    }
-    final rl = bindings;
-    if (rl == null) {
-      toMain.send(RenderError(job.jobId, 'rlottie unavailable'));
-      return;
-    }
-
-    final anim = rl.loadFromData(job.json, job.cacheKey);
-    if (anim == null) {
-      toMain.send(RenderError(job.jobId, 'parse failed'));
-      return;
-    }
-
-    try {
-      final total = rl.totalFrame(anim);
-      final fps = rl.frameRate(anim);
-      final durationMs = fps <= 0 ? 1000 : (total / fps * 1000).round();
-
-      var outCount = total;
-      if (fps > _maxCacheFps && total > 1) {
-        outCount = (durationMs / 1000.0 * _maxCacheFps).round().clamp(2, total);
-      }
-      final outFps = durationMs <= 0 ? fps : outCount * 1000.0 / durationMs;
-      toMain.send(ClipMeta(
-        jobId: job.jobId,
-        totalFrame: outCount,
-        frameRate: outFps,
-        durationMs: durationMs,
-      ));
-
-      final px = job.px;
-      final buffer = calloc<Uint32>(px * px);
-      final byteView = buffer.cast<Uint8>().asTypedList(px * px * 4);
+    if (message is RenderJob) {
       try {
-        for (var i = 0; i < outCount; i++) {
-          if (cancelled.contains(job.jobId)) break;
-          final src = outCount == total
-              ? i
-              : (i * (total - 1) / (outCount - 1)).round().clamp(0, total - 1);
-          rl.render(anim, src, buffer, px);
-          toMain.send(RenderedFrame(
-            jobId: job.jobId,
-            index: i,
-            data: TransferableTypedData.fromList([Uint8List.fromList(byteView)]),
-            px: px,
-          ));
+        if (bindings == null || boundLibPath != message.libPath) {
+          bindings = RlottieBindings.open(path: message.libPath);
+          boundLibPath = message.libPath;
         }
-      } finally {
-        calloc.free(buffer);
+        final rl = bindings;
+        if (rl == null) throw StateError('rlottie unavailable');
+        final anim = rl.loadFromData(message.json, message.cacheKey);
+        if (anim == null) throw StateError('rlottie parse failed');
+        final current = _RenderingClip(message, rl, anim);
+        clip = current;
+        toMain.send(current.metadata());
+      } catch (error) {
+        clip?.close();
+        clip = null;
+        toMain.send(RenderError(message.id, error.toString()));
       }
-      toMain.send(RenderDone(job.jobId));
-    } catch (e) {
-      toMain.send(RenderError(job.jobId, e.toString()));
-    } finally {
-      rl.destroy(anim);
-      cancelled.remove(job.jobId);
+      return;
+    }
+
+    final current = clip;
+    if (current == null) return;
+    if (message is CancelJob && message.jobId == current.job.id) {
+      finish(current);
+    } else if (message is RenderNext && message.jobId == current.job.id) {
+      try {
+        toMain.send(current.render(message));
+        if (message.index + 1 >= message.frameCount) finish(current);
+      } catch (error) {
+        current.close();
+        clip = null;
+        toMain.send(RenderError(current.job.id, error.toString()));
+      }
     }
   });
 }
 
+class _RenderingClip {
+  _RenderingClip(this.job, this.bindings, this.animation);
+
+  final RenderJob job;
+  final RlottieBindings bindings;
+  final Pointer<Void> animation;
+  Pointer<Uint32>? _buffer;
+  late final int _total = bindings.totalFrame(animation);
+
+  ClipMeta metadata() {
+    if (_total <= 0) throw StateError('rlottie clip has no frames');
+    final fps = bindings.frameRate(animation);
+    final duration = fps.isFinite && fps > 0
+        ? math.max(1, (_total / fps * 1000).round())
+        : 1000;
+    final count = fps > 30 && _total > 1
+        ? (duration * 30 / 1000).round().clamp(2, _total)
+        : _total;
+    return ClipMeta(job.id, count, duration);
+  }
+
+  RenderedFrame render(RenderNext request) {
+    final pixels = job.px * job.px;
+    final buffer = _buffer ??= calloc<Uint32>(pixels);
+    final src = request.frameCount == 1
+        ? 0
+        : (request.index * (_total - 1) / (request.frameCount - 1)).round();
+    bindings.render(animation, src, buffer, job.px);
+    final bytes = buffer.cast<Uint8>().asTypedList(pixels * 4);
+    return RenderedFrame(
+      job.id,
+      request.index,
+      TransferableTypedData.fromList([bytes]),
+    );
+  }
+
+  void close() {
+    final buffer = _buffer;
+    if (buffer != null) calloc.free(buffer);
+    bindings.destroy(animation);
+  }
+}

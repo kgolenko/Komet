@@ -3,6 +3,7 @@ import '../../widgets/connection_status.dart';
 
 import '../../../core/config/app_cache_extent.dart';
 import '../../../core/utils/haptics.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/settings_card.dart';
 
@@ -39,13 +40,12 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
 
   Future<void> _onChangeEnd(double v) async {
     Haptics.selection();
+    final l10n = AppLocalizations.of(context)!;
     final inLow = v < AppCacheExtent.lowWarnThreshold;
     final inHigh = v >= AppCacheExtent.highWarnThreshold;
 
     if (inLow && !_lowWarnDismissed) {
-      final ok = await _showWarning(
-        text: 'Производительность приложения может снизиться, вы уверены?',
-      );
+      final ok = await _showWarning(text: l10n.performanceCacheLowWarning);
       if (ok) {
         _lowWarnDismissed = true;
         await AppCacheExtent.save(v);
@@ -58,11 +58,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
     }
 
     if (inHigh && !_highWarnDismissed) {
-      final ok = await _showWarning(
-        text:
-            'Это врядли даст хотя-бы немного заметный прирост к FPS, '
-            'но может потреблять больше памяти. Вы уверены?',
-      );
+      final ok = await _showWarning(text: l10n.performanceCacheHighWarning);
       if (ok) {
         _highWarnDismissed = true;
         await AppCacheExtent.save(v);
@@ -78,23 +74,25 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
   }
 
   Future<bool> _showWarning({required String text}) {
+    final l10n = AppLocalizations.of(context)!;
     return showConfirmDialog(
       context,
       message: text,
-      confirmLabel: 'Да',
-      cancelLabel: 'Нет',
+      confirmLabel: l10n.performanceCacheConfirm,
+      cancelLabel: l10n.performanceCacheCancel,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final hint = cs.onSurfaceVariant;
 
     return Scaffold(
       backgroundColor: cs.surface,
       appBar: ConnectionTitleBar(
-        titleText: 'Производительность',
+        titleText: l10n.performanceTitle,
         backgroundColor: cs.surface,
       ),
       body: SafeArea(
@@ -108,7 +106,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Кеш сообщений',
+                    l10n.performanceCacheTitle,
                     style: TextStyle(
                       color: cs.onSurface,
                       fontSize: 16,
@@ -117,12 +115,12 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Сколько пикселей сообщений держать построенными за пределами видимой области.',
+                    l10n.performanceCacheDescription,
                     style: TextStyle(color: hint, fontSize: 13, height: 1.3),
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'Текущий cacheExtent: ${_value.round()}',
+                    l10n.performanceCacheValue(_value.round()),
                     style: TextStyle(color: hint, fontSize: 12),
                   ),
                   const SizedBox(height: 4),
@@ -137,11 +135,11 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Меньше потребление',
+                        l10n.performanceCacheLessMemory,
                         style: TextStyle(color: hint, fontSize: 11),
                       ),
                       Text(
-                        'Больше FPS',
+                        l10n.performanceCacheMorePreload,
                         style: TextStyle(color: hint, fontSize: 11),
                       ),
                     ],

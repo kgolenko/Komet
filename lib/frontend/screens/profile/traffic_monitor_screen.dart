@@ -11,6 +11,7 @@ import '../../../core/config/app_colors.dart';
 import '../../../core/protocol/packet.dart';
 import '../../../core/transport/traffic_monitor.dart';
 import '../../../core/utils/format.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../widgets/custom_notification.dart';
 import '../../../core/config/app_fonts.dart';
 import '../../../core/config/app_shape.dart';
@@ -60,14 +61,13 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
   }
 
   Future<void> _share() async {
-    if (_monitor.entries.isEmpty) return;
+    if (!_monitor.hasEntries) return;
     final box = context.findRenderObject() as RenderBox?;
     try {
-      final json = _monitor.buildExport();
       final dir = await getTemporaryDirectory();
       final stamp = formatFileStamp(DateTime.now());
       final file = File('${dir.path}/komet_traffic_$stamp.json');
-      await file.writeAsString(json);
+      await _monitor.writeExport(file);
       await Share.shareXFiles(
         [XFile(file.path, mimeType: 'application/json')],
         subject: 'Komet traffic capture',
@@ -99,6 +99,7 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
                 animation: _monitor,
                 builder: (context, _) {
                   final entries = _monitor.entries;
+                  _expanded.retainAll(entries);
                   if (_stickToBottom && _expanded.isEmpty) {
                     WidgetsBinding.instance.addPostFrameCallback(
                       (_) => _scrollToBottom(),
@@ -162,7 +163,7 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
           AnimatedBuilder(
             animation: _monitor,
             builder: (context, _) {
-              final empty = _monitor.entries.isEmpty;
+              final empty = !_monitor.hasEntries;
               final activeColor = empty
                   ? cs.onSurfaceVariant.withValues(alpha: 0.4)
                   : cs.onSurface;
@@ -199,6 +200,7 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
   }
 
   Widget _controlBar(ColorScheme cs) {
+    final l10n = AppLocalizations.of(context)!;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
       padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
@@ -227,7 +229,7 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      endpoint ?? 'Нет соединения',
+                      endpoint ?? l10n.trafficMonitorDisconnected,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -240,8 +242,10 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
                     const SizedBox(height: 1),
                     Text(
                       on
-                          ? 'Захват включён · ${_monitor.entries.length}'
-                          : 'Захват остановлен · ${_monitor.entries.length}',
+                          ? l10n.trafficMonitorDetailed(_monitor.entries.length)
+                          : l10n.trafficMonitorMetadata(
+                              _monitor.entries.length,
+                            ),
                       style: TextStyle(
                         color: cs.onSurfaceVariant,
                         fontSize: 12,
@@ -259,6 +263,7 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
   }
 
   Widget _emptyState(ColorScheme cs) {
+    final l10n = AppLocalizations.of(context)!;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -266,7 +271,7 @@ class _TrafficMonitorScreenState extends State<TrafficMonitorScreen> {
           Icon(Symbols.cell_tower, size: 48, color: cs.onSurfaceVariant),
           const SizedBox(height: 12),
           Text(
-            _monitor.enabled ? 'Ожидание трафика…' : 'Захват выключен',
+            l10n.trafficMonitorWaiting,
             style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
           ),
         ],
@@ -292,7 +297,7 @@ class _TrafficRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final e = entry;
     final accent = _accentColor(cs, e.direction);
-    final hasPayload = e.payload != null;
+    final hasPayload = e.hasPayload;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),

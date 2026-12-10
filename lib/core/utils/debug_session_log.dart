@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../protocol/opcode_map.dart';
 import 'format.dart';
-import 'log_redact.dart';
+import '../transport/traffic_monitor.dart';
 
 class DebugExportFile {
   final String name;
@@ -32,17 +33,6 @@ class _LogEntry {
     required this.request,
   });
 
-  Map<String, dynamic> toJson() => {
-    'opcode': opcode,
-    'seq': seq,
-    'requestTime': requestTime.toIso8601String(),
-    'request': request,
-    if (responseTime != null) 'responseTime': responseTime!.toIso8601String(),
-    if (cmd != null) 'cmd': cmd,
-    if (response != null) 'response': response,
-    if (error != null) 'error': error,
-  };
-
   static _LogEntry fromJson(Map data) {
     final entry = _LogEntry(
       opcode: (data['opcode'] as num?)?.toInt() ?? 0,
@@ -67,6 +57,7 @@ class _SessionData {
   final bool truncated;
   final List<String> logLines;
   final bool logsTruncated;
+  final List<String> packets;
 
   _SessionData({
     required this.startedAt,
@@ -74,6 +65,7 @@ class _SessionData {
     this.truncated = false,
     this.logLines = const [],
     this.logsTruncated = false,
+    this.packets = const [],
   });
 
   static _SessionData fromJson(Map data) {
@@ -99,6 +91,10 @@ class _SessionData {
       truncated: data['truncated'] == true,
       logLines: logLines,
       logsTruncated: data['logsTruncated'] == true,
+      packets: [
+        if (data['packets'] case final List packets)
+          for (final packet in packets) jsonEncode(packet),
+      ],
     );
   }
 }
@@ -109,7 +105,7 @@ class DebugSessionLog {
 
   static const Duration _retention = Duration(hours: 24);
   static const int _maxStoredSessions = 30;
-  static const int _maxEntriesPerSession = 2000;
+  static const int _maxLogBytes = 1024 * 1024;
   static const int _maxLogLinesPerSession = 5000;
   static const Duration _flushDebounce = Duration(seconds: 3);
 
@@ -118,9 +114,9 @@ class DebugSessionLog {
   Directory? _dir;
   File? _currentFile;
   DateTime? _currentStart;
-  final List<_LogEntry> _entries = [];
-  final List<String> _logLines = [];
-  bool _truncated = false;
+  final _logLines = ListQueue<(String, int)>();
+  int _logBytes = 0;
+  Future<void>? _writing;
   bool _logsTruncated = false;
   bool _initialized = false;
   bool _dirty = false;
@@ -147,59 +143,20 @@ class DebugSessionLog {
   }
 
   void recordLogLine(String line) {
-    final clean = line.replaceAll(_ansiEscape, '');
-    _logLines.add(clean);
-    if (_logLines.length > _maxLogLinesPerSession) {
-      _logLines.removeRange(0, _logLines.length - _maxLogLinesPerSession);
+    final bounded = line.length > 2000 ? line.substring(0, 2000) : line;
+    final clean = bounded.replaceAll(_ansiEscape, '');
+    final bytes = utf8.encode(clean).length + 64;
+    _logLines.addLast((clean, bytes));
+    _logBytes += bytes;
+    while (_logBytes > _maxLogBytes ||
+        _logLines.length > _maxLogLinesPerSession) {
+      _logBytes -= _logLines.removeFirst().$2;
       _logsTruncated = true;
     }
     _scheduleFlush();
   }
 
-  void recordRequest(int opcode, int seq, dynamic payload) {
-    _entries.add(
-      _LogEntry(
-        opcode: opcode,
-        seq: seq,
-        requestTime: DateTime.now(),
-        request: redactForLog(payload),
-      ),
-    );
-    if (_entries.length > _maxEntriesPerSession) {
-      _entries.removeRange(0, _entries.length - _maxEntriesPerSession);
-      _truncated = true;
-    }
-    _scheduleFlush();
-  }
-
-  void recordResponse(int seq, int cmd, dynamic payload) {
-    final entry = _findPending(seq);
-    if (entry == null) return;
-    entry.responseTime = DateTime.now();
-    entry.cmd = cmd;
-    entry.response = redactForLog(payload);
-    _scheduleFlush();
-  }
-
-  void recordError(int seq, Object error) {
-    final entry = _findPending(seq);
-    if (entry == null) return;
-    entry.responseTime = DateTime.now();
-    entry.error = error.toString();
-    _scheduleFlush();
-  }
-
-  _LogEntry? _findPending(int seq) {
-    for (var i = _entries.length - 1; i >= 0; i--) {
-      final entry = _entries[i];
-      if (entry.seq == seq &&
-          entry.responseTime == null &&
-          entry.error == null) {
-        return entry;
-      }
-    }
-    return null;
-  }
+  void recordWireUpdate() => _scheduleFlush();
 
   void _scheduleFlush() {
     _dirty = true;
@@ -211,24 +168,72 @@ class DebugSessionLog {
   }
 
   Future<void> _flush() async {
+    final inProgress = _writing;
+    if (inProgress != null) {
+      await inProgress;
+      return;
+    }
     final file = _currentFile;
     if (file == null || !_dirty) return;
     _dirty = false;
+    final writing = _writeSnapshot(file);
+    _writing = writing;
     try {
-      final data = jsonEncode({
-        'startedAt': _currentStart?.toIso8601String(),
-        'truncated': _truncated,
-        'entries': _entries.map((e) => e.toJson()).toList(),
-        'logsTruncated': _logsTruncated,
-        'logs': List.of(_logLines),
-      });
-      await file.writeAsString(data);
+      await writing;
+    } finally {
+      _writing = null;
+      if (_dirty) _scheduleFlush();
+    }
+  }
+
+  Future<void> _writeSnapshot(File file) async {
+    final monitor = TrafficMonitor.instance;
+    final entries = monitor.sessionEntries;
+    final logs = [for (final (line, _) in _logLines) line];
+    final header = jsonEncode({
+      'startedAt': _currentStart?.toIso8601String(),
+      'truncated': monitor.truncated,
+      'logsTruncated': _logsTruncated,
+    });
+    final temp = File('${file.path}.tmp');
+    try {
+      final output = await temp.open(mode: FileMode.write);
+      try {
+        await output.writeString(
+          '${header.substring(0, header.length - 1)},"packets":[',
+        );
+        await _writeChunks(output, entries.map((entry) => entry.toJsonLine()));
+        await output.writeString('],"logs":[');
+        await _writeChunks(output, logs.map(jsonEncode));
+        await output.writeString(']}');
+      } finally {
+        await output.close();
+      }
+      await temp.rename(file.path);
     } catch (_) {}
+  }
+
+  Future<void> _writeChunks(
+    RandomAccessFile output,
+    Iterable<String> records,
+  ) async {
+    final chunk = StringBuffer();
+    var first = true;
+    for (final record in records) {
+      if (!first) chunk.write(',');
+      first = false;
+      chunk.write(record);
+      if (chunk.length < 64 * 1024) continue;
+      await output.writeString(chunk.toString());
+      chunk.clear();
+    }
+    if (chunk.isNotEmpty) await output.writeString(chunk.toString());
   }
 
   Future<void> flushNow() async {
     _flushTimer?.cancel();
     _flushTimer = null;
+    await _writing;
     await _flush();
   }
 
@@ -288,19 +293,23 @@ class DebugSessionLog {
         } catch (_) {}
       }
     }
+    final monitor = TrafficMonitor.instance;
     sessions.add(
       _SessionData(
         startedAt: _currentStart ?? DateTime.now(),
-        entries: List.of(_entries),
-        truncated: _truncated,
-        logLines: List.of(_logLines),
+        entries: const [],
+        truncated: monitor.truncated,
+        logLines: [for (final (line, _) in _logLines) line],
+        packets: [
+          for (final entry in monitor.sessionEntries) entry.toJsonLine(),
+        ],
         logsTruncated: _logsTruncated,
       ),
     );
     sessions.sort((a, b) => a.startedAt.compareTo(b.startedAt));
     final totalEntries = sessions.fold<int>(
       0,
-      (sum, s) => sum + s.entries.length,
+      (sum, s) => sum + s.entries.length + s.packets.length,
     );
     final totalLogs = sessions.fold<int>(
       0,
@@ -314,7 +323,7 @@ class DebugSessionLog {
     info.writeln('Экспортирован: ${DateTime.now().toIso8601String()}');
     info.writeln('Период: последние ${_retention.inHours} часа');
     info.writeln('Заходов в приложение: ${sessions.length}');
-    info.writeln('Всего запросов: $totalEntries');
+    info.writeln('Всего сетевых записей: $totalEntries');
     info.writeln('Всего строк лога: $totalLogs');
     info.writeln('Скрыто: токен полностью, номер кроме первых 3 символов');
 
@@ -334,8 +343,8 @@ class DebugSessionLog {
     buffer.writeln('==================================================');
     buffer.writeln('ЗАХОД #$index — ${session.startedAt.toIso8601String()}');
     buffer.writeln(
-      'запросов: ${session.entries.length}'
-      '${session.truncated ? ' (обрезано до $_maxEntriesPerSession)' : ''}'
+      'сетевых записей: ${session.entries.length + session.packets.length}'
+      '${session.truncated ? ' (старые записи удалены)' : ''}'
       ' · строк лога: ${session.logLines.length}'
       '${session.logsTruncated ? ' (обрезано до $_maxLogLinesPerSession)' : ''}',
     );
@@ -352,8 +361,11 @@ class DebugSessionLog {
     }
     buffer.writeln();
 
-    buffer.writeln('----- ЗАПРОСЫ -----');
-    if (session.entries.isEmpty) {
+    buffer.writeln('----- СЕТЕВОЙ ЖУРНАЛ -----');
+    for (final packet in session.packets) {
+      buffer.writeln(packet);
+    }
+    if (session.entries.isEmpty && session.packets.isEmpty) {
       buffer.writeln('(пусто)');
     } else {
       for (var i = 0; i < session.entries.length; i++) {

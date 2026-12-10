@@ -2,7 +2,7 @@ cmake_minimum_required( VERSION 3.10 )
 
 project( rlottie VERSION 0.2 LANGUAGES C CXX ASM )
 
-set(RLOTTIE "${CMAKE_CURRENT_LIST_DIR}/../rlottie")
+get_filename_component(RLOTTIE "${CMAKE_CURRENT_LIST_DIR}/../rlottie" ABSOLUTE)
 
 if (NOT EXISTS "${RLOTTIE}/src/CMakeLists.txt")
     message(FATAL_ERROR
@@ -79,3 +79,12 @@ if (CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a"
 endif()
 
 add_subdirectory(${RLOTTIE}/src "${CMAKE_CURRENT_BINARY_DIR}/rlottie_src")
+
+get_target_property(RLOTTIE_SOURCES rlottie SOURCES)
+set(RLOTTIE_UPSTREAM_LOADER "${RLOTTIE}/src/lottie/lottieloader.cpp")
+if (NOT RLOTTIE_UPSTREAM_LOADER IN_LIST RLOTTIE_SOURCES)
+    message(FATAL_ERROR "The pinned rlottie source list no longer contains lottieloader.cpp")
+endif()
+list(REMOVE_ITEM RLOTTIE_SOURCES "${RLOTTIE_UPSTREAM_LOADER}")
+set_property(TARGET rlottie PROPERTY SOURCES "${RLOTTIE_SOURCES}")
+target_sources(rlottie PRIVATE "${CMAKE_CURRENT_LIST_DIR}/lottieloader.cpp")

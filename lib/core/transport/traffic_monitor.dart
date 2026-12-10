@@ -1,129 +1,102 @@
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../protocol/opcode_map.dart';
-import '../protocol/packet.dart';
+import '../utils/log_redact.dart';
 
 enum TrafficDirection { outgoing, incoming, event }
 
 class TrafficEntry {
-  final TrafficDirection direction;
-  final DateTime time;
-  final String label;
-  final int? opcode;
-  final int? seq;
-  final int? cmd;
-  final dynamic payload;
-  final int? byteSize;
-  final String? detail;
-
-  TrafficEntry({
+  TrafficEntry._({
+    required this.id,
     required this.direction,
     required this.time,
     required this.label,
     this.opcode,
     this.seq,
     this.cmd,
-    this.payload,
     this.byteSize,
     this.detail,
-  });
+    String? payloadJson,
+  }) : _payloadJson = payloadJson;
 
-  String get prettyPayload => prettyJson(payload);
-}
+  final int id;
+  final TrafficDirection direction;
+  final DateTime time;
+  final String label;
+  final int? opcode;
+  final int? seq;
+  final int? cmd;
+  final int? byteSize;
+  final String? detail;
+  final String? _payloadJson;
 
-String prettyJson(dynamic value) {
-  if (value == null) return 'null';
-  try {
-    return const JsonEncoder.withIndent('  ').convert(_sanitize(value));
-  } catch (_) {
-    return value.toString();
-  }
-}
+  bool get hasPayload => _payloadJson != null;
+  Object? get payload => hasPayload ? jsonDecode(_payloadJson!) : null;
+  String get prettyPayload =>
+      const JsonEncoder.withIndent('  ').convert(payload);
 
-const _redacted = '***';
+  int get retainedBytes =>
+      256 +
+      _utf8Length(label) +
+      _utf8Length(detail ?? '') +
+      _utf8Length(_payloadJson ?? '');
 
-const _sensitiveExportFields = {
-  'token',
-  'accesstoken',
-  'refreshtoken',
-  'authtoken',
-  'password',
-  'secret',
-  'phone',
-  'phonenumber',
-  'email',
-  'msisdn',
-  'otp',
-  'smscode',
-  'verifycode',
-  'pin',
-  'qrlink',
-  'webappdata',
-  'deviceid',
-  'instanceid',
-  'mt_instanceid',
-  'text',
-  'caption',
-};
-
-bool _isSensitiveExportKey(Object? key) {
-  if (key is! String) return false;
-  return _sensitiveExportFields.contains(key.toLowerCase());
-}
-
-dynamic _redactForExport(dynamic value) {
-  if (value is Map) {
-    final out = {};
-    value.forEach((k, v) {
-      out[k] = _isSensitiveExportKey(k) ? _redacted : _redactForExport(v);
+  String toJsonLine() {
+    final metadata = jsonEncode({
+      'time': time.toIso8601String(),
+      'direction': direction.name,
+      'label': label,
+      'opcode': ?opcode,
+      'seq': ?seq,
+      'cmd': ?cmd,
+      'jsonBytes': ?byteSize,
+      'detail': ?detail,
     });
-    return out;
+    final payload = _payloadJson;
+    if (payload == null) return metadata;
+    return '${metadata.substring(0, metadata.length - 1)},"payload":$payload}';
   }
-  if (value is List) return value.map(_redactForExport).toList();
-  return value;
 }
 
-dynamic _sanitize(dynamic value) {
-  if (value is Map) {
-    final out = <String, dynamic>{};
-    value.forEach((k, v) => out[k.toString()] = _sanitize(v));
-    return out;
-  }
-  if (value is Uint8List) return '<bytes: ${value.length}>';
-  if (value is List) return value.map(_sanitize).toList();
-  if (value is num || value is bool || value is String) return value;
-  return value.toString();
-}
-
-/// Перехватчик сокет-трафика для меню разработчика.
-///
-/// Захват включается только пока открыт экран монитора ([enabled]),
-/// поэтому в обычной работе хуки в sender/dispatcher/connection почти
-/// бесплатны (один ранний выход по флагу).
 class TrafficMonitor extends ChangeNotifier {
-  TrafficMonitor._();
-  static final TrafficMonitor instance = TrafficMonitor._();
+  TrafficMonitor();
+  static final TrafficMonitor instance = TrafficMonitor();
 
-  static const int _maxEntries = 1000;
-  static const String _prefKey = 'dev_traffic_capture';
-  static const bool _defaultEnabled = false;
+  static const maxEntryBytes = 8 * 1024;
+  static const maxBufferBytes = 4 * 1024 * 1024;
+  static const _maxEntries = 2000;
+  static const _prefKey = 'dev_traffic_capture';
 
-  final List<TrafficEntry> _entries = [];
+  final _entries = ListQueue<(TrafficEntry, int)>();
+  int _nextId = 0;
+  int _clearedThrough = 0;
+  int _retainedBytes = 0;
   String? _activeEndpoint;
+  bool _notifyScheduled = false;
+  bool truncated = false;
 
-  final ValueNotifier<bool> captureEnabled = ValueNotifier(_defaultEnabled);
+  final captureEnabled = ValueNotifier(false);
 
   bool get enabled => captureEnabled.value;
-
-  List<TrafficEntry> get entries => List.unmodifiable(_entries);
   String? get activeEndpoint => _activeEndpoint;
+  bool get hasEntries =>
+      _entries.isNotEmpty && _entries.last.$1.id > _clearedThrough;
+  List<TrafficEntry> get entries => [
+    for (final (entry, _) in _entries)
+      if (entry.id > _clearedThrough) entry,
+  ];
+  List<TrafficEntry> get sessionEntries => [
+    for (final (entry, _) in _entries) entry,
+  ];
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    captureEnabled.value = prefs.getBool(_prefKey) ?? _defaultEnabled;
+    captureEnabled.value = prefs.getBool(_prefKey) ?? false;
   }
 
   Future<void> setEnabled(bool value) async {
@@ -136,101 +109,137 @@ class TrafficMonitor extends ChangeNotifier {
   }
 
   void clear() {
-    _entries.clear();
+    _clearedThrough = _nextId;
     notifyListeners();
   }
 
-  /// Сериализует захваченный трафик для экспорта.
-  /// Чувствительные поля payload (токены, телефоны, коды и т.п.)
-  /// маскируются через [redactForLog] — файлом можно делиться.
-  String buildExport({String? appVersion}) {
-    final data = <String, dynamic>{
+  Iterable<String> _exportChunks() sync* {
+    final snapshot = entries;
+    final header = jsonEncode({
       'tool': 'Komet traffic monitor',
-      'appVersion': ?appVersion,
       'exportedAt': DateTime.now().toIso8601String(),
       'endpoint': _activeEndpoint,
-      'entryCount': _entries.length,
+      'entryCount': snapshot.length,
       'sensitiveDataRedacted': true,
-      'entries': _entries.map(_entryToJson).toList(),
-    };
-    return const JsonEncoder.withIndent('  ').convert(data);
+    });
+    yield '${header.substring(0, header.length - 1)},"entries":[';
+    for (var i = 0; i < snapshot.length; i++) {
+      if (i > 0) yield ',';
+      yield snapshot[i].toJsonLine();
+    }
+    yield ']}';
   }
 
-  Map<String, dynamic> _entryToJson(TrafficEntry e) {
-    return <String, dynamic>{
-      'time': e.time.toIso8601String(),
-      'direction': e.direction.name,
-      'label': e.label,
-      if (e.opcode != null) 'opcode': e.opcode,
-      if (e.seq != null) 'seq': e.seq,
-      if (e.cmd != null) 'cmd': e.cmd,
-      if (e.byteSize != null) 'bytes': e.byteSize,
-      if (e.detail != null) 'detail': e.detail,
-      if (e.payload != null) 'payload': _sanitize(_redactForExport(e.payload)),
-    };
+  Future<void> writeExport(File file) async {
+    final output = await file.open(mode: FileMode.write);
+    try {
+      final chunk = StringBuffer();
+      for (final line in _exportChunks()) {
+        chunk.write(line);
+        if (chunk.length < 64 * 1024) continue;
+        await output.writeString(chunk.toString());
+        chunk.clear();
+      }
+      if (chunk.isNotEmpty) await output.writeString(chunk.toString());
+    } finally {
+      await output.close();
+    }
   }
 
-  void recordOutgoing(int opcode, dynamic payload, int seq, int byteSize) {
-    if (!enabled) return;
+  void recordWire({
+    required bool outgoing,
+    required int opcode,
+    required int seq,
+    required int cmd,
+    required String json,
+  }) {
+    final bytes = _utf8Length(json);
+    final label = Opcode.name(opcode);
+    final payloadLimit = maxEntryBytes - 256 - _utf8Length(label);
+    String? payload;
+    if (enabled && bytes <= payloadLimit) {
+      try {
+        final decoded = jsonDecode(json);
+        if (decoded is Map || decoded is List) {
+          final encoded = jsonEncode(redactForLog(decoded, hidePhone: true));
+          if (_utf8Length(encoded) <= payloadLimit) payload = encoded;
+        }
+      } on FormatException {
+        payload = null;
+      }
+    }
     _add(
-      TrafficEntry(
-        direction: TrafficDirection.outgoing,
+      TrafficEntry._(
+        id: ++_nextId,
+        direction: outgoing
+            ? TrafficDirection.outgoing
+            : TrafficDirection.incoming,
         time: DateTime.now(),
-        label: Opcode.name(opcode),
+        label: label,
         opcode: opcode,
         seq: seq,
-        cmd: CmdType.request,
-        payload: payload,
-        byteSize: byteSize,
-      ),
-    );
-  }
-
-  void recordIncoming(Packet packet, int byteSize) {
-    if (!enabled) return;
-    _add(
-      TrafficEntry(
-        direction: TrafficDirection.incoming,
-        time: DateTime.now(),
-        label: Opcode.name(packet.opcode),
-        opcode: packet.opcode,
-        seq: packet.seq,
-        cmd: packet.cmd,
-        payload: packet.payload,
-        byteSize: byteSize,
+        cmd: cmd,
+        byteSize: bytes,
+        payloadJson: payload,
       ),
     );
   }
 
   void recordEvent(String label, {String? detail, String? endpoint}) {
     if (endpoint != null) _activeEndpoint = endpoint;
-    if (!enabled) return;
     _add(
-      TrafficEntry(
+      TrafficEntry._(
+        id: ++_nextId,
         direction: TrafficDirection.event,
         time: DateTime.now(),
-        label: label,
-        detail: detail,
+        label: _shortLabel(label),
+        detail: detail == null ? null : _shortLabel(detail),
       ),
     );
   }
 
+  String _shortLabel(String value) =>
+      value.length <= 512 ? value : value.substring(0, 512);
+
   void _add(TrafficEntry entry) {
-    _entries.add(entry);
-    if (_entries.length > _maxEntries) {
-      _entries.removeRange(0, _entries.length - _maxEntries);
+    final bytes = entry.retainedBytes;
+    _entries.addLast((entry, bytes));
+    _retainedBytes += bytes;
+    while (_retainedBytes > maxBufferBytes || _entries.length > _maxEntries) {
+      _retainedBytes -= _entries.removeFirst().$2;
+      truncated = true;
     }
-    _scheduleNotify();
-  }
-
-  bool _notifyScheduled = false;
-
-  void _scheduleNotify() {
-    if (_notifyScheduled) return;
+    if (_notifyScheduled || !hasListeners) return;
     _notifyScheduled = true;
     Future.microtask(() {
       _notifyScheduled = false;
-      notifyListeners();
+      if (hasListeners) notifyListeners();
     });
   }
+
+  @override
+  void dispose() {
+    captureEnabled.dispose();
+    super.dispose();
+  }
+}
+
+int _utf8Length(String value) {
+  var bytes = value.length;
+  for (var i = 0; i < value.length; i++) {
+    final unit = value.codeUnitAt(i);
+    if (unit <= 0x7f) continue;
+    if (unit <= 0x7ff) {
+      bytes++;
+    } else if (unit >= 0xd800 &&
+        unit <= 0xdbff &&
+        i + 1 < value.length &&
+        (value.codeUnitAt(i + 1) & 0xfc00) == 0xdc00) {
+      bytes += 2;
+      i++;
+    } else {
+      bytes += 2;
+    }
+  }
+  return bytes;
 }

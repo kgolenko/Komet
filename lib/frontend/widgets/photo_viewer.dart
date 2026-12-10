@@ -12,6 +12,7 @@ import '../../backend/modules/messages.dart';
 import '../../backend/modules/shared_content.dart';
 import '../../core/cache/info_cache.dart';
 import '../../core/config/app_frost.dart';
+import '../../core/media/image_decode_size.dart';
 import '../../core/utils/download_history.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/media_cache.dart';
@@ -778,20 +779,13 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
     }
 
     final isHero = widget.hero != null && item.id == _heroId;
-    final page = GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final page = _PhotoSurface(
+      key: ValueKey('photo:${item.id}'),
+      photo: item.photo!,
+      active: i == _index,
+      quarterTurns: _quarterTurns[item.id] ?? 0,
+      heroTransform: isHero ? _heroTransform : null,
       onTap: _toggleChrome,
-      child: InteractiveViewer(
-        minScale: 1,
-        maxScale: 5,
-        transformationController: isHero ? _heroTransform : null,
-        child: Center(
-          child: RotatedBox(
-            quarterTurns: _quarterTurns[item.id] ?? 0,
-            child: _buildImage(item.photo!),
-          ),
-        ),
-      ),
     );
     return isHero ? PhotoHeroTarget(child: page) : page;
   }
@@ -976,27 +970,135 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
         ? l10n.photoViewerSentToday(sender, time)
         : l10n.photoViewerSentOn(sender, formatDateWords(sentAt), time);
   }
+}
 
-  Widget _buildImage(PhotoAttachment photo) {
-    final localPath = photo.localPath;
-    if (localPath != null) {
-      return Image.file(
-        File(localPath),
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => _broken(),
-      );
-    }
+class _PhotoSurface extends StatefulWidget {
+  const _PhotoSurface({
+    super.key,
+    required this.photo,
+    required this.active,
+    required this.quarterTurns,
+    required this.heroTransform,
+    required this.onTap,
+  });
 
+  final PhotoAttachment photo;
+  final bool active;
+  final int quarterTurns;
+  final TransformationController? heroTransform;
+  final VoidCallback onTap;
+
+  @override
+  State<_PhotoSurface> createState() => _PhotoSurfaceState();
+}
+
+class _PhotoSurfaceState extends State<_PhotoSurface> {
+  final _localTransform = TransformationController();
+  TransformationController get _transform =>
+      widget.heroTransform ?? _localTransform;
+
+  ImageProvider? _original;
+  bool _showOriginal = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _transform.addListener(_onZoom);
+    _original = _source(widget.photo);
+    _showOriginal = _needsOriginal;
+  }
+
+  bool get _needsOriginal =>
+      widget.active && _transform.value.getMaxScaleOnAxis() > 1.05;
+
+  ImageProvider? _source(PhotoAttachment photo) {
+    final path = photo.localPath;
+    if (path != null) return FileImage(File(path));
     final url = photo.baseUrl ?? '';
-    if (url.isEmpty) return _broken();
+    return url.isEmpty ? null : CachedNetworkImageProvider(url);
+  }
 
-    return CachedNetworkImage(
-      imageUrl: url,
-      fit: BoxFit.contain,
-      fadeInDuration: const Duration(milliseconds: 120),
-      placeholder: (_, _) =>
-          const Center(child: SmallSpinner(size: 36, color: Colors.white)),
-      errorWidget: (_, _, _) => _broken(),
+  @override
+  void didUpdateWidget(_PhotoSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.heroTransform != widget.heroTransform) {
+      (oldWidget.heroTransform ?? _localTransform).removeListener(_onZoom);
+      _transform.addListener(_onZoom);
+    }
+    if (oldWidget.photo.baseUrl != widget.photo.baseUrl ||
+        oldWidget.photo.localPath != widget.photo.localPath) {
+      _evictOriginal();
+      _original = _source(widget.photo);
+    }
+    _updateZoom();
+  }
+
+  void _onZoom() {
+    if (_showOriginal == _needsOriginal) return;
+    setState(_updateZoom);
+  }
+
+  void _updateZoom() {
+    if (_showOriginal && !_needsOriginal) _evictOriginal();
+    _showOriginal = _needsOriginal;
+  }
+
+  void _evictOriginal() {
+    final original = _original;
+    if (_showOriginal && original != null) unawaited(original.evict());
+  }
+
+  @override
+  void dispose() {
+    _transform.removeListener(_onZoom);
+    _localTransform.dispose();
+    _evictOriginal();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final original = _original;
+    final size = viewportImageDecodeSize(context);
+    final preview = original == null
+        ? null
+        : fitImageDecode(
+            original,
+            widget.quarterTurns.isOdd ? size.flipped : size,
+          );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      child: InteractiveViewer(
+        minScale: 1,
+        maxScale: 5,
+        transformationController: _transform,
+        child: Center(
+          child: RotatedBox(
+            quarterTurns: widget.quarterTurns,
+            child: preview == null
+                ? _broken()
+                : Image(
+                    image: _showOriginal ? original! : preview,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    frameBuilder: (_, child, frame, _) =>
+                        frame != null || _showOriginal
+                        ? child
+                        : const Center(
+                            child: SmallSpinner(size: 36, color: Colors.white),
+                          ),
+                    errorBuilder: (_, _, _) => _showOriginal
+                        ? Image(
+                            image: preview,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) => _broken(),
+                          )
+                        : _broken(),
+                  ),
+          ),
+        ),
+      ),
     );
   }
 

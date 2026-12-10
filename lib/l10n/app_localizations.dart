@@ -5467,6 +5467,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Device'**
   String get webPushStatusDevice;
+
+  /// No description provided for @performanceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Performance'**
+  String get performanceTitle;
+
+  /// No description provided for @performanceCacheTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Message preload'**
+  String get performanceCacheTitle;
+
+  /// No description provided for @performanceCacheDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'How many logical pixels of messages to prepare outside the visible area. The default is 700 px.'**
+  String get performanceCacheDescription;
+
+  /// No description provided for @performanceCacheValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Preload distance: {pixels} px'**
+  String performanceCacheValue(int pixels);
+
+  /// No description provided for @performanceCacheLessMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'Less memory'**
+  String get performanceCacheLessMemory;
+
+  /// No description provided for @performanceCacheMorePreload.
+  ///
+  /// In en, this message translates to:
+  /// **'More preloading'**
+  String get performanceCacheMorePreload;
+
+  /// No description provided for @performanceCacheLowWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages may appear later during fast scrolling. Keep this setting?'**
+  String get performanceCacheLowWarning;
+
+  /// No description provided for @performanceCacheHighWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'A longer preload distance uses more memory. Keep this setting?'**
+  String get performanceCacheHighWarning;
+
+  /// No description provided for @performanceCacheConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes'**
+  String get performanceCacheConfirm;
+
+  /// No description provided for @performanceCacheCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get performanceCacheCancel;
+
+  /// No description provided for @trafficMonitorDisconnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnected'**
+  String get trafficMonitorDisconnected;
+
+  /// No description provided for @trafficMonitorDetailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Capture packet contents · {count}'**
+  String trafficMonitorDetailed(int count);
+
+  /// No description provided for @trafficMonitorMetadata.
+  ///
+  /// In en, this message translates to:
+  /// **'Packet metadata only · {count}'**
+  String trafficMonitorMetadata(int count);
+
+  /// No description provided for @trafficMonitorWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for traffic…'**
+  String get trafficMonitorWaiting;
 }
 
 class _AppLocalizationsDelegate

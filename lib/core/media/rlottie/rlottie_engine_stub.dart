@@ -22,8 +22,13 @@ class RlottieEngine {
 
   bool get available => false;
 
-  Future<RlottieClip?> acquire(String url, int px, {String? inlineJson}) async =>
-      null;
+  Future<RlottieClip?> acquire(
+    String url,
+    int px, {
+    String? inlineJson,
+    ValueListenable<bool>? cancellation,
+    bool firstFrameOnly = false,
+  }) async => null;
 
   Future<void> prewarm(String url, int px) async {}
 

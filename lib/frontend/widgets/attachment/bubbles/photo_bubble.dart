@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../../../core/media/image_decode_size.dart';
 import '../../../../models/attachment.dart';
 import '../../photo_viewer.dart';
 import '../photo_hero.dart';
@@ -188,8 +189,14 @@ class PhotoBubble extends StatelessWidget {
       bottomLeft: bottomL,
       bottomRight: bottomR,
     );
-    final memWidth = (constrainedWidth * dpr).round();
-    final memHeight = (constrainedHeight * dpr).round();
+    final decodeSize = imageDecodeSize(
+      size,
+      dpr,
+      minLongSide: 320,
+      maxLongSide: 512,
+    );
+    final memWidth = decodeSize.width.toInt();
+    final memHeight = decodeSize.height.toInt();
 
     return ClipRRect(
       borderRadius: radius,
@@ -234,34 +241,20 @@ class PhotoBubble extends StatelessWidget {
     required int memWidth,
     required int memHeight,
   }) {
-    final localPath = photo.localPath;
-    if (localPath != null) {
-      return Image.file(
-        File(localPath),
-        width: width,
-        height: height,
-        fit: BoxFit.cover,
-        cacheWidth: memWidth,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) =>
-            _buildPhotoPlaceholder(ctx.cs, width, height),
-      );
-    }
-    final imageUrl = photo.baseUrl ?? '';
-    if (imageUrl.isNotEmpty) {
-      return CachedNetworkImage(
-        imageUrl: imageUrl,
-        width: width,
-        height: height,
-        fit: BoxFit.cover,
-        memCacheWidth: memWidth,
-        memCacheHeight: memHeight,
-        fadeInDuration: Duration.zero,
-        placeholderFadeInDuration: Duration.zero,
-        errorWidget: (_, _, _) => _buildPhotoPlaceholder(ctx.cs, width, height),
-      );
-    }
-    return _buildPhotoPlaceholder(ctx.cs, width, height);
+    final provider = _photoProvider(
+      photo,
+      memWidth: memWidth,
+      memHeight: memHeight,
+    );
+    if (provider == null) return _buildPhotoPlaceholder(ctx.cs, width, height);
+    return Image(
+      image: provider,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => _buildPhotoPlaceholder(ctx.cs, width, height),
+    );
   }
 
   Widget _buildUploadOverlay(
@@ -432,7 +425,8 @@ class PhotoBubble extends StatelessWidget {
         (BubbleContext.photoMaxSize /
                 2 *
                 MediaQuery.of(ctx.context).devicePixelRatio)
-            .round();
+            .round()
+            .clamp(320, 512);
     return Stack(
       children: [
         _buildPhotoImage(
@@ -479,7 +473,8 @@ class PhotoBubble extends StatelessWidget {
         (BubbleContext.photoMaxSize /
                 2 *
                 MediaQuery.of(ctx.context).devicePixelRatio)
-            .round();
+            .round()
+            .clamp(320, 512);
     return AspectRatio(
       aspectRatio: 1,
       child: Stack(
@@ -546,20 +541,13 @@ class PhotoBubble extends StatelessWidget {
     required int memHeight,
   }) {
     final localPath = photo.localPath;
+    final size = Size(memWidth.toDouble(), memHeight.toDouble());
     if (localPath != null) {
-      return ResizeImage.resizeIfNeeded(
-        memWidth,
-        null,
-        FileImage(File(localPath)),
-      );
+      return fitImageDecode(FileImage(File(localPath)), size);
     }
     final url = photo.baseUrl ?? '';
     if (url.isEmpty) return null;
-    return ResizeImage.resizeIfNeeded(
-      memWidth,
-      memHeight,
-      CachedNetworkImageProvider(url),
-    );
+    return fitImageDecode(CachedNetworkImageProvider(url), size);
   }
 
   static Size? _photoSize(PhotoAttachment photo) {

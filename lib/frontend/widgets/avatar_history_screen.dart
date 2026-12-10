@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../backend/modules/contacts.dart';
 import '../../core/utils/media_saver.dart';
+import '../../core/media/image_decode_size.dart';
 import '../../main.dart';
 import 'custom_notification.dart';
 import 'small_spinner.dart';
@@ -285,18 +286,24 @@ class _AvatarHistoryScreenState extends State<AvatarHistoryScreen> {
               ),
       );
     }
+    final decodeSize = viewportImageDecodeSize(context);
     return PageView.builder(
       controller: _pageController,
       onPageChanged: _onPageChanged,
       itemCount: _pages.length,
       itemBuilder: (context, i) => Center(
-        child: CachedNetworkImage(
-          imageUrl: _pages[i],
+        child: Image(
+          image: fitImageDecode(
+            CachedNetworkImageProvider(_pages[i]),
+            decodeSize,
+          ),
           fit: BoxFit.contain,
-          fadeInDuration: const Duration(milliseconds: 120),
-          placeholder: (_, _) =>
-              const Center(child: SmallSpinner(size: 36, color: Colors.white)),
-          errorWidget: (_, _, _) =>
+          frameBuilder: (_, child, frame, _) => frame != null
+              ? child
+              : const Center(
+                  child: SmallSpinner(size: 36, color: Colors.white),
+                ),
+          errorBuilder: (_, _, _) =>
               const Icon(Symbols.broken_image, color: Colors.white54, size: 64),
         ),
       ),

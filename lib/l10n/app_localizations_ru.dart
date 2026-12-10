@@ -2900,4 +2900,55 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get webPushStatusDevice => 'Устройство';
+
+  @override
+  String get performanceTitle => 'Производительность';
+
+  @override
+  String get performanceCacheTitle => 'Предзагрузка сообщений';
+
+  @override
+  String get performanceCacheDescription =>
+      'Сколько логических пикселей сообщений подготовить за пределами видимой области. По умолчанию 700 пкс.';
+
+  @override
+  String performanceCacheValue(int pixels) {
+    return 'Область предзагрузки: $pixels пкс';
+  }
+
+  @override
+  String get performanceCacheLessMemory => 'Меньше памяти';
+
+  @override
+  String get performanceCacheMorePreload => 'Больше предзагрузки';
+
+  @override
+  String get performanceCacheLowWarning =>
+      'При быстрой прокрутке сообщения могут появляться с задержкой. Сохранить настройку?';
+
+  @override
+  String get performanceCacheHighWarning =>
+      'Увеличение области предзагрузки расходует больше памяти. Сохранить настройку?';
+
+  @override
+  String get performanceCacheConfirm => 'Да';
+
+  @override
+  String get performanceCacheCancel => 'Нет';
+
+  @override
+  String get trafficMonitorDisconnected => 'Нет соединения';
+
+  @override
+  String trafficMonitorDetailed(int count) {
+    return 'Захват содержимого пакетов · $count';
+  }
+
+  @override
+  String trafficMonitorMetadata(int count) {
+    return 'Только метаданные пакетов · $count';
+  }
+
+  @override
+  String get trafficMonitorWaiting => 'Ожидание трафика…';
 }

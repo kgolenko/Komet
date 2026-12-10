@@ -257,36 +257,41 @@ class _StickerPackSheetState extends State<_StickerPackSheet> {
     );
   }
 
+  static final _gridScrolling = ValueNotifier(false);
+
   Widget _buildGrid(StickerSet set) {
-    return StickerPeekScope(
-      child: GridView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 4,
-          mainAxisSpacing: 4,
-          crossAxisSpacing: 4,
-        ),
-        itemCount: set.stickerIds.length,
-        itemBuilder: (context, i) {
-          final item = stickersModule.cachedSticker(set.stickerIds[i]);
-          if (item == null || item.url.isEmpty) {
-            return const SizedBox.shrink();
-          }
-          return StickerPeekable(
-            peekId: item.id,
-            url: item.url,
-            lottieUrl: item.lottieUrl,
-            tags: item.tags,
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: LottieImage(
-                url: item.url,
-                lottieUrl: item.lottieUrl,
-                memCacheWidth: 220,
+    return LottieScrollScope(
+      isScrolling: _gridScrolling,
+      child: StickerPeekScope(
+        child: GridView.builder(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 4,
+            mainAxisSpacing: 4,
+            crossAxisSpacing: 4,
+          ),
+          itemCount: set.stickerIds.length,
+          itemBuilder: (context, i) {
+            final item = stickersModule.cachedSticker(set.stickerIds[i]);
+            if (item == null || item.url.isEmpty) {
+              return const SizedBox.shrink();
+            }
+            return StickerPeekable(
+              peekId: item.id,
+              url: item.url,
+              lottieUrl: item.lottieUrl,
+              tags: item.tags,
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: LottieImage(
+                  url: item.url,
+                  lottieUrl: item.lottieUrl,
+                  memCacheWidth: 220,
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
