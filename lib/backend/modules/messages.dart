@@ -426,7 +426,7 @@ class ReplyInfo {
     text: original.text ?? text,
     time: original.time == 0 ? time : original.time,
     attachments: original.attachments ?? attachments,
-    deleted: original.deleted || original.status == 'REMOVED',
+    deleted: original.isRemoved,
   );
 
   String previewText() {
@@ -662,6 +662,8 @@ class CachedMessage {
 
   bool get isDelayed => delayedTimeToFire != null;
 
+  bool get isRemoved => deleted || status == 'REMOVED';
+
   ReplyInfo? get replyInfo => ReplyInfo.fromPayload(payload);
 
   List<FormatRange> get formatRanges =>
@@ -715,65 +717,80 @@ class MessagesModule {
 
   MessagesModule(this._api);
 
-  final _replyRequests = <(int, int, String), Future<CachedMessage?>>{};
+  final _messageRequests = <(int, int, String), Future<CachedMessage?>>{};
 
   Future<ReplyInfo?> resolveReply(CachedMessage message) async {
     final reply = message.replyInfo;
     if (reply == null || !reply.needsResolution) return reply;
 
-    final key = (
-      message.accountId,
-      reply.chatId ?? message.chatId,
-      reply.messageId!,
-    );
-    final request = _replyRequests.putIfAbsent(
-      key,
-      () => _loadReplyOriginal(key.$1, key.$2, key.$3).whenComplete(() {
-        _replyRequests.remove(key);
-      }),
-    );
-    final original = await request;
-    return original == null ? reply : reply.withOriginal(original);
+    try {
+      final original = await getMessageById(
+        message.accountId,
+        reply.chatId ?? message.chatId,
+        reply.messageId!,
+      );
+      return original == null ? reply : reply.withOriginal(original);
+    } catch (error) {
+      logger.w('Could not resolve the quoted message: $error');
+      return reply;
+    }
   }
 
-  Future<CachedMessage?> _loadReplyOriginal(
+  Future<CachedMessage?> getMessageById(
+    int accountId,
+    int chatId,
+    String messageId,
+  ) {
+    final key = (accountId, chatId, messageId);
+    return _messageRequests.putIfAbsent(
+      key,
+      () => _loadMessageById(accountId, chatId, messageId).whenComplete(() {
+        _messageRequests.remove(key);
+      }),
+    );
+  }
+
+  Future<CachedMessage?> _loadMessageById(
     int accountId,
     int chatId,
     String messageId,
   ) async {
-    try {
-      final row = await AppDatabase.loadMessage(accountId, chatId, messageId);
-      if (row != null) return CachedMessage.fromDbRow(row);
+    final row = await AppDatabase.loadMessage(accountId, chatId, messageId);
+    if (row != null) return CachedMessage.fromDbRow(row);
 
-      final wireId = int.tryParse(messageId);
-      if (wireId == null || wireId == 0) return null;
-      final response = await _api.sendRequest(Opcode.msgGet, {
-        'chatId': chatId,
-        'messageIds': [wireId],
-      }, silent: true);
-      final payload = response.payload;
-      if (!response.isOk || payload is! Map) return null;
-      final messages = payload['messages'];
-      if (messages is! List) return null;
-      for (final raw in messages.whereType<Map>()) {
-        if (raw['id']?.toString() != messageId) continue;
-        final original = _parseMessage(raw, accountId, chatId);
-        if (original == null) return null;
-        if (original.status != 'REMOVED') {
-          try {
-            if ((await AppDatabase.loadChat(accountId, chatId)).isNotEmpty) {
-              await AppDatabase.saveMessages([
-                original.toDbRow(),
-              ], keepExisting: true);
-            }
-          } catch (e) {
-            logger.w('Не удалось сохранить оригинал цитаты: $e');
-          }
-        }
-        return original;
+    final original = await _requestMessageById(accountId, chatId, messageId);
+    if (original == null || original.isRemoved) return original;
+    try {
+      if ((await AppDatabase.loadChat(accountId, chatId)).isNotEmpty) {
+        await AppDatabase.saveMessages([
+          original.toDbRow(),
+        ], keepExisting: true);
       }
-    } catch (e) {
-      logger.w('Не удалось загрузить цитату: $e');
+    } catch (error) {
+      logger.w('Could not cache the quoted message: $error');
+    }
+    return original;
+  }
+
+  Future<CachedMessage?> _requestMessageById(
+    int accountId,
+    int chatId,
+    String messageId,
+  ) async {
+    final wireId = int.tryParse(messageId);
+    if (wireId == null || wireId == 0) return null;
+    final response = await _api.sendRequest(Opcode.msgGet, {
+      'chatId': chatId,
+      'messageIds': [wireId],
+    }, silent: true);
+    final payload = response.payload;
+    if (!response.isOk || payload is! Map) return null;
+    final messages = payload['messages'];
+    if (messages is! List) return null;
+    for (final raw in messages.whereType<Map>()) {
+      if (raw['id']?.toString() == messageId) {
+        return _parseMessage(raw, accountId, chatId);
+      }
     }
     return null;
   }
@@ -785,6 +802,7 @@ class MessagesModule {
     int count = 50,
     int forward = 0,
     int? backward,
+    bool silent = false,
   }) async {
     final payload = {
       'chatId': chatId,
@@ -794,7 +812,11 @@ class MessagesModule {
       'getMessages': true,
     };
 
-    final response = await _api.sendRequest(Opcode.chatHistory, payload);
+    final response = await _api.sendRequest(
+      Opcode.chatHistory,
+      payload,
+      silent: silent,
+    );
 
     if (!response.isOk) return [];
 
@@ -930,6 +952,7 @@ class MessagesModule {
       text: m['text']?.toString(),
       time: _parseIntField(m['time']),
       status: m['status']?.toString(),
+      deleted: m['status'] == 'REMOVED',
       payload: full,
       attachments: parsed.$1,
       isControl: parsed.$2,

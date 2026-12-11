@@ -1322,6 +1322,66 @@ abstract class AppLocalizations {
   /// **'Choose an avatar'**
   String get registrationChooseAvatar;
 
+  /// No description provided for @msgActionsMoreReactions.
+  ///
+  /// In en, this message translates to:
+  /// **'More reactions'**
+  String get msgActionsMoreReactions;
+
+  /// No description provided for @msgActionsSelectMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Select message'**
+  String get msgActionsSelectMessage;
+
+  /// No description provided for @chatMessageNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Message not found or deleted'**
+  String get chatMessageNotFound;
+
+  /// No description provided for @chatMessageNotLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Message not loaded'**
+  String get chatMessageNotLoaded;
+
+  /// No description provided for @chatMessageLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the message'**
+  String get chatMessageLoadFailed;
+
+  /// No description provided for @chatReplySourceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The source chat is unavailable'**
+  String get chatReplySourceUnavailable;
+
+  /// No description provided for @chatReplyDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Message deleted'**
+  String get chatReplyDeleted;
+
+  /// No description provided for @chatReplyYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get chatReplyYou;
+
+  /// No description provided for @chatReplyMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get chatReplyMessage;
+
+  /// No description provided for @chatReplyWrongKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Wrong key'**
+  String get chatReplyWrongKey;
+
   /// No description provided for @msgActionsCopy.
   ///
   /// In en, this message translates to:

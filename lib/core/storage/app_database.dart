@@ -1343,18 +1343,21 @@ class AppDatabase {
     final base = onlyVisible
         ? 'account_id = ? AND chat_id = ? AND deleted = 0'
         : 'account_id = ? AND chat_id = ?';
+    final cursor = centerId == null ? 'time' : '(time, id)';
+    final values = centerId == null ? '?' : '(?, ?)';
+    final cursorArgs = [accountId, chatId, centerTime, ?centerId];
     final older = await db.query(
       'messages',
-      where: '$base AND time <= ?',
-      whereArgs: [accountId, chatId, centerTime],
-      orderBy: 'time DESC',
+      where: '$base AND $cursor <= $values',
+      whereArgs: cursorArgs,
+      orderBy: 'time DESC, id DESC',
       limit: before,
     );
     final newer = await db.query(
       'messages',
-      where: '$base AND time > ?',
-      whereArgs: [accountId, chatId, centerTime],
-      orderBy: 'time ASC',
+      where: '$base AND $cursor > $values',
+      whereArgs: cursorArgs,
+      orderBy: 'time ASC, id ASC',
       limit: after,
     );
     return [...newer.reversed, ...older];

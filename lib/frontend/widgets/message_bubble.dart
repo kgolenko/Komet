@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:komet/main.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import '../../l10n/app_localizations.dart';
 import '../../backend/modules/messages.dart';
 import '../screens/webapp/web_app_bridge.dart';
 import '../screens/webapp/web_app_screen.dart';
@@ -1160,7 +1161,7 @@ class MessageBubble extends StatelessWidget {
                 if (reply != null) ...[
                   _CapIntrinsicWidth(
                     cap: maxBubbleWidth * _replyWidthShare,
-                    child: _buildReplyQuote(cs, textColor, reply),
+                    child: _buildReplyQuote(context, cs, textColor, reply),
                   ),
                   const SizedBox(height: 4),
                 ],
@@ -1184,7 +1185,7 @@ class MessageBubble extends StatelessWidget {
                       right: padding == EdgeInsets.zero ? 8 : 0,
                       bottom: 4,
                     ),
-                    child: _buildReplyQuote(cs, textColor, reply),
+                    child: _buildReplyQuote(context, cs, textColor, reply),
                   ),
                 ),
             ],
@@ -1963,40 +1964,54 @@ class MessageBubble extends StatelessWidget {
         : Text(text, style: style),
   );
 
-  Widget _buildReplyQuote(ColorScheme cs, Color textColor, ReplyInfo reply) {
+  Widget _buildReplyQuote(
+    BuildContext context,
+    ColorScheme cs,
+    Color textColor,
+    ReplyInfo reply,
+  ) {
+    final l10n = AppLocalizations.of(context)!;
     if (!reply.needsResolution) {
-      return _renderReplyQuote(cs, textColor, reply);
+      return _renderReplyQuote(l10n, cs, textColor, reply);
     }
     return _ReplyQuoteResolver(
       message: message,
-      builder: (resolved) => _renderReplyQuote(cs, textColor, resolved),
+      builder: (resolved) => _renderReplyQuote(l10n, cs, textColor, resolved),
     );
   }
 
-  Widget _renderReplyQuote(ColorScheme cs, Color textColor, ReplyInfo reply) {
+  Widget _renderReplyQuote(
+    AppLocalizations l10n,
+    ColorScheme cs,
+    Color textColor,
+    ReplyInfo reply,
+  ) {
     final accent = _senderColor(reply.senderId);
     final name = reply.senderId == myId
-        ? 'Вы'
-        : (ContactCache.get(reply.senderId) ?? 'Сообщение');
+        ? l10n.chatReplyYou
+        : (ContactCache.get(reply.senderId) ?? l10n.chatReplyMessage);
     final rawPreview = reply.previewText();
     final quotedId = reply.messageId;
 
     if (reply.deleted) {
-      return Container(
-        padding: const EdgeInsets.fromLTRB(8, 3, 8, 3),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(6),
-          color: accent.withValues(alpha: 0.10),
-          border: Border(left: BorderSide(color: accent, width: 3)),
-        ),
-        child: Text(
-          'Сообщение удалено',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: textColor.withValues(alpha: 0.7),
-            fontSize: 13,
-            fontStyle: FontStyle.italic,
+      return _tappableReply(
+        reply,
+        Container(
+          padding: const EdgeInsets.fromLTRB(8, 3, 8, 3),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            color: accent.withValues(alpha: 0.10),
+            border: Border(left: BorderSide(color: accent, width: 3)),
+          ),
+          child: Text(
+            l10n.chatReplyDeleted,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: textColor.withValues(alpha: 0.7),
+              fontSize: 13,
+              fontStyle: FontStyle.italic,
+            ),
           ),
         ),
       );
@@ -2031,7 +2046,7 @@ class MessageBubble extends StatelessWidget {
               cipherText: quotedId == null ? '' : rawPreview,
               builder: (decryption) => Text(
                 decryption?.state == MessageDecryptionState.wrongKey
-                    ? 'неверный ключ'
+                    ? l10n.chatReplyWrongKey
                     : (decryption?.plaintext ?? rawPreview),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -2051,15 +2066,17 @@ class MessageBubble extends StatelessWidget {
       ),
     );
 
-    final cb = onReplyTap;
-    if (quotedId != null && quotedId != '0' && cb != null) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => cb(reply),
-        child: quote,
-      );
-    }
-    return quote;
+    return _tappableReply(reply, quote);
+  }
+
+  Widget _tappableReply(ReplyInfo reply, Widget quote) {
+    final onTap = onReplyTap;
+    if (onTap == null) return quote;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onTap(reply),
+      child: quote,
+    );
   }
 
   Widget _buildForwardedInlineText(

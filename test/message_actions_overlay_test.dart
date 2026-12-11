@@ -100,6 +100,50 @@ void main() {
     expect(find.text(_reply), findsNothing);
   });
 
+  for (final interaction in [
+    MessageActionsInteraction.click,
+    MessageActionsInteraction.tap,
+  ]) {
+    testWidgets('${interaction.name} expands to the full reaction catalog', (
+      tester,
+    ) async {
+      const catalog = [
+        ReactionEmoji(emoji: '👍'),
+        ReactionEmoji(emoji: '❤️'),
+        ReactionEmoji(emoji: '🔥'),
+        ReactionEmoji(emoji: '🤣'),
+        ReactionEmoji(emoji: '😭'),
+        ReactionEmoji(emoji: '😍'),
+        ReactionEmoji(emoji: '🤖'),
+        ReactionEmoji(emoji: '👾'),
+      ];
+      final picked = <String>[];
+      await _openMenu(
+        tester,
+        tapPoint: const Offset(120, 200),
+        quickReactions: catalog.take(6).toList(),
+        reactionEmojis: catalog,
+        selectedReaction: '👾',
+        onReact: picked.add,
+        interaction: interaction,
+      );
+
+      await tester.tap(find.byIcon(Symbols.keyboard_arrow_down).hitTestable());
+      await tester.pumpAndSettle();
+      for (final reaction in catalog) {
+        expect(find.text(reaction.emoji).hitTestable(), findsOneWidget);
+      }
+      final selected = find.text('👾').hitTestable();
+      expect(
+        tester.getSemantics(selected).flagsCollection.isSelected,
+        Tristate.isTrue,
+      );
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      expect(picked, ['👾']);
+    });
+  }
+
   testWidgets('right-click omits reactions when picking is unavailable', (
     tester,
   ) async {
@@ -203,6 +247,8 @@ void main() {
       onReply: () => replies++,
     );
 
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);

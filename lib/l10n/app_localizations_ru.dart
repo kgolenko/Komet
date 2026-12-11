@@ -652,6 +652,36 @@ class AppLocalizationsRu extends AppLocalizations {
   String get registrationChooseAvatar => 'Выберите аватар';
 
   @override
+  String get msgActionsMoreReactions => 'Больше реакций';
+
+  @override
+  String get msgActionsSelectMessage => 'Выбрать сообщение';
+
+  @override
+  String get chatMessageNotFound => 'Сообщение не найдено или удалено';
+
+  @override
+  String get chatMessageNotLoaded => 'Сообщение не загружено';
+
+  @override
+  String get chatMessageLoadFailed => 'Не удалось загрузить сообщение';
+
+  @override
+  String get chatReplySourceUnavailable => 'Исходный чат недоступен';
+
+  @override
+  String get chatReplyDeleted => 'Сообщение удалено';
+
+  @override
+  String get chatReplyYou => 'Вы';
+
+  @override
+  String get chatReplyMessage => 'Сообщение';
+
+  @override
+  String get chatReplyWrongKey => 'Неверный ключ';
+
+  @override
   String get msgActionsCopy => 'Копировать';
 
   @override

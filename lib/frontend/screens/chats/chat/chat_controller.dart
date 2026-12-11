@@ -7,6 +7,7 @@ import '../../../../backend/modules/chats.dart';
 import '../../../../backend/modules/messages.dart';
 import '../../../../core/cache/message_session_cache.dart';
 import '../../../../core/config/komet_settings.dart';
+import '../../../../core/protocol/packet.dart';
 import '../../../../core/storage/app_database.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../../main.dart';
@@ -25,6 +26,11 @@ class HistoryGap {
 }
 
 class ChatController extends ChangeNotifier {
+  ChatController({MessagesModule? messagesApi})
+    : _messagesApi = messagesApi ?? messagesModule;
+
+  final MessagesModule _messagesApi;
+
   static const int historyPageSize = 30;
   static const int historyInitialLimit = 50;
   static const int jumpWindowBefore = 40;
@@ -45,6 +51,7 @@ class ChatController extends ChangeNotifier {
   bool isLoadingNewer = false;
   int newerEvictedCount = 0;
 
+  int _historyWindowGeneration = 0;
   final int _cacheGeneration = MessageSessionCache.generation;
 
   CachedMessage? get oldestPersisted =>
@@ -319,56 +326,128 @@ class ChatController extends ChangeNotifier {
     required int targetTime,
   }) async {
     if (myId == 0) return false;
-    if (targetTime <= 0) {
-      final row = await AppDatabase.loadMessage(myId, chatId, targetId);
-      if (!isMounted()) return false;
-      targetTime = row?['time'] as int? ?? 0;
-      if (targetTime <= 0) return false;
-    }
     final onlyVisible = !KometSettings.viewDeleted.value;
+    final row = await AppDatabase.loadMessage(myId, chatId, targetId);
+    if (!isMounted()) return false;
+    final cached = row == null ? null : CachedMessage.fromDbRow(row);
+    if (cached?.isRemoved == true) return false;
 
-    var window = await loadWindowFromDb(
-      targetTime,
-      onlyVisible,
-      centerId: targetId,
+    final window = cached != null
+        ? _pageOnTargetSide(
+            await loadWindowFromDb(
+              cached.time,
+              onlyVisible,
+              centerId: targetId,
+            ),
+            cached.time,
+          )
+        : await _fetchMessageWindow(targetId, targetTime);
+    if (!isMounted() || !window.any((m) => m.id == targetId && !m.isRemoved)) {
+      return false;
+    }
+    final ordered = [...window]
+      ..sort(
+        (a, b) => ChatMessageCursor.of(b).compareTo(ChatMessageCursor.of(a)),
+      );
+    final newest = ChatMessageCursor.of(ordered.first);
+    final newerRows = await AppDatabase.loadMessagesAfter(
+      myId,
+      chatId,
+      afterTime: newest.time,
+      afterId: newest.id,
+      limit: 1,
+      onlyVisible: onlyVisible,
     );
     if (!isMounted()) return false;
 
-    if (!window.any((m) => m.id == targetId)) {
-      final fetched = await messagesModule.fetchHistory(
-        myId,
-        chatId,
-        fromTime: targetTime + 1,
-        forward: jumpWindowAfter,
-        backward: jumpWindowBefore + 1,
-      );
-      if (!isMounted()) return false;
-      if (fetched.isNotEmpty && KometSettings.viewDeleted.value) {
-        await chats.reconcileDeletedFromFetch(myId, chatId, fetched);
-      }
-      window = await loadWindowFromDb(
-        targetTime,
-        onlyVisible,
-        centerId: targetId,
-      );
-      if (!isMounted()) return false;
-    }
-
-    if (!window.any((message) => message.id == targetId)) return false;
-
     final previousOldest = oldestPersisted;
     final previousNewest = newestPersisted;
-    final oldest = window.last;
-    final newest = window.first;
-    if (previousOldest != null && newest.time < previousOldest.time) {
-      _markGap(newest, previousOldest);
+    final reachesPreviousEnd =
+        previousNewest == null ||
+        newest.compareTo(ChatMessageCursor.of(previousNewest)) >= 0;
+    final windowIds = {for (final message in ordered) message.id};
+    if (!messages.any((message) => windowIds.contains(message.id))) {
+      _historyWindowGeneration++;
+      if (cached == null &&
+          previousOldest != null &&
+          newest.time < previousOldest.time) {
+        _markGap(ordered.first, previousOldest);
+      }
       hasMoreHistory = true;
-    } else if (previousNewest != null && previousNewest.time < oldest.time) {
-      _markGap(previousNewest, oldest);
+      hasNewerHistory = newerRows.isNotEmpty || !reachesPreviousEnd;
+      newerEvictedCount = 0;
+      messages = messages.where(isLocalChatMessage).toList();
+    } else {
+      if (previousOldest != null &&
+          ChatMessageCursor.of(
+                ordered.last,
+              ).compareTo(ChatMessageCursor.of(previousOldest)) <
+              0) {
+        hasMoreHistory = true;
+      }
+      if (reachesPreviousEnd) {
+        hasNewerHistory = newerRows.isNotEmpty;
+        if (!hasNewerHistory) newerEvictedCount = 0;
+      }
     }
-    mergeMessages(window, anchorId: targetId);
+    if (!hasNewerHistory) {
+      gaps.removeWhere((gap) => gap.tailTime <= ordered.last.time);
+    }
+    mergeMessages(ordered, anchorId: targetId);
     persistSessionCache();
     return true;
+  }
+
+  List<CachedMessage> _pageOnTargetSide(
+    List<CachedMessage> page,
+    int targetTime,
+  ) {
+    if (gaps.isEmpty) return page;
+    return page.where((message) {
+      return gaps.every((gap) {
+        if (targetTime <= gap.edgeTime) return message.time <= gap.edgeTime;
+        if (targetTime >= gap.tailTime) return message.time >= gap.tailTime;
+        return message.time > gap.edgeTime && message.time < gap.tailTime;
+      });
+    }).toList();
+  }
+
+  Future<List<CachedMessage>> _fetchMessageWindow(
+    String targetId,
+    int targetTime,
+  ) async {
+    CachedMessage? original;
+    try {
+      original = await _messagesApi.getMessageById(myId, chatId, targetId);
+    } on PacketError catch (error) {
+      if (error is SessionExpiredException || targetTime <= 0) rethrow;
+      logger.w('Could not look up the message by ID: $error');
+    }
+    if (!isMounted() || original?.isRemoved == true) return [];
+    final knownTime = original?.time ?? 0;
+    final time = knownTime > 0 ? knownTime : targetTime;
+    if (time <= 0) return [];
+    final fetched = await _messagesApi.fetchHistory(
+      myId,
+      chatId,
+      fromTime: time + 1,
+      forward: jumpWindowAfter,
+      backward: jumpWindowBefore + 1,
+      silent: true,
+    );
+    if (!isMounted()) return [];
+    if (fetched.any((message) => message.id == targetId && message.isRemoved)) {
+      return [];
+    }
+    if (fetched.isNotEmpty && KometSettings.viewDeleted.value) {
+      await chats.reconcileDeletedFromFetch(myId, chatId, fetched);
+    }
+    if (original != null && !fetched.any((message) => message.id == targetId)) {
+      final row = await AppDatabase.loadMessage(myId, chatId, targetId);
+      if (row != null && CachedMessage.fromDbRow(row).isRemoved) return [];
+      return [...fetched, original];
+    }
+    return fetched;
   }
 
   void _markGap(CachedMessage edge, CachedMessage tail) {
@@ -393,6 +472,8 @@ class ChatController extends ChangeNotifier {
       return 0;
     }
 
+    final generation = _historyWindowGeneration;
+    bool isCurrent() => isMounted() && generation == _historyWindowGeneration;
     loadingGap = true;
     try {
       final onlyVisible = !KometSettings.viewDeleted.value;
@@ -401,17 +482,17 @@ class ChatController extends ChangeNotifier {
         gap.tailTime,
         onlyVisible,
       );
-      if (!isMounted()) return 0;
+      if (!isCurrent()) return 0;
 
       if (slice.length < gapPageSize) {
-        final fetched = await messagesModule.fetchHistory(
+        final fetched = await _messagesApi.fetchHistory(
           myId,
           chatId,
           fromTime: gap.edgeTime,
           forward: gapPageSize,
           backward: 0,
         );
-        if (!isMounted()) return 0;
+        if (!isCurrent()) return 0;
         if (fetched.isNotEmpty && KometSettings.viewDeleted.value) {
           await chats.reconcileDeletedFromFetch(myId, chatId, fetched);
         }
@@ -420,7 +501,7 @@ class ChatController extends ChangeNotifier {
           gap.tailTime,
           onlyVisible,
         );
-        if (!isMounted()) return 0;
+        if (!isCurrent()) return 0;
         if (refreshed.length <= slice.length) {
           if (refreshed.isNotEmpty) {
             mergeMessages(refreshed, anchorId: beforeApply?.call());
@@ -495,7 +576,7 @@ class ChatController extends ChangeNotifier {
       );
 
       if (older.length < size) {
-        final fetched = await messagesModule.fetchHistory(
+        final fetched = await _messagesApi.fetchHistory(
           myId,
           chatId,
           fromTime: oldest.time + 1,
@@ -586,8 +667,11 @@ class ChatController extends ChangeNotifier {
     hasNewerHistory = false;
     newerEvictedCount = 0;
     hasMoreHistory = true;
+    final latestWindow = _pageOnTargetSide(page, page.first.time);
     messages = messages.where(isLocalChatMessage).toList();
-    mergeMessages(page);
+    gaps.clear();
+    _historyWindowGeneration++;
+    mergeMessages(latestWindow);
     persistSessionCache();
     return true;
   }
@@ -625,7 +709,7 @@ class ChatController extends ChangeNotifier {
     }
 
     try {
-      final serverMessages = await messagesModule.fetchHistory(myId, chatId);
+      final serverMessages = await _messagesApi.fetchHistory(myId, chatId);
       chats.markHistoryFetched(chatId);
       if (KometSettings.viewDeleted.value) {
         await chats.reconcileDeletedFromFetch(myId, chatId, serverMessages);

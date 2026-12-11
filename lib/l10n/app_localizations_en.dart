@@ -648,6 +648,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get registrationChooseAvatar => 'Choose an avatar';
 
   @override
+  String get msgActionsMoreReactions => 'More reactions';
+
+  @override
+  String get msgActionsSelectMessage => 'Select message';
+
+  @override
+  String get chatMessageNotFound => 'Message not found or deleted';
+
+  @override
+  String get chatMessageNotLoaded => 'Message not loaded';
+
+  @override
+  String get chatMessageLoadFailed => 'Could not load the message';
+
+  @override
+  String get chatReplySourceUnavailable => 'The source chat is unavailable';
+
+  @override
+  String get chatReplyDeleted => 'Message deleted';
+
+  @override
+  String get chatReplyYou => 'You';
+
+  @override
+  String get chatReplyMessage => 'Message';
+
+  @override
+  String get chatReplyWrongKey => 'Wrong key';
+
+  @override
   String get msgActionsCopy => 'Copy';
 
   @override

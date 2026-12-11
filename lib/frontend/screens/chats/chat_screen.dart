@@ -253,6 +253,8 @@ class ForwardRequest {
   );
 }
 
+typedef _ChatReturnAnchor = ({String id, int time, double alignment});
+
 class ReplyRequest {
   final int sourceChatId;
   final CachedMessage message;
@@ -391,11 +393,13 @@ class _ChatScreenState extends State<ChatScreen>
   int? _unreadAnchorTime;
   bool _awaitingPosition = false;
   bool _navigatingToTarget = false;
+  bool _scrollingToTarget = false;
   bool _initialPositionDone = false;
   bool _positioningInFlight = false;
   bool _initialTargetHandled = false;
   int _historyAutoloadSuppressCount = 0;
-  bool get _historyAutoloadSuppressed => _historyAutoloadSuppressCount > 0;
+  bool get _historyAutoloadSuppressed =>
+      _historyAutoloadSuppressCount > 0 || _navigatingToTarget;
   int _readMarkTime = 0;
   Timer? _readMarkTimer;
   bool _desktopReadViewportVisible = false;
@@ -759,8 +763,7 @@ class _ChatScreenState extends State<ChatScreen>
     retain: _consumeRetainOffset,
   );
   int _listEpoch = 0;
-  final List<({String id, int time, double pixels, double alignment})>
-      _returnStack = [];
+  final List<_ChatReturnAnchor> _returnStack = [];
   bool _returningToAnchor = false;
   final Map<int, GlobalKey> _separatorKeys = {};
   String? _lastSentId;
@@ -1436,7 +1439,10 @@ class _ChatScreenState extends State<ChatScreen>
   void _forwardMessageById(String messageId) {
     final message = _messages.where((m) => m.id == messageId).firstOrNull;
     if (message == null) {
-      showCustomNotification(context, 'Сообщение не загружено');
+      showCustomNotification(
+        context,
+        AppLocalizations.of(context)!.chatMessageNotLoaded,
+      );
       return;
     }
     unawaited(_forwardMessages([message]));
@@ -1491,7 +1497,9 @@ class _ChatScreenState extends State<ChatScreen>
             !identical(ChatScreen._visibleDesktopChat, this))) {
       return;
     }
-    if (_awaitingPosition || !_initialPositionDone) return;
+    if (_awaitingPosition || _navigatingToTarget || !_initialPositionDone) {
+      return;
+    }
     if (!_scrollController.hasClients) return;
     final listBox = _listKey.currentContext?.findRenderObject();
     if (listBox is! RenderBox) return;
@@ -2026,27 +2034,18 @@ class _ChatScreenState extends State<ChatScreen>
     return true;
   }
 
-  Future<void> _loadMessageWindow(String messageId, int targetTime) async {
-    _historyAutoloadSuppressCount++;
-    try {
-      final found = await _chatController.loadMessageWindow(
-        targetId: messageId,
-        targetTime: targetTime,
-      );
-      if (!found && mounted && targetTime <= 0) {
-        await _walkHistoryBack(
-          reached: () => _messages.any((m) => m.id == messageId),
-          maxPages: 10,
-        );
-      }
-    } finally {
-      _historyAutoloadSuppressCount--;
-    }
-    if (!mounted) return;
+  Future<bool> _loadMessageWindow(String messageId, int targetTime) async {
+    final found = await _chatController.loadMessageWindow(
+      targetId: messageId,
+      targetTime: targetTime,
+    );
+    if (!mounted || !found) return false;
     _syncReactionNotifiersFromMessages();
+    _pruneReactionNotifiers();
     _bumpMessages();
     _loadForwardedSenderNames();
     _loadGroupSenderNames();
+    return true;
   }
 
   Future<void> _walkHistoryBack({
@@ -2527,9 +2526,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (!useSharedText && draft != null) {
       _draftController.setFormatRanges(draft.links);
     }
-    _draftController.selection = TextSelection.collapsed(
-      offset: text.length,
-    );
+    _draftController.selection = TextSelection.collapsed(offset: text.length);
   }
 
   void _saveDraft() {
@@ -2540,9 +2537,9 @@ class _ChatScreenState extends State<ChatScreen>
         _myId,
         widget.chatId,
         content.text,
-        links: parseFormatElements(content.elements)
-            .where((range) => range.format == TextFormat.link)
-            .toList(),
+        links: parseFormatElements(
+          content.elements,
+        ).where((range) => range.format == TextFormat.link).toList(),
       ),
     );
   }
@@ -4123,17 +4120,18 @@ class _ChatScreenState extends State<ChatScreen>
 
       if (controller.hasNewerHistory) {
         controller.mergeMessages(
-          middle.where((message) =>
-              visibleOldest <= message.time && message.time <= visibleNewest).toList(),
+          middle
+              .where(
+                (message) =>
+                    visibleOldest <= message.time &&
+                    message.time <= visibleNewest,
+              )
+              .toList(),
           anchorId: anchor,
           refreshPayload: true,
         );
       } else {
-        controller.mergeLatest(
-          server,
-          anchorId: anchor,
-          refreshPayload: true,
-        );
+        controller.mergeLatest(server, anchorId: anchor, refreshPayload: true);
       }
       _syncReactionNotifiersFromMessages(updateExisting: true);
       _pruneReactionNotifiers();
@@ -4920,100 +4918,39 @@ class _ChatScreenState extends State<ChatScreen>
     });
   }
 
-  void _pushReturnAnchor(String messageId) {
-    if (!_scrollController.hasClients) return;
-    final listBox = _listKey.currentContext?.findRenderObject();
-    final dy = _messageOffsetInList(messageId);
-    final viewportH = listBox is RenderBox ? listBox.size.height : 0.0;
-    final alignment = viewportH > 0 && dy != null
-        ? (dy / viewportH).clamp(0.0, 1.0)
-        : 0.5;
-    final message = _messages
-        .where((message) => message.id == messageId)
-        .firstOrNull;
-    if (message == null) return;
-    _returnStack.add((
+  _ChatReturnAnchor? _captureReturnAnchor(String messageId) {
+    final message = _messages.where((m) => m.id == messageId).firstOrNull;
+    if (message == null || !_scrollController.hasClients) return null;
+    return (
       id: messageId,
       time: message.time,
-      pixels: _scrollController.position.pixels,
-      alignment: alignment.toDouble(),
-    ));
-    if (!_scrollDownVisible) {
-      _scrollDownVisible = true;
-      _scrollDownAnimController.forward();
-    }
+      alignment: _messageAlignmentInList(messageId) ?? 0.5,
+    );
   }
 
   void _onScrollDownTap() {
-    if (_returningToAnchor || _navigatingToTarget) return;
-    if (!_scrollController.hasClients) {
-      _scrollToBottom();
-      return;
-    }
-    final pixels = _scrollController.position.pixels;
+    if (_returningToAnchor || _navigatingToTarget || _scrollingToTarget) return;
     while (_returnStack.isNotEmpty) {
       final anchor = _returnStack.removeLast();
-      final isLoaded = _messages.any((m) => m.id == anchor.id);
-      if (!isLoaded || anchor.pixels < pixels) {
-        _returningToAnchor = true;
-        unawaited(
-          _returnToAnchor(
-            anchor,
-          ).whenComplete(() => _returningToAnchor = false),
-        );
-        return;
+      final alignment = _messageAlignmentInList(anchor.id);
+      if (alignment != null && (alignment - anchor.alignment).abs() < 0.01) {
+        continue;
       }
-    }
-    _scrollToBottom();
-  }
-
-  Future<void> _returnToAnchor(
-    ({String id, int time, double pixels, double alignment}) anchor,
-  ) async {
-    if (!_messages.any((message) => message.id == anchor.id)) {
-      await _loadMessageWindow(anchor.id, anchor.time);
-      if (mounted && _messages.any((message) => message.id == anchor.id)) {
-        await _scrollToMessagePrecise(anchor.id, alignment: anchor.alignment);
-      }
+      _returningToAnchor = true;
+      unawaited(
+        _runGoToMessage(
+          anchor.id,
+          anchor.time,
+          alignment: anchor.alignment,
+          highlight: false,
+        ).whenComplete(() {
+          _returningToAnchor = false;
+          if (mounted) _updateScrollDownVisible();
+        }),
+      );
       return;
     }
-    final pos = _scrollController.position;
-    final runway = pos.viewportDimension;
-    final target = anchor.pixels.clamp(
-      pos.minScrollExtent,
-      pos.maxScrollExtent,
-    );
-    final distance = (pos.pixels - target).abs();
-    final far = distance > runway * _scrollDownTeleportFactor;
-
-    if (!far) {
-      await _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-      if (!mounted) return;
-      await _scrollToMessagePrecise(anchor.id, alignment: anchor.alignment);
-      return;
-    }
-
-    _jumpCacheExtent.value = _jumpCacheExtentPx;
-    if (target + runway < distance) {
-      _listEpoch++;
-      _bumpMessages();
-      _scrollController.jumpTo(target + runway);
-      await _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-      if (!mounted) return;
-    }
-    await _scrollToMessagePrecise(anchor.id, alignment: anchor.alignment);
-    if (!mounted) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _jumpCacheExtent.value = null;
-    });
+    unawaited(_scrollToBottom());
   }
 
   bool _isNearBottom() {
@@ -5147,73 +5084,48 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _openReply(ReplyInfo reply, String fromId) async {
+    if (_navigatingToTarget || _scrollingToTarget || _returningToAnchor) return;
+    final l10n = AppLocalizations.of(context)!;
     final id = reply.messageId;
-    if (id == null) return;
+    if (reply.deleted || id == null || id.isEmpty || id == '0') {
+      showCustomNotification(context, l10n.chatMessageNotFound);
+      return;
+    }
     final sourceChatId = reply.chatId ?? widget.chatId;
     final time = reply.time ?? messageIdToTime(int.tryParse(id) ?? 0);
     if (sourceChatId == widget.chatId) {
-      if (_messages.any((message) => message.id == id)) {
-        _jumpToMessage(id, fromId: fromId);
-      } else {
-        _pushReturnAnchor(fromId);
-        setState(_beginTargetNavigation);
-        await _runGoToMessage(id, time);
-      }
+      await _runGoToMessage(id, time, fromId: fromId, alignment: 0.4);
       return;
     }
 
-    await chats.ensureChatCached(api, _myId, sourceChatId);
+    setState(_beginTargetNavigation);
+    CachedChat? source;
+    try {
+      await chats.ensureChatCached(api, _myId, sourceChatId);
+      if (!mounted) return;
+      source = (await chats.getChat(_myId, sourceChatId)).firstOrNull;
+    } catch (error) {
+      logger.w('Could not open the chat containing the quoted message: $error');
+    } finally {
+      _finishTargetNavigation();
+    }
     if (!mounted) return;
-    final rows = await chats.getChat(_myId, sourceChatId);
-    if (!mounted) return;
-    final source = rows.firstOrNull;
-    if (source == null) {
-      showCustomNotification(context, 'Чат недоступен');
+    final sourceChat = source;
+    if (sourceChat == null) {
+      showCustomNotification(context, l10n.chatReplySourceUnavailable);
       return;
     }
     pushSwipeable(
       context,
       (_) => ChatScreen(
         chatId: sourceChatId,
-        name: source.title ?? 'Чат',
-        imageUrl: source.iconUrl ?? '',
-        chatType: source.type,
+        name: sourceChat.title ?? l10n.contactProfileActionChat,
+        imageUrl: sourceChat.iconUrl ?? '',
+        chatType: sourceChat.type,
         initialMessageId: id,
         initialMessageTime: time,
       ),
     );
-  }
-
-  void _jumpToMessage(String messageId, {String? fromId}) {
-    final index = _messages.indexWhere((m) => m.id == messageId);
-    if (index == -1) {
-      showCustomNotification(context, 'Сообщение не загружено');
-      return;
-    }
-
-    if (fromId != null) _pushReturnAnchor(fromId);
-
-    final key = _keyForMessage(messageId);
-    final ctx = key.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-        alignment: 0.4,
-      );
-    } else {
-      unawaited(_scrollToMessagePrecise(messageId, alignment: 0.4));
-    }
-
-    _highlightTimer?.cancel();
-    _highlightMessageId.value = messageId;
-    _highlightTimer = Timer(const Duration(milliseconds: 1400), () {
-      if (!mounted) return;
-      if (_highlightMessageId.value == messageId) {
-        _highlightMessageId.value = null;
-      }
-    });
   }
 
   final Map<String, GlobalKey> _messageKeys = {};
@@ -5272,32 +5184,61 @@ class _ChatScreenState extends State<ChatScreen>
     await _runGoToMessage(id, widget.initialMessageTime ?? 0);
   }
 
-  Future<void> _runGoToMessage(String id, int targetTime) async {
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
-
-    if (!_messages.any((m) => m.id == id)) {
-      await _loadMessageWindow(id, targetTime);
-      if (!mounted) return;
+  Future<void> _runGoToMessage(
+    String id,
+    int targetTime, {
+    String? fromId,
+    double alignment = 0.32,
+    bool highlight = true,
+  }) async {
+    if (_scrollingToTarget) return;
+    _scrollingToTarget = true;
+    final l10n = AppLocalizations.of(context)!;
+    final returnAnchor = fromId == null ? null : _captureReturnAnchor(fromId);
+    _historyAutoloadSuppressCount++;
+    try {
+      final loaded = _messages.where((message) => message.id == id).firstOrNull;
+      if (loaded?.isRemoved == true) {
+        showCustomNotification(context, l10n.chatMessageNotFound);
+        return;
+      }
+      if (loaded == null) {
+        if (!_navigatingToTarget) setState(_beginTargetNavigation);
+        final found =
+            !_commentsMode && await _loadMessageWindow(id, targetTime);
+        if (!mounted) return;
+        if (!found) {
+          showCustomNotification(context, l10n.chatMessageNotFound);
+          return;
+        }
+      }
+      _pinnedMessageId = null;
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
+      await _scrollToMessagePrecise(id, alignment: alignment);
+      if (!mounted) return;
+      if (returnAnchor != null) _returnStack.add(returnAnchor);
+      if (highlight) _highlightMessage(id);
+    } catch (error) {
+      logger.w('Could not jump to the message: $error');
+      if (mounted) showCustomNotification(context, l10n.chatMessageLoadFailed);
+    } finally {
+      _scrollingToTarget = false;
+      _historyAutoloadSuppressCount--;
+      if (_navigatingToTarget) _finishTargetNavigation();
+      if (mounted) {
+        _updateScrollDownVisible();
+        _scheduleReadMarker();
+      }
     }
+  }
 
-    if (!_messages.any((m) => m.id == id)) {
-      if (mounted) showCustomNotification(context, 'Сообщение не загружено');
-      _finishTargetNavigation();
-      return;
-    }
-
+  void _highlightMessage(String id) {
     _highlightTimer?.cancel();
     _highlightMessageId.value = id;
-    _highlightTimer = Timer(const Duration(milliseconds: 2200), () {
-      if (!mounted) return;
-      if (_highlightMessageId.value == id) _highlightMessageId.value = null;
+    _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) _highlightMessageId.value = null;
     });
-
-    await _scrollToMessagePrecise(id);
-    _finishTargetNavigation();
   }
 
   ({int min, int max})? _laidOutMessageRange(List<Object> items) {
@@ -5416,7 +5357,10 @@ class _ChatScreenState extends State<ChatScreen>
     );
     if (pos == -1) {
       if (notifyIfMissing) {
-        showCustomNotification(context, 'Сообщение не загружено');
+        showCustomNotification(
+          context,
+          AppLocalizations.of(context)!.chatMessageNotLoaded,
+        );
       }
       onSettled?.call();
       return;
@@ -5429,16 +5373,7 @@ class _ChatScreenState extends State<ChatScreen>
       _jumpNearMessage(messageId);
     }
 
-    if (highlight) {
-      _highlightTimer?.cancel();
-      _highlightMessageId.value = messageId;
-      _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
-        if (!mounted) return;
-        if (_highlightMessageId.value == messageId) {
-          _highlightMessageId.value = null;
-        }
-      });
-    }
+    if (highlight) _highlightMessage(messageId);
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _alignLoadedMessage(messageId, alignment, 0, onSettled: onSettled),
     );
@@ -6133,25 +6068,28 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Widget _buildMessagesArea() {
-    final showShimmer = _messages.isEmpty
-        ? _isLoading
-        : (_awaitingPosition || _navigatingToTarget);
+    final showShimmer =
+        _navigatingToTarget ||
+        (_messages.isEmpty ? _isLoading : _awaitingPosition);
     return Stack(
       fit: StackFit.expand,
       children: [
-        Opacity(
-          opacity: showShimmer ? 0.0 : 1.0,
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (notification is ScrollStartNotification &&
-                  notification.dragDetails != null) {
-                _userGestureEpoch++;
-              } else if (notification is ScrollEndNotification) {
-                _updateReadMarker();
-              }
-              return false;
-            },
-            child: _buildMessagesList(),
+        IgnorePointer(
+          ignoring: showShimmer,
+          child: Opacity(
+            opacity: showShimmer ? 0.0 : 1.0,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is ScrollStartNotification &&
+                    notification.dragDetails != null) {
+                  _userGestureEpoch++;
+                } else if (notification is ScrollEndNotification) {
+                  _updateReadMarker();
+                }
+                return false;
+              },
+              child: _buildMessagesList(),
+            ),
           ),
         ),
         if (showShimmer)
@@ -8082,9 +8020,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       final dpr = math.min(MediaQuery.devicePixelRatioOf(ctx), 2.0);
       try {
         snapshot = renderObject.toImageSync(pixelRatio: dpr);
-      } catch (_) {
-        return;
-      }
+      } catch (_) {}
       Haptics.tap();
     }
 
@@ -8095,7 +8031,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
         ?.toString();
     final available = onReact == null
         ? const <ReactionEmoji>[]
-        : _reactionEmojis(settings);
+        : _reactionEmojis(settings, selectedReaction);
     showMessageActions(
       context: ctx,
       snapshot: snapshot,
@@ -8118,6 +8054,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
       onForward: widget.onForward,
       allowCopy: widget.allowCopy,
       onSelectAllText: selectedText == null ? null : textSelection?.selectAll,
+      onSelectMessage: isClick ? null : widget.onEnterSelection,
       tapRegionGroup: textSelection,
       onMarkUnread: widget.onMarkUnread,
       onPin: widget.onPin,
@@ -8130,7 +8067,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
           ? null
           : () async {
               await animojiModule.ensureLoaded();
-              return _reactionEmojis(settings);
+              return _reactionEmojis(settings, selectedReaction);
             },
       onDispose: controller.dispose,
     );
@@ -8152,12 +8089,14 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     return quick;
   }
 
-  List<ReactionEmoji> _reactionEmojis(ChatReactionSettings settings) =>
-      ReactionEmoji.available(
-        animojis: animojiModule.animojis,
-        fallback: AnimojiModule.fallbackReactions,
-        settings: settings,
-      );
+  List<ReactionEmoji> _reactionEmojis(
+    ChatReactionSettings settings,
+    String? selected,
+  ) => ReactionEmoji.available(
+    animojis: animojiModule.animojis,
+    fallback: [...AnimojiModule.fallbackReactions, ?selected],
+    settings: settings,
+  );
 
   void _onSecondaryTapDown(TapDownDetails details) {
     _openTimer?.cancel();
@@ -8213,7 +8152,11 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
   void _handleLongPressStart(Offset globalPosition) {
     _textSelectionPress = false;
     if (!widget.isSelectionActive()) {
-      widget.onEnterSelection();
+      _openTimer?.cancel();
+      _openMenu(
+        interaction: MessageActionsInteraction.tap,
+        tapPoint: globalPosition,
+      );
       return;
     }
     final selected = widget.selectedIds.value.contains(widget.message.id);
