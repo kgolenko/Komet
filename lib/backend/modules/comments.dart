@@ -171,6 +171,7 @@ class CommentsModule {
     required int fromTime,
     int forward = 30,
     int backward = 15,
+    bool silent = false,
   }) async {
     _accountId = accountId;
     final payload = <String, dynamic>{
@@ -182,7 +183,11 @@ class CommentsModule {
       'getMessages': true,
     };
 
-    final response = await _api.sendRequest(Opcode.chatHistory, payload);
+    final response = await _api.sendRequest(
+      Opcode.chatHistory,
+      payload,
+      silent: silent,
+    );
     if (!response.isOk) return const [];
     final data = response.payload;
     if (data is! Map) return const [];

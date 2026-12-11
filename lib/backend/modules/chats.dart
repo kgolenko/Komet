@@ -1786,10 +1786,14 @@ class ChatsModule {
   Future<void> clearCache(int accountId) =>
       AppDatabase.clearChatsCache(accountId);
 
-  Future<Map<String, dynamic>?> getChatInfo(Api api, int chatId) async {
+  Future<Map<String, dynamic>?> getChatInfo(
+    Api api,
+    int chatId, {
+    bool silent = false,
+  }) async {
     final packet = await api.sendRequest(Opcode.chatInfo, {
       'chatIds': [chatId],
-    });
+    }, silent: silent);
     if (packet.isError) return null;
     final payload = packet.payload as Map?;
     final chats = payload?['chats'] as List?;
@@ -1902,11 +1906,16 @@ class ChatsModule {
     return (chat: cached, subscribersCount: count is int ? count : null);
   }
 
-  Future<bool> ensureChatCached(Api api, int accountId, int chatId) async {
+  Future<bool> ensureChatCached(
+    Api api,
+    int accountId,
+    int chatId, {
+    bool silent = false,
+  }) async {
     final rows = await AppDatabase.loadChat(accountId, chatId);
     if (rows.isNotEmpty) return true;
     try {
-      final info = await getChatInfo(api, chatId);
+      final info = await getChatInfo(api, chatId, silent: silent);
       if (info == null) return false;
       await cacheServerChat(info, accountId, inList: false);
       return true;

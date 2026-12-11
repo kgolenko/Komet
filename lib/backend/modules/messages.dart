@@ -13,7 +13,7 @@ import '../../core/utils/logger.dart';
 import '../../core/utils/text_format.dart';
 import '../../models/attachment.dart';
 import '../../models/chat_reaction_settings.dart';
-import 'chats.dart' show chats, messageIdToTime;
+import 'chats.dart' show CachedChat, chats, messageIdToTime;
 
 class ContactCache {
   static final Map<int, String> _nameCache = {};
@@ -396,6 +396,21 @@ class ReplyInfo {
   bool get needsResolution =>
       !deleted && messageId != null && (senderId == 0 || previewText().isEmpty);
 
+  int chatIdFor(
+    int currentChatId, {
+    bool isDialog = false,
+    bool inCommentThread = false,
+  }) {
+    final linkedChatId = chatId;
+    if (linkedChatId == null ||
+        linkedChatId == 0 ||
+        inCommentThread ||
+        (isDialog && linkedChatId == -currentChatId)) {
+      return currentChatId;
+    }
+    return linkedChatId;
+  }
+
   static ReplyInfo? fromPayload(Map<String, dynamic>? payload) {
     final link = payload?['link'];
     if (link is! Map || link['type']?.toString().toUpperCase() != 'REPLY') {
@@ -719,20 +734,56 @@ class MessagesModule {
 
   final _messageRequests = <(int, int, String), Future<CachedMessage?>>{};
 
-  Future<ReplyInfo?> resolveReply(CachedMessage message) async {
+  Future<ReplyInfo?> resolveReply(
+    CachedMessage message, {
+    bool isDialog = false,
+  }) async {
     final reply = message.replyInfo;
     if (reply == null || !reply.needsResolution) return reply;
 
+    final accountId = message.accountId;
+    final currentChatId = message.chatId;
+    final sourceChatId = reply.chatIdFor(
+      currentChatId,
+      isDialog: isDialog,
+      inCommentThread: message.payload?['postId'] != null,
+    );
+    final id = reply.messageId!;
     try {
-      final original = await getMessageById(
-        message.accountId,
-        reply.chatId ?? message.chatId,
-        reply.messageId!,
-      );
+      final local = await _lookupReplyOriginal(accountId, currentChatId, id);
+      if (local != null) return reply.withOriginal(local);
+
+      if (sourceChatId == currentChatId ||
+          await getReplySourceChat(accountId, sourceChatId) == null) {
+        return reply;
+      }
+      final original = await _lookupReplyOriginal(accountId, sourceChatId, id);
       return original == null ? reply : reply.withOriginal(original);
     } catch (error) {
       logger.w('Could not resolve the quoted message: $error');
       return reply;
+    }
+  }
+
+  Future<CachedChat?> getReplySourceChat(int accountId, int chatId) async {
+    if (!await chats.ensureChatCached(_api, accountId, chatId, silent: true)) {
+      return null;
+    }
+    return (await chats.getChat(accountId, chatId)).firstOrNull;
+  }
+
+  Future<CachedMessage?> _lookupReplyOriginal(
+    int accountId,
+    int chatId,
+    String messageId,
+  ) async {
+    try {
+      return await getMessageById(accountId, chatId, messageId);
+    } on SessionExpiredException {
+      rethrow;
+    } catch (error) {
+      logger.w('Could not look up the quoted message in chat $chatId: $error');
+      return null;
     }
   }
 

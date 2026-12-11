@@ -32,10 +32,11 @@ CachedMessage testMessage(
   String text,
   int time, {
   Map<String, dynamic>? payload,
+  int chatId = testChatId,
 }) => CachedMessage(
   id: id,
   accountId: testAccountId,
-  chatId: testChatId,
+  chatId: chatId,
   senderId: testAccountId,
   text: text,
   time: time,
@@ -48,6 +49,9 @@ Future<void> openCachedChat(
   List<CachedMessage> messages, {
   required String visibleText,
   bool comments = false,
+  int chatId = testChatId,
+  Map<int, List<CachedMessage>> otherChats = const {},
+  List<NavigatorObserver> observers = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
   MacOSFlutterLocalNotificationsPlugin.registerWith();
@@ -76,25 +80,34 @@ Future<void> openCachedChat(
   await tester.runAsync(() async {
     await AppDatabase.init();
     await AppDatabase.saveProfile(ProfileData.stub(testAccountId));
+    final fixtures = {chatId: messages, ...otherChats};
     await AppDatabase.saveChats([
-      CachedChat(
-        id: testChatId,
-        accountId: testAccountId,
-        type: type,
-        title: 'Synthetic chat',
-        unreadCount: 0,
-        lastEventTime: messages.last.time,
-        lastMsgTime: messages.last.time,
-        lastMsgId: int.tryParse(messages.last.id),
-        cachedAt: 100,
-        dontDisturbUntil: ChatsModule.muteOff,
-        isOnline: false,
-        seenTime: 0,
-        participants: const {},
-      ).toDbRow(),
+      for (final entry in fixtures.entries)
+        CachedChat(
+          id: entry.key,
+          accountId: testAccountId,
+          type: type,
+          title: entry.key == 0
+              ? 'Saved messages'
+              : 'Synthetic chat ${entry.key}',
+          unreadCount: 0,
+          lastEventTime: entry.value.lastOrNull?.time ?? 0,
+          lastMsgTime: entry.value.lastOrNull?.time,
+          lastMsgId: int.tryParse(entry.value.lastOrNull?.id ?? ''),
+          cachedAt: 100,
+          dontDisturbUntil: ChatsModule.muteOff,
+          isOnline: false,
+          seenTime: 0,
+          participants: const {},
+        ).toDbRow(),
     ]);
-    await AppDatabase.saveMessages(messages.map((m) => m.toDbRow()).toList());
-    chats.markHistoryFetched(testChatId);
+    await AppDatabase.saveMessages([
+      for (final messages in fixtures.values)
+        ...messages.map((m) => m.toDbRow()),
+    ]);
+    for (final id in fixtures.keys) {
+      chats.markHistoryFetched(id);
+    }
   });
 
   await tester.pumpWidget(
@@ -102,8 +115,9 @@ Future<void> openCachedChat(
       locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      navigatorObservers: observers,
       home: ChatScreen(
-        chatId: testChatId,
+        chatId: chatId,
         name: 'Synthetic chat',
         imageUrl: '',
         chatType: type,

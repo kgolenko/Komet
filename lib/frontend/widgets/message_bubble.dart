@@ -616,9 +616,14 @@ class _ReactionAnimojiGlyphState extends State<_ReactionAnimojiGlyph> {
 }
 
 class _ReplyQuoteResolver extends StatefulWidget {
-  const _ReplyQuoteResolver({required this.message, required this.builder});
+  const _ReplyQuoteResolver({
+    required this.message,
+    required this.isDialog,
+    required this.builder,
+  });
 
   final CachedMessage message;
+  final bool isDialog;
   final Widget Function(ReplyInfo) builder;
 
   @override
@@ -626,15 +631,19 @@ class _ReplyQuoteResolver extends StatefulWidget {
 }
 
 class _ReplyQuoteResolverState extends State<_ReplyQuoteResolver> {
-  late Future<ReplyInfo?> _reply = messagesModule.resolveReply(widget.message);
+  late Future<ReplyInfo?> _reply = _resolve();
+
+  Future<ReplyInfo?> _resolve() =>
+      messagesModule.resolveReply(widget.message, isDialog: widget.isDialog);
 
   @override
   void didUpdateWidget(covariant _ReplyQuoteResolver oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.message.payload, widget.message.payload) ||
+        oldWidget.isDialog != widget.isDialog ||
         oldWidget.message.accountId != widget.message.accountId ||
         oldWidget.message.chatId != widget.message.chatId) {
-      _reply = messagesModule.resolveReply(widget.message);
+      _reply = _resolve();
     }
   }
 
@@ -1976,6 +1985,7 @@ class MessageBubble extends StatelessWidget {
     }
     return _ReplyQuoteResolver(
       message: message,
+      isDialog: chatType == 'DIALOG',
       builder: (resolved) => _renderReplyQuote(l10n, cs, textColor, resolved),
     );
   }
@@ -2041,7 +2051,11 @@ class MessageBubble extends StatelessWidget {
           if (rawPreview.isNotEmpty)
             DecryptedContent(
               accountId: message.accountId,
-              chatId: reply.chatId ?? message.chatId,
+              chatId: reply.chatIdFor(
+                message.chatId,
+                isDialog: chatType == 'DIALOG',
+                inCommentThread: message.payload?['postId'] != null,
+              ),
               messageId: quotedId ?? '',
               cipherText: quotedId == null ? '' : rawPreview,
               builder: (decryption) => Text(

@@ -2035,6 +2035,10 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<bool> _loadMessageWindow(String messageId, int targetTime) async {
+    final postId = widget.commentPostId;
+    if (postId != null) {
+      return _loadCommentWindow(postId, messageId, targetTime);
+    }
     final found = await _chatController.loadMessageWindow(
       targetId: messageId,
       targetTime: targetTime,
@@ -2045,6 +2049,39 @@ class _ChatScreenState extends State<ChatScreen>
     _bumpMessages();
     _loadForwardedSenderNames();
     _loadGroupSenderNames();
+    return true;
+  }
+
+  Future<bool> _loadCommentWindow(
+    String postId,
+    String messageId,
+    int targetTime,
+  ) async {
+    if (targetTime <= 0) return false;
+    final comments = await commentsModule.fetchHistory(
+      _myId,
+      widget.chatId,
+      postId,
+      fromTime: targetTime + 1,
+      forward: ChatController.jumpWindowAfter,
+      backward: ChatController.jumpWindowBefore + 1,
+      silent: true,
+    );
+    if (!mounted ||
+        !comments.any(
+          (message) => message.id == messageId && !message.isRemoved,
+        )) {
+      return false;
+    }
+    final existing = {for (final message in _messages) message.id};
+    final fresh = comments
+        .where((message) => existing.add(message.id))
+        .toList();
+    _messages = [..._messages, ...fresh]
+      ..sort((a, b) => a.time.compareTo(b.time));
+    _syncReactionNotifiersFromMessages();
+    unawaited(_resolveCommentNames(fresh));
+    _bumpMessages();
     return true;
   }
 
@@ -5091,41 +5128,42 @@ class _ChatScreenState extends State<ChatScreen>
       showCustomNotification(context, l10n.chatMessageNotFound);
       return;
     }
-    final sourceChatId = reply.chatId ?? widget.chatId;
+    final sourceChatId = reply.chatIdFor(
+      widget.chatId,
+      isDialog: (chat?.type ?? widget.chatType) == 'DIALOG',
+      inCommentThread: _commentsMode,
+    );
     final time = reply.time ?? messageIdToTime(int.tryParse(id) ?? 0);
-    if (sourceChatId == widget.chatId) {
-      await _runGoToMessage(id, time, fromId: fromId, alignment: 0.4);
-      return;
-    }
+    await _runGoToMessage(
+      id,
+      time,
+      fromId: fromId,
+      alignment: 0.4,
+      replySourceChatId: sourceChatId == widget.chatId ? null : sourceChatId,
+    );
+  }
 
-    setState(_beginTargetNavigation);
-    CachedChat? source;
-    try {
-      await chats.ensureChatCached(api, _myId, sourceChatId);
-      if (!mounted) return;
-      source = (await chats.getChat(_myId, sourceChatId)).firstOrNull;
-    } catch (error) {
-      logger.w('Could not open the chat containing the quoted message: $error');
-    } finally {
-      _finishTargetNavigation();
-    }
-    if (!mounted) return;
-    final sourceChat = source;
-    if (sourceChat == null) {
-      showCustomNotification(context, l10n.chatReplySourceUnavailable);
-      return;
-    }
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
-        chatId: sourceChatId,
-        name: sourceChat.title ?? l10n.contactProfileActionChat,
-        imageUrl: sourceChat.iconUrl ?? '',
-        chatType: sourceChat.type,
-        initialMessageId: id,
-        initialMessageTime: time,
+  Future<bool> _openReplySource(int sourceChatId, String id, int time) async {
+    final sourceChat = await messagesModule.getReplySourceChat(
+      _myId,
+      sourceChatId,
+    );
+    if (!mounted || !_isRouteCurrent || sourceChat == null) return false;
+    final l10n = AppLocalizations.of(context)!;
+    unawaited(
+      pushSwipeable(
+        context,
+        (_) => ChatScreen(
+          chatId: sourceChatId,
+          name: sourceChat.title ?? l10n.contactProfileActionChat,
+          imageUrl: sourceChat.iconUrl ?? '',
+          chatType: sourceChat.type,
+          initialMessageId: id,
+          initialMessageTime: time,
+        ),
       ),
     );
+    return true;
   }
 
   final Map<String, GlobalKey> _messageKeys = {};
@@ -5190,6 +5228,7 @@ class _ChatScreenState extends State<ChatScreen>
     String? fromId,
     double alignment = 0.32,
     bool highlight = true,
+    int? replySourceChatId,
   }) async {
     if (_scrollingToTarget) return;
     _scrollingToTarget = true;
@@ -5204,11 +5243,25 @@ class _ChatScreenState extends State<ChatScreen>
       }
       if (loaded == null) {
         if (!_navigatingToTarget) setState(_beginTargetNavigation);
-        final found =
-            !_commentsMode && await _loadMessageWindow(id, targetTime);
+        bool found;
+        try {
+          found = await _loadMessageWindow(id, targetTime);
+        } catch (error) {
+          if (replySourceChatId == null || error is SessionExpiredException) {
+            rethrow;
+          }
+          logger.w('Could not look up the quote in the current chat: $error');
+          found = false;
+        }
         if (!mounted) return;
         if (!found) {
-          showCustomNotification(context, l10n.chatMessageNotFound);
+          if (replySourceChatId != null &&
+              await _openReplySource(replySourceChatId, id, targetTime)) {
+            return;
+          }
+          if (mounted) {
+            showCustomNotification(context, l10n.chatMessageNotFound);
+          }
           return;
         }
       }
@@ -6233,7 +6286,7 @@ class _ChatScreenState extends State<ChatScreen>
                                 nextMessage: nextMessage,
                                 chatType: _commentsMode
                                     ? 'CHAT'
-                                    : (chat?.type ?? 'CHAT'),
+                                    : (chat?.type ?? widget.chatType),
                                 chatId: widget.chatId,
                                 photoActions: _photoActions,
                                 overrideStatus: _effectiveStatus(message),

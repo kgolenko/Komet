@@ -71,21 +71,22 @@ CachedChat _chatRow({int id = _chat, int unread = 0}) => CachedChat(
   participants: {_account: 10, _peer: 20},
 );
 
-CachedMessage _reply(Object? inline) => CachedMessage(
-  id: '506',
-  accountId: _account,
-  chatId: _chat,
-  senderId: _peer,
-  time: 200,
-  payload: {
-    'link': {
-      'type': 'REPLY',
-      'chatId': '$_sourceChat',
-      'messageId': int.parse(_originalId),
-      'message': inline,
-    },
-  },
-);
+CachedMessage _reply(Object? inline, {Object? linkChatId = '$_sourceChat'}) =>
+    CachedMessage(
+      id: '506',
+      accountId: _account,
+      chatId: _chat,
+      senderId: _peer,
+      time: 200,
+      payload: {
+        'link': {
+          'type': 'REPLY',
+          'chatId': ?linkChatId,
+          'messageId': int.parse(_originalId),
+          'message': inline,
+        },
+      },
+    );
 
 CachedMessage _photo({
   String id = 'temp_synthetic_photo',
@@ -222,13 +223,50 @@ void main() {
     expect(reply?.senderId, _account);
     expect(reply?.previewText(), 'Synthetic cached original');
     expect(reply?.deleted, isFalse);
-    expect(api.requests, isEmpty);
+  });
+
+  for (final linkChatId in [0, '0', null, 'invalid', _sourceChat]) {
+    test(
+      'reply resolves the current chat original with source $linkChatId',
+      () async {
+        await AppDatabase.saveChats([_chatRow().toDbRow()]);
+        await AppDatabase.saveMessages([
+          _photo(id: _originalId).toDbRow()..['text'] = _caption,
+        ]);
+
+        final reply = await messages.resolveReply(
+          _reply(null, linkChatId: linkChatId),
+        );
+
+        expect(reply?.chatId, _chat);
+        expect(reply?.previewText(), _caption);
+        expect(api.requests, isEmpty);
+      },
+    );
+  }
+
+  test('an unknown source uses the current chat lookup', () async {
+    api.onRequest = () async {
+      final (opcode, payload) = api.requests.last;
+      if (opcode == Opcode.chatInfo) {
+        return Packet(cmd: CmdType.ok, payload: {'chats': []});
+      }
+      expect(payload['chatId'], _chat);
+      return Packet(cmd: CmdType.ok, payload: {'messages': []});
+    };
+
+    await messages.resolveReply(_reply(null, linkChatId: 599));
+
+    expect(api.requests.map((request) => request.$1), [
+      Opcode.msgGet,
+      Opcode.chatInfo,
+    ]);
   });
 
   test(
     'reply fetches the exact original once and stores it in SQLite',
     () async {
-      api.response = Packet(
+      final sourceResponse = Packet(
         cmd: CmdType.ok,
         payload: {
           'chatId': _sourceChat,
@@ -242,6 +280,9 @@ void main() {
           ],
         },
       );
+      api.onRequest = () async => api.requests.last.$2['chatId'] == _sourceChat
+          ? sourceResponse
+          : Packet(cmd: CmdType.ok, payload: {'messages': []});
       final message = _reply(null);
 
       final results = await Future.wait([
@@ -253,8 +294,11 @@ void main() {
         'Synthetic server original',
         'Synthetic server original',
       ]);
-      expect(api.requests.single.$1, Opcode.msgGet);
-      expect(api.requests.single.$2, {
+      expect(api.requests.map((request) => request.$1), [
+        Opcode.msgGet,
+        Opcode.msgGet,
+      ]);
+      expect(api.requests.last.$2, {
         'chatId': _sourceChat,
         'messageIds': [int.parse(_originalId)],
       });
