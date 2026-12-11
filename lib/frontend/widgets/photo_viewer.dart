@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../backend/modules/chats.dart';
 import '../../backend/modules/messages.dart';
 import '../../backend/modules/shared_content.dart';
 import '../../core/cache/info_cache.dart';
 import '../../core/config/app_frost.dart';
 import '../../core/media/image_decode_size.dart';
+import '../../core/media/media_image_clipboard.dart';
+import '../../core/storage/token_storage.dart';
 import '../../core/utils/download_history.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/logger.dart';
@@ -26,6 +30,7 @@ import 'attachment/photo_hero.dart';
 import 'animated_slash_icon.dart';
 import 'chat_menu_overlay.dart';
 import 'custom_notification.dart';
+import 'desktop_shortcuts.dart';
 import 'liquid_glass.dart';
 import 'overlay_coordinates.dart';
 import 'small_spinner.dart';
@@ -167,6 +172,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   int _total = 0;
   String? _mediaCursor;
   bool _saving = false;
+  bool _copying = false;
 
   @override
   void initState() {
@@ -526,6 +532,68 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
     return MediaCache.getOrDownload(_videoCacheName(item, video), url);
   }
 
+  Future<bool> _isCopyDisabled() async {
+    final chatId = widget.chatId ?? widget.message?.chatId;
+    if (chatId == null) return false;
+    const option = 'MESSAGE_COPY_NOT_ALLOWED';
+    if (ChatInfoFetch.peek(chatId)?.option(option) == true) return true;
+    final messageAccount = widget.message?.accountId ?? 0;
+    final accountId = messageAccount > 0
+        ? messageAccount
+        : await TokenStorage.getActiveAccountId();
+    if (accountId != null) {
+      final cached = await chats.getChat(accountId, chatId);
+      if (cached.isNotEmpty) return cached.first.copyDisabled;
+    }
+    return (await ChatInfoFetch.get(chatId))?.option(option) ?? false;
+  }
+
+  Future<void> _copyImage(_ViewerMedia item) async {
+    if (!mounted || _copying) return;
+    setState(() => _copying = true);
+    final l10n = AppLocalizations.of(context)!;
+    String notification;
+    try {
+      if (await _isCopyDisabled()) {
+        notification = l10n.chatInfoRowCopyDisabled;
+      } else {
+        final photo = item.photo;
+        final video = item.video;
+        await copyMediaImage(
+          localPath: photo?.localPath,
+          urls: photo != null
+              ? [photo.baseUrl]
+              : [video?.thumbnail, video?.baseUrl, video?.previewData],
+        );
+        notification = l10n.mediaViewerImageCopied;
+      }
+    } catch (_) {
+      notification = l10n.mediaViewerCopyFailed;
+    }
+    if (!mounted) return;
+    setState(() => _copying = false);
+    showCustomNotification(context, notification);
+  }
+
+  String _copyLabel(AppLocalizations l10n, _ViewerMedia item) =>
+      item.isVideo ? l10n.mediaViewerCopyPoster : l10n.msgActionsCopy;
+
+  void _openCopyMenu(_ViewerMedia item, Offset position) {
+    final l10n = AppLocalizations.of(context)!;
+    showChatMenu(
+      context: context,
+      anchorRect: position & Size.zero,
+      compact: true,
+      items: [
+        ChatMenuItem(
+          icon: Symbols.content_copy,
+          label: _copyLabel(l10n, item),
+          onTap: _copying ? null : () => _copyImage(item),
+        ),
+      ],
+    );
+  }
+
   Future<void> _save() async {
     final photo = _current.photo;
     if (photo == null || _saving) return;
@@ -679,11 +747,20 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   Widget build(BuildContext context) {
     final padding = MediaQuery.of(context).padding;
     final hasMenu = _current.isVideo || !(widget.actions?.isEmpty ?? true);
+    final isMac = defaultTargetPlatform == TargetPlatform.macOS;
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: CallbackShortcuts(
         bindings: {
+          if (isDesktopPlatform)
+            SingleActivator(
+              LogicalKeyboardKey.keyC,
+              meta: isMac,
+              control: !isMac,
+              includeRepeats: false,
+            ): () =>
+                _copyImage(_current),
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(1),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(-1),
           const SingleActivator(
@@ -776,12 +853,16 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   Widget _buildPage(int i) {
     final item = _items[i];
     final video = item.video;
+    final GestureTapUpCallback? onSecondaryTapUp = isDesktopPlatform
+        ? (details) => _openCopyMenu(item, details.globalPosition)
+        : null;
     if (video != null) {
       return _VideoSurface(
         key: ValueKey('video:${item.id}'),
         session: _videoSessionFor(item),
         quarterTurns: _quarterTurns[item.id] ?? 0,
         onSurfaceTap: _toggleChrome,
+        onSecondaryTapUp: onSecondaryTapUp,
       );
     }
 
@@ -793,6 +874,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
       quarterTurns: _quarterTurns[item.id] ?? 0,
       heroTransform: isHero ? _heroTransform : null,
       onTap: _toggleChrome,
+      onSecondaryTapUp: onSecondaryTapUp,
     );
     return isHero ? PhotoHeroTarget(child: page) : page;
   }
@@ -844,6 +926,14 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(child: _buildInfo(l10n)),
+              if (isDesktopPlatform)
+                IconButton(
+                  icon: _copying
+                      ? const SmallSpinner(size: 20, color: Colors.white)
+                      : const Icon(Symbols.content_copy, color: Colors.white),
+                  onPressed: _copying ? null : () => _copyImage(_current),
+                  tooltip: _copyLabel(l10n, _current),
+                ),
               if (!_current.isVideo)
                 IconButton(
                   icon: _saving
@@ -987,6 +1077,7 @@ class _PhotoSurface extends StatefulWidget {
     required this.quarterTurns,
     required this.heroTransform,
     required this.onTap,
+    required this.onSecondaryTapUp,
   });
 
   final PhotoAttachment photo;
@@ -994,6 +1085,7 @@ class _PhotoSurface extends StatefulWidget {
   final int quarterTurns;
   final TransformationController? heroTransform;
   final VoidCallback onTap;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
   State<_PhotoSurface> createState() => _PhotoSurfaceState();
@@ -1076,6 +1168,7 @@ class _PhotoSurfaceState extends State<_PhotoSurface> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
+      onSecondaryTapUp: widget.onSecondaryTapUp,
       child: InteractiveViewer(
         minScale: 1,
         maxScale: 5,
@@ -1340,12 +1433,14 @@ class _VideoSurface extends StatelessWidget {
   final _VideoPlaybackSession session;
   final int quarterTurns;
   final VoidCallback onSurfaceTap;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   const _VideoSurface({
     super.key,
     required this.session,
     required this.quarterTurns,
     required this.onSurfaceTap,
+    required this.onSecondaryTapUp,
   });
 
   @override
@@ -1355,6 +1450,7 @@ class _VideoSurface extends StatelessWidget {
       builder: (context, _) => GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onSurfaceTap,
+        onSecondaryTapUp: onSecondaryTapUp,
         child: Stack(
           children: [
             Center(

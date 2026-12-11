@@ -1582,6 +1582,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get photoViewerSaveAs => 'Сохранить как…';
 
   @override
+  String get mediaViewerCopyPoster => 'Копировать постер видео';
+
+  @override
+  String get mediaViewerImageCopied => 'Изображение скопировано в буфер обмена';
+
+  @override
+  String get mediaViewerCopyFailed => 'Не удалось скопировать изображение';
+
+  @override
   String get photoViewerViewAll => 'Все фото чата';
 
   @override

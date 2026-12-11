@@ -1575,6 +1575,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get photoViewerSaveAs => 'Save as…';
 
   @override
+  String get mediaViewerCopyPoster => 'Copy video poster';
+
+  @override
+  String get mediaViewerImageCopied => 'Image copied to clipboard';
+
+  @override
+  String get mediaViewerCopyFailed => 'Could not copy image';
+
+  @override
   String get photoViewerViewAll => 'View all photos';
 
   @override

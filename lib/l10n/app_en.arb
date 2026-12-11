@@ -639,6 +639,9 @@
     }
   },
   "photoViewerSaveAs": "Save as…",
+  "mediaViewerCopyPoster": "Copy video poster",
+  "mediaViewerImageCopied": "Image copied to clipboard",
+  "mediaViewerCopyFailed": "Could not copy image",
   "photoViewerViewAll": "View all photos",
   "photoViewerRotate": "Rotate",
   "mediaViewerCounter": "{index} of {total}",

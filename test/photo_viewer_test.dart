@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,68 @@ Future<void> _pumpViewer(
 }
 
 void main() {
+  testWidgets(
+    'copies from the desktop toolbar and image context menu',
+    (tester) async {
+      await _pumpViewerWithoutSource(tester);
+
+      await tester.tap(find.byTooltip('Копировать'));
+      await _expectCopyFailure(tester);
+
+      await tester.tapAt(
+        tester.getCenter(find.byType(InteractiveViewer)),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Копировать'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await _expectCopyFailure(tester);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  for (final (platform, modifier) in [
+    (TargetPlatform.macOS, LogicalKeyboardKey.metaLeft),
+    (TargetPlatform.windows, LogicalKeyboardKey.controlLeft),
+    (TargetPlatform.linux, LogicalKeyboardKey.controlLeft),
+  ]) {
+    testWidgets(
+      'registers the platform copy shortcut on ${platform.name}',
+      (tester) async {
+        await _pumpViewerWithoutSource(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.pump();
+        expect(find.text('Не удалось скопировать изображение'), findsNothing);
+
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(modifier);
+        await _expectCopyFailure(tester);
+      },
+      variant: TargetPlatformVariant({platform}),
+    );
+  }
+
+  testWidgets(
+    'does not expose media copy controls on mobile',
+    (tester) async {
+      await _pumpViewerWithoutSource(tester);
+      expect(find.byTooltip('Копировать'), findsNothing);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(find.text('Не удалось скопировать изображение'), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   testWidgets('uses original photo only when the current page is zoomed', (
     tester,
   ) async {
@@ -228,4 +291,23 @@ void main() {
     expect(ran, isTrue);
     expect(find.byType(PhotoViewerScreen), findsNothing);
   });
+}
+
+Future<void> _pumpViewerWithoutSource(WidgetTester tester) async {
+  await tester.pumpWidget(
+    const MaterialApp(
+      locale: Locale('ru'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: PhotoViewerScreen(photos: [PhotoAttachment()]),
+    ),
+  );
+  await tester.pump();
+}
+
+Future<void> _expectCopyFailure(WidgetTester tester) async {
+  await tester.pump();
+  expect(find.text('Не удалось скопировать изображение'), findsOneWidget);
+  await tester.pump(const Duration(seconds: 3));
+  await tester.pump();
 }

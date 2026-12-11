@@ -3044,6 +3044,24 @@ abstract class AppLocalizations {
   /// **'Save as…'**
   String get photoViewerSaveAs;
 
+  /// No description provided for @mediaViewerCopyPoster.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy video poster'**
+  String get mediaViewerCopyPoster;
+
+  /// No description provided for @mediaViewerImageCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Image copied to clipboard'**
+  String get mediaViewerImageCopied;
+
+  /// No description provided for @mediaViewerCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy image'**
+  String get mediaViewerCopyFailed;
+
   /// No description provided for @photoViewerViewAll.
   ///
   /// In en, this message translates to:
