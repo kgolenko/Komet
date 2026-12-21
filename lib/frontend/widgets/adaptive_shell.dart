@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/config/app_visual_style.dart';
 import '../../core/config/debug_test.dart';
 import '../../core/utils/update_checker.dart';
 import '../screens/chats/chat_list_screen.dart';
@@ -186,6 +187,9 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
               primary: FocusScope(
                 node: _listFocus,
                 child: ChatListScreen(
+                  activeChatId: AppVisualStyle.isTelegram && split
+                      ? _selected?.chatId
+                      : null,
                   onChatSelected: _onChatSelected,
                   onSettingsTabChanged: isDesktopPlatform
                       ? (active) => setState(() => _settingsTabActive = active)
@@ -195,7 +199,9 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
               divider: _ResizeDivider(
                 hitWidth: _dividerHitWidth,
                 lineWidth: _dividerLineWidth,
-                color: cs.outlineVariant.withValues(alpha: 0.35),
+                color: AppVisualStyle.isTelegram
+                    ? cs.outlineVariant
+                    : cs.outlineVariant.withValues(alpha: 0.35),
                 onDrag: (dx) => _onDrag(dx, totalWidth),
                 onDragEnd: _persistListWidth,
               ),

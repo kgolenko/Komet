@@ -940,8 +940,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get appearanceVisualStyleTitle => 'Визуал';
 
   @override
-  String get appearanceVisualStyleSubtitle =>
-      'Material You или объёмные Glossy-капсулы';
+  String get appearanceVisualStyleSubtitle => 'Выберите оформление приложения';
 
   @override
   String get appearanceStyleAuto => 'Как в теме';
@@ -951,6 +950,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get appearanceVisualStyleGlossy => 'Glossy';
+
+  @override
+  String get appearanceVisualStyleTelegram => 'Telegram Desktop';
 
   @override
   String get appearanceVisualStyleLiquidGlass => 'Liquid Glass';

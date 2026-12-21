@@ -937,7 +937,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appearanceVisualStyleSubtitle =>
-      'Material You or dimensional Glossy capsules';
+      'Choose the appearance of the app';
 
   @override
   String get appearanceStyleAuto => 'Match theme';
@@ -947,6 +947,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appearanceVisualStyleGlossy => 'Glossy';
+
+  @override
+  String get appearanceVisualStyleTelegram => 'Telegram Desktop';
 
   @override
   String get appearanceVisualStyleLiquidGlass => 'Liquid Glass';

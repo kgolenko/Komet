@@ -13,6 +13,8 @@ import '../screens/webapp/web_app_bridge.dart';
 import '../screens/webapp/web_app_screen.dart';
 import '../../core/config/app_bubble_behavior.dart';
 import '../../core/config/app_bubble_shape.dart';
+import '../../core/config/app_appearance.dart';
+import '../../core/config/app_visual_style.dart';
 import '../../core/crypto/message_decryption_cache.dart';
 import 'decrypted_text.dart';
 import '../../core/utils/bubble_radius.dart';
@@ -157,7 +159,9 @@ class _RenderTextWithMeta extends RenderBox
       if (lastLine + needed <= textSize.width) {
         width = textSize.width;
         height = textSize.height;
-      } else if (singleLine) {
+      } else if (singleLine &&
+          (!AppVisualStyle.isTelegram ||
+              lastLine + needed <= constraints.maxWidth)) {
         width = lastLine + needed;
         height = textSize.height;
       } else {
@@ -658,6 +662,32 @@ class _ReplyQuoteResolverState extends State<_ReplyQuoteResolver> {
   );
 }
 
+class _BubbleTail extends CustomPainter {
+  const _BubbleTail(this.color, this.outgoing);
+
+  final Color color;
+  final bool outgoing;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.translate(outgoing ? size.width : 0, size.height);
+    if (!outgoing) canvas.scale(-1, 1);
+    final path = Path()
+      ..moveTo(-4, 0)
+      ..lineTo(-1, -12)
+      ..quadraticBezierTo(0, -4, 6, -1)
+      ..quadraticBezierTo(6, 0, -4, 0)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_BubbleTail oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.outgoing != outgoing;
+}
+
 class MessageBubble extends StatelessWidget {
   static final Color _reactionChipBg = Colors.black.withValues(alpha: 0.18);
   static const BorderRadius _reactionChipRadius = BorderRadius.all(
@@ -942,6 +972,7 @@ class MessageBubble extends StatelessWidget {
     final isBottom =
         shape == BubbleShape.singleBottom || shape == BubbleShape.singleMiddle;
     return computeBubbleRadius(
+      withTail: AppVisualStyle.isTelegram,
       isMe: isMe,
       isTop: isTop,
       isBottom: isBottom,
@@ -1073,31 +1104,48 @@ class MessageBubble extends StatelessWidget {
     final hasMultiPhotos = _computeHasMultiplePhotosNoCaption();
     final textColor = bubbleTextColor(context);
 
-    final topMargin = _topMarginFor(contentType, shape);
-    final bottomMargin = _bottomMarginFor(contentType, shape);
+    final telegram = AppVisualStyle.isTelegram;
+    final first =
+        shape == BubbleShape.singleTop || shape == BubbleShape.singleMiddle;
+    final last =
+        shape == BubbleShape.singleBottom || shape == BubbleShape.singleMiddle;
+    final topMargin = telegram
+        ? (first ? 4.0 : 1.0)
+        : _topMarginFor(contentType, shape);
+    final bottomMargin = telegram
+        ? (last ? 4.0 : 1.0)
+        : _bottomMarginFor(contentType, shape);
     final jumboAnimoji = _jumboAnimojiUrls;
     final padding = jumboAnimoji != null
         ? EdgeInsets.zero
+        : telegram && contentType == MessageType.text
+        ? const EdgeInsets.fromLTRB(11, 6, 10, 5)
         : _paddingFor(contentType, shape);
 
     final showAvatarSlot = !isMe;
     final showAvatar =
         showAvatarSlot &&
         chatType == "CHAT" &&
-        nextMessage?.senderId != message.senderId;
+        (telegram ? last : nextMessage?.senderId != message.senderId);
     final showSenderName = _showsSenderName;
 
     final keyboard = _inlineKeyboard;
     final isVideoNote = _isVideoNote;
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final maxBubbleWidth = isVideoNote
+    final maxBubbleWidth = telegram
+        ? math.min(screenWidth * 0.80, 520.0)
+        : isVideoNote
         ? math.min(screenWidth - 24, 560.0)
         : math.min(screenWidth * 0.75, 560.0);
     final noBubbleBackground =
         isVideoNote || _isSticker || jumboAnimoji != null;
     final bubbleColor = noBubbleBackground
         ? Colors.transparent
+        : telegram
+        ? TelegramPalette.bubble(cs, isMe)
         : (isMe ? cs.primaryContainer : cs.surfaceContainerHighest);
+
+    final reactionsBelow = telegram && !noBubbleBackground;
 
     BubbleContext makeCtx({bool metaInFooter = false}) => BubbleContext(
       context: context,
@@ -1120,12 +1168,12 @@ class MessageBubble extends StatelessWidget {
       uploadProgress: uploadProgress,
       onStickerTap: onStickerTap,
       onForwardedSourceTap: onForwardedSourceTap,
-      reactionInfo: _resolveReactionInfo(),
+      reactionInfo: reactionsBelow ? null : _resolveReactionInfo(),
       selectable: _wrapSelectable,
       showLinkCopyButtons: allowCopyText,
     );
 
-    final reactionsInside = contentType != MessageType.text;
+    final reactionsInside = !reactionsBelow && contentType != MessageType.text;
 
     final reply = message.replyInfo;
 
@@ -1142,7 +1190,7 @@ class MessageBubble extends StatelessWidget {
                 ? const EdgeInsets.fromLTRB(8, 4, 8, 6)
                 : const EdgeInsets.only(top: 4),
           )
-        : reactionsListenable != null
+        : !reactionsBelow && reactionsListenable != null
         ? ValueListenableBuilder<Map<String, dynamic>?>(
             valueListenable: reactionsListenable!,
             builder: (context, _, _) => _buildContent(makeCtx()),
@@ -1200,7 +1248,7 @@ class MessageBubble extends StatelessWidget {
             ],
           );
 
-    final Widget bubbleBox = ListenableBuilder(
+    final Widget bubbleBody = ListenableBuilder(
       listenable: Listenable.merge([
         AppBubbleShape.current,
         AppBubbleBehavior.current,
@@ -1212,8 +1260,8 @@ class MessageBubble extends StatelessWidget {
           borderRadius: noBubbleBackground
               ? null
               : _borderRadiusFor(
-                  AppBubbleShape.current.value,
-                  AppBubbleBehavior.current.value,
+                  AppAppearance.bubbleStyle,
+                  AppAppearance.bubbleBehavior,
                   shape,
                   hasPhotoCap,
                   hasMultiPhotos,
@@ -1231,10 +1279,42 @@ class MessageBubble extends StatelessWidget {
           : innerContent,
     );
 
+    final bubbleBox = telegram && last && !noBubbleBackground
+        ? CustomPaint(
+            painter: _BubbleTail(bubbleColor, isMe),
+            child: bubbleBody,
+          )
+        : bubbleBody;
+    final messageColumn = Column(
+      crossAxisAlignment: isMe
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
+      children: [
+        if (keyboard != null)
+          _StackMatchTopWidth(
+            top: bubbleBox,
+            bottom: _buildInlineKeyboard(context, cs, keyboard),
+          )
+        else
+          bubbleBox,
+        if (reactionsBelow)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+            child: reactionsListenable == null
+                ? _buildReactionsBarFor(cs, _resolveReactionInfo())
+                : ValueListenableBuilder<Map<String, dynamic>?>(
+                    valueListenable: reactionsListenable!,
+                    builder: (context, info, _) =>
+                        _buildReactionsBarFor(cs, info),
+                  ),
+          ),
+      ],
+    );
+
     return Padding(
       padding: EdgeInsets.only(
-        left: 8,
-        right: 8,
+        left: telegram ? 12 : 8,
+        right: telegram ? 12 : 8,
         top: topMargin,
         bottom: bottomMargin,
       ),
@@ -1250,20 +1330,7 @@ class MessageBubble extends StatelessWidget {
               _buildLeadingAvatar(cs)
             else if (showAvatarSlot && chatType == "CHAT")
               const SizedBox(width: 30),
-            Column(
-              crossAxisAlignment: isMe
-                  ? CrossAxisAlignment.end
-                  : CrossAxisAlignment.start,
-              children: [
-                if (keyboard != null)
-                  _StackMatchTopWidth(
-                    top: bubbleBox,
-                    bottom: _buildInlineKeyboard(context, cs, keyboard),
-                  )
-                else
-                  bubbleBox,
-              ],
-            ),
+            if (telegram) Flexible(child: messageColumn) else messageColumn,
           ],
         ),
       ),
@@ -1723,7 +1790,11 @@ class MessageBubble extends StatelessWidget {
       Widget chip = Container(
         padding: EdgeInsets.fromLTRB(7, 2, avatar != null ? 3 : 7, 2),
         decoration: BoxDecoration(
-          color: isYours ? cs.primary.withValues(alpha: 0.22) : _reactionChipBg,
+          color: AppVisualStyle.isTelegram
+              ? (isYours ? cs.primary : cs.surface)
+              : isYours
+              ? cs.primary.withValues(alpha: 0.22)
+              : _reactionChipBg,
           borderRadius: _reactionChipRadius,
         ),
         child: Row(
@@ -1744,7 +1815,9 @@ class MessageBubble extends StatelessWidget {
               Text(
                 c.count.toString(),
                 style: TextStyle(
-                  color: isYours ? cs.primary : cs.onSurfaceVariant,
+                  color: isYours
+                      ? (AppVisualStyle.isTelegram ? cs.onPrimary : cs.primary)
+                      : cs.onSurfaceVariant,
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
                 ),

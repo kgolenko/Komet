@@ -2,10 +2,11 @@ import 'package:flutter/foundation.dart';
 
 import 'persisted_setting.dart';
 
-enum VisualStyle { materialYou, glossy, liquidGlass }
+enum VisualStyle { materialYou, glossy, liquidGlass, telegram }
 
 extension VisualStyleChrome on VisualStyle {
-  bool get glossyChrome => this != VisualStyle.materialYou;
+  bool get glossyChrome =>
+      this == VisualStyle.glossy || this == VisualStyle.liquidGlass;
 }
 
 class AppVisualStyle {
@@ -19,6 +20,11 @@ class AppVisualStyle {
   );
 
   static ValueNotifier<VisualStyle> get current => _setting.current;
+
+  static bool get isTelegram => current.value == VisualStyle.telegram;
+
+  static Duration motion(int milliseconds) =>
+      Duration(milliseconds: isTelegram ? 200 : milliseconds);
 
   static Future<VisualStyle> load() => _setting.load();
 

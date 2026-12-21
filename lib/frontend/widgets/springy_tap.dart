@@ -30,17 +30,17 @@ class _SpringyTapState extends State<SpringyTap>
     mass: 1,
   );
 
-  late final AnimationController _controller = AnimationController.unbounded(
-    vsync: this,
-    value: 1.0,
-  );
+  AnimationController? _activeController;
+
+  AnimationController get _controller => _activeController ??=
+      AnimationController.unbounded(vsync: this, value: 1.0);
 
   Timer? _pressTimer;
 
   @override
   void dispose() {
     _pressTimer?.cancel();
-    _controller.dispose();
+    _activeController?.dispose();
     super.dispose();
   }
 

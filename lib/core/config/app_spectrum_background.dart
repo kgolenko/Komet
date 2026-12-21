@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'app_visual_style.dart';
 import 'persisted_setting.dart';
 
 class AppSpectrumBackground {
@@ -17,7 +18,8 @@ class AppSpectrumBackground {
 
   static ValueNotifier<bool> get current => _setting.current;
 
-  static bool get isEnabled => _setting.current.value;
+  static bool get isEnabled =>
+      !AppVisualStyle.isTelegram && _setting.current.value;
 
   static Future<bool> load() => _setting.load();
 

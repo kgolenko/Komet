@@ -10,6 +10,7 @@ import 'package:komet/core/config/app_chat_chrome.dart';
 import 'package:komet/core/config/app_colors.dart';
 import 'package:komet/core/config/app_composer_background.dart';
 import 'package:komet/core/config/app_composer_style.dart';
+import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/config/app_frost.dart';
 import 'package:komet/frontend/screens/chats/chat/message_edit_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/upload_status.dart';
@@ -136,6 +137,29 @@ class ComposerInputBar extends StatelessWidget {
   ) {
     final cs = Theme.of(context).colorScheme;
     final mutedIcon = cs.onSurfaceVariant.withValues(alpha: 0.85);
+    final attachmentButton = showAttachButton && editing == null
+        ? _AttachButton(
+            hasText: hasText,
+            onOpen: onOpenAttach,
+            onLongOpen: onOpenAttachScheduled,
+            uploadStatus: uploadStatus,
+            mutedIcon: mutedIcon,
+            cs: cs,
+            slot: _attachSlot,
+            leading: _attachLeading,
+          )
+        : null;
+    final stickerButton = <Widget>[
+      if (showStickerButton && editing == null) ...[
+        if (_telegram) const SizedBox(width: 8),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggleStickerPanel,
+          child: Icon(Symbols.face, color: mutedIcon, size: 24, weight: 400),
+        ),
+        if (!_telegram) const SizedBox(width: 12),
+      ],
+    ];
     final hasForward = forwards.isNotEmpty;
 
     void submit() {
@@ -295,20 +319,10 @@ class ComposerInputBar extends StatelessWidget {
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    if (showStickerButton &&
-                                        editing == null) ...[
-                                      GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onTap: onToggleStickerPanel,
-                                        child: Icon(
-                                          Symbols.face,
-                                          color: mutedIcon,
-                                          size: 24,
-                                          weight: 400,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                    ],
+                                    if (_telegram)
+                                      ?attachmentButton
+                                    else
+                                      ...stickerButton,
                                     Expanded(
                                       key: const ValueKey('composer-field'),
                                       child: MessageLinkShortcuts(
@@ -353,17 +367,10 @@ class ComposerInputBar extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    if (showAttachButton && editing == null)
-                                      _AttachButton(
-                                        hasText: hasText,
-                                        onOpen: onOpenAttach,
-                                        onLongOpen: onOpenAttachScheduled,
-                                        uploadStatus: uploadStatus,
-                                        mutedIcon: mutedIcon,
-                                        cs: cs,
-                                        slot: _attachSlot,
-                                        leading: _attachLeading,
-                                      ),
+                                    if (_telegram)
+                                      ...stickerButton
+                                    else
+                                      ?attachmentButton,
                                   ],
                                 ),
                               ),
@@ -494,7 +501,12 @@ class ComposerInputBar extends StatelessWidget {
                                                   locked ||
                                                   forceSend;
                                               final pill = _actionSurface(
-                                                color: _flat
+                                                color:
+                                                    _telegram &&
+                                                        sendMode &&
+                                                        !recording
+                                                    ? cs.primary
+                                                    : _flat
                                                     ? Colors.transparent
                                                     : recording
                                                     ? cs.error
@@ -539,7 +551,9 @@ class ComposerInputBar extends StatelessWidget {
                                                                 ? cs.error
                                                                 : cs.onError)
                                                           : sendMode
-                                                          ? cs.primary
+                                                          ? (_telegram
+                                                                ? cs.onPrimary
+                                                                : cs.primary)
                                                           : _flat
                                                           ? cs.onSurfaceVariant
                                                           : cs.onSurface,
@@ -601,6 +615,8 @@ class ComposerInputBar extends StatelessWidget {
     return _barSurface(cs, bar);
   }
 
+  bool get _telegram => AppVisualStyle.isTelegram;
+
   bool get _flat => !ComposerChrome.isGlossy(style);
 
   bool get _frost => ComposerMaterial.isFrost(background);
@@ -611,15 +627,27 @@ class ComposerInputBar extends StatelessWidget {
 
   double get _controlSize => _flat ? 48 : 54;
 
-  double get _barSideInset => _flat ? 0 : 12;
+  double get _barSideInset => _telegram
+      ? 6
+      : _flat
+      ? 0
+      : 12;
 
   double get _barVerticalInset => _flat ? 4 : 8;
 
-  double get _fieldSideInset => _flat ? 12 : 14;
+  double get _fieldSideInset => _telegram && showAttachButton
+      ? 0
+      : _flat
+      ? 12
+      : 14;
 
   double get _fieldTrailingInset => _flat ? 0 : 14;
 
-  double get _actionGap => _flat ? 0 : 8;
+  double get _actionGap => _telegram
+      ? 6
+      : _flat
+      ? 0
+      : 8;
 
   double get _attachSlot => _flat ? 48 : 36;
 
@@ -1177,7 +1205,7 @@ class _AttachButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([hasText, uploadStatus]),
       builder: (context, _) {
-        final isText = hasText.value;
+        final isText = hasText.value && !AppVisualStyle.isTelegram;
         final status = uploadStatus.value;
         final iconColor = status.awaitingResponse
             ? cs.primary
@@ -1215,7 +1243,9 @@ class _AttachButton extends StatelessWidget {
                               ),
                             ),
                           Icon(
-                            Symbols.attachment,
+                            AppVisualStyle.isTelegram
+                                ? Symbols.attach_file
+                                : Symbols.attachment,
                             color: iconColor,
                             size: 22,
                             weight: 400,

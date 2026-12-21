@@ -19,8 +19,10 @@ class AppDisplayFont extends ThemeExtension<AppDisplayFont> {
       t < 0.5 ? this : (other as AppDisplayFont? ?? this);
 }
 
-String? displayFontOf(BuildContext context) =>
-    Theme.of(context).extension<AppDisplayFont>()?.family ?? kDisplayFontFamily;
+String? displayFontOf(BuildContext context) {
+  final display = Theme.of(context).extension<AppDisplayFont>();
+  return display == null ? kDisplayFontFamily : display.family;
+}
 
 class AppFont {
   final String id;
