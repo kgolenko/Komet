@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:komet/backend/modules/messages.dart';
+import 'package:komet/core/config/app_appearance.dart';
+import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/config/app_chat_chrome.dart';
 import 'package:komet/core/config/app_composer_background.dart';
 import 'package:komet/core/config/app_composer_style.dart';
@@ -158,6 +160,40 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets('telegram keeps attachment on the left while composing', (
+    tester,
+  ) async {
+    AppVisualStyle.current.value = VisualStyle.telegram;
+    addTearDown(() => AppVisualStyle.current.value = VisualStyle.materialYou);
+    tester.view.physicalSize = const Size(280, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpBar(tester, AppAppearance.composerStyle);
+    final field = tester.getRect(find.byKey(const ValueKey('composer-field')));
+    expect(
+      tester.getCenter(find.byIcon(Symbols.attach_file)).dx,
+      lessThan(field.left),
+    );
+    expect(
+      tester.getCenter(find.byIcon(Symbols.face)).dx,
+      greaterThan(field.right),
+    );
+    hasText.value = true;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byIcon(Symbols.attach_file), findsOneWidget);
+    final action = find.byType(ComposerMorphIcon);
+    expect(
+      tester.widget<ComposerMorphIcon>(action).action,
+      ComposerAction.send,
+    );
+    expect(
+      tester.getCenter(action).dx,
+      greaterThan(tester.getCenter(find.byIcon(Symbols.face)).dx),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the material composer is exactly as tall as the app bar', (
     tester,

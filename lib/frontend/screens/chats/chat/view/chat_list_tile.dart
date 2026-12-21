@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/storage/chat_activity_store.dart';
 import 'package:komet/frontend/screens/chats/chat/typing_label.dart';
 import 'package:komet/frontend/widgets/animated_text_swap.dart';
@@ -25,8 +26,8 @@ class AnimatedChatTile extends StatefulWidget {
 
 class _AnimatedChatTileState extends State<AnimatedChatTile>
     with SingleTickerProviderStateMixin {
-  static const Duration _moveDuration = Duration(milliseconds: 300);
-  static const Duration _enterDuration = Duration(milliseconds: 260);
+  Duration get _moveDuration => AppVisualStyle.motion(300);
+  Duration get _enterDuration => AppVisualStyle.motion(260);
 
   AnimationController? _controller;
   double? _lastContentY;
@@ -128,11 +129,13 @@ class ActivitySubtitle extends StatefulWidget {
     required this.chatId,
     required this.child,
     this.group = false,
+    this.color,
   });
 
   final int chatId;
   final Widget child;
   final bool group;
+  final Color? color;
 
   @override
   State<ActivitySubtitle> createState() => _ActivitySubtitleState();
@@ -159,7 +162,7 @@ class _ActivitySubtitleState extends State<ActivitySubtitle> {
           alternate: Text(
             _lastLabel,
             style: TextStyle(
-              color: cs.primary,
+              color: widget.color ?? cs.primary,
               fontSize: 14,
               fontWeight: FontWeight.w500,
               height: 1.2,

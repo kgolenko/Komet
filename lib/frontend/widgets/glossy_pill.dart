@@ -126,7 +126,7 @@ class GlossyPill extends StatelessWidget {
     return ValueListenableBuilder<VisualStyle>(
       valueListenable: AppVisualStyle.current,
       builder: (context, style, _) {
-        if (style == VisualStyle.materialYou) return _flat(context);
+        if (!style.glossyChrome) return _flat(context);
         if (liquid && LiquidGlass.isSupported) return _liquid(context);
         return ValueListenableBuilder<bool>(
           valueListenable: AppPillGradient.current,

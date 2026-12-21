@@ -165,6 +165,7 @@ Future<ForwardTarget?> openForwardScreen({
 }
 
 class ChatListScreen extends StatefulWidget {
+  final int? activeChatId;
   final ValueChanged<DesktopChatSelection>? onChatSelected;
   final ValueChanged<bool>? onSettingsTabChanged;
   final bool forwardMode;
@@ -174,6 +175,7 @@ class ChatListScreen extends StatefulWidget {
 
   const ChatListScreen({
     super.key,
+    this.activeChatId,
     this.onChatSelected,
     this.onSettingsTabChanged,
     this.forwardMode = false,
@@ -355,6 +357,11 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   Widget _getChatsBody() {
     final key = Object.hashAll([
+      AppVisualStyle.isTelegram,
+      if (AppVisualStyle.isTelegram) ...[
+        widget.activeChatId,
+        Theme.of(context).colorScheme,
+      ],
       identityHashCode(_chats),
       identityHashCode(_folders),
       _selectedFolderId,
@@ -859,11 +866,11 @@ class _ChatListScreenState extends State<ChatListScreen>
     _initShare();
     _fabController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 350),
+      duration: AppVisualStyle.motion(350),
     );
     _navPageAnimController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 350),
+      duration: AppVisualStyle.motion(350),
       value: 1.0,
     );
     _shimmerController = AnimationController(
@@ -1765,6 +1772,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     _navPageAnimEnd = index.toDouble();
     setState(() => _currentNavIndex = index);
     widget.onSettingsTabChanged?.call(index == _chatsNavItems.length - 1);
+    _navPageAnimController.duration = AppVisualStyle.motion(350);
     _navPageAnimController.forward(from: 0);
     if (index == 0) _scheduleInformerPresentation();
   }
@@ -1772,6 +1780,7 @@ class _ChatListScreenState extends State<ChatListScreen>
   void _toggleFab() {
     Haptics.tap();
     setState(() {
+      _fabController.duration = AppVisualStyle.motion(350);
       _isFabOpen = !_isFabOpen;
       if (_isFabOpen) {
         _fabController.forward();
@@ -1890,10 +1899,69 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
+  Widget _chatMenu(ColorScheme cs, {required bool compact}) =>
+      PopupMenuButton<int>(
+        icon: Icon(
+          compact ? Symbols.menu : Symbols.more_vert,
+          color: cs.outline,
+          weight: 400,
+        ),
+        offset: const Offset(0, 48),
+        elevation: 4,
+        color: cs.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        onSelected: _onOverflowMenuSelected,
+        itemBuilder: (context) => [
+          _buildPopupMenuItem(1, 'Избранное', Symbols.bookmark),
+          _buildPopupMenuItem(2, 'Прочитать всё', Symbols.done_all),
+        ],
+      );
+
+  Widget _chatSearch(ColorScheme cs, {required bool compact}) =>
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: (widget.forwardMode || _shareMode) ? null : _openSearch,
+        child: GlossyPill(
+          color: compact ? cs.surfaceContainer : cs.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(50),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          depth: 6,
+          child: SizedBox(
+            height: compact ? 36 : 44,
+            child: Row(
+              children: [
+                Icon(Symbols.search, color: cs.outline, size: 20, weight: 400),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    compact
+                        ? (connectionStatusLabel(_sessionState) ??
+                              AppLocalizations.of(
+                                context,
+                              )!.chatInfoMembersSearchHint)
+                        : widget.forwardMode
+                        ? 'Пересылка...'
+                        : 'Поиск',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: cs.outline, fontSize: 15),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
   Widget _buildPinnedChatsHeader(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final compact =
+        AppVisualStyle.isTelegram && !widget.forwardMode && !_shareMode;
+    final panel = AppVisualStyle.isTelegram
+        ? cs.surfaceContainerLowest
+        : cs.surface;
     return ColoredBox(
-      color: cs.surface,
+      color: panel,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1912,145 +1980,151 @@ class _ChatListScreenState extends State<ChatListScreen>
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 6, 20, 3),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      if (_shareMode)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            right: 4,
-                                          ),
-                                          child: IconButton(
-                                            key: const ValueKey('share-back'),
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            icon: Icon(
-                                              Symbols.arrow_back,
-                                              color: cs.onSurface,
-                                              weight: 500,
+                          if (compact)
+                            SizedBox(
+                              height: 56,
+                              child: Row(
+                                children: [
+                                  _chatMenu(cs, compact: true),
+                                  Expanded(
+                                    child: _chatSearch(cs, compact: true),
+                                  ),
+                                  IconButton(
+                                    key: const ValueKey('downloads-button'),
+                                    tooltip: AppLocalizations.of(
+                                      context,
+                                    )!.downloadsTooltip,
+                                    icon: Icon(
+                                      Symbols.download_for_offline,
+                                      color: cs.outline,
+                                    ),
+                                    onPressed: () =>
+                                        unawaited(_openDownloads()),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 6, 20, 3),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        if (_shareMode)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              right: 4,
                                             ),
-                                            onPressed: () => Navigator.of(
-                                              context,
-                                            ).maybePop(),
+                                            child: IconButton(
+                                              key: const ValueKey('share-back'),
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: Icon(
+                                                Symbols.arrow_back,
+                                                color: cs.onSurface,
+                                                weight: 500,
+                                              ),
+                                              onPressed: () => Navigator.of(
+                                                context,
+                                              ).maybePop(),
+                                            ),
                                           ),
-                                        ),
-                                      if (AppStories.current.value &&
-                                          !_shareMode &&
-                                          _pullRatio < 0.8 &&
-                                          storiesModule.hasAny)
-                                        Opacity(
-                                          opacity: 1.0 - _pullRatio,
-                                          child: GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-                                            onTap: () => _openStories(0),
-                                            child: SizedBox(
-                                              width:
-                                                  (FoldedStoryStack.widthFor(
+                                        if (AppStories.current.value &&
+                                            !_shareMode &&
+                                            _pullRatio < 0.8 &&
+                                            storiesModule.hasAny)
+                                          Opacity(
+                                            opacity: 1.0 - _pullRatio,
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: () => _openStories(0),
+                                              child: SizedBox(
+                                                width:
+                                                    (FoldedStoryStack.widthFor(
+                                                          storiesModule
+                                                              .previews
+                                                              .length,
+                                                        ) +
+                                                        8) *
+                                                    (1.0 - _pullRatio),
+                                                height:
+                                                    FoldedStoryStack.outerSize,
+                                                child: OverflowBox(
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  maxWidth:
+                                                      FoldedStoryStack.widthFor(
                                                         storiesModule
                                                             .previews
                                                             .length,
-                                                      ) +
-                                                      8) *
-                                                  (1.0 - _pullRatio),
-                                              height:
-                                                  FoldedStoryStack.outerSize,
-                                              child: OverflowBox(
-                                                alignment: Alignment.centerLeft,
-                                                maxWidth:
-                                                    FoldedStoryStack.widthFor(
-                                                      storiesModule
-                                                          .previews
-                                                          .length,
-                                                    ),
-                                                child: FoldedStoryStack(
-                                                  previews:
-                                                      storiesModule.previews,
-                                                  opacity: 1.0 - _pullRatio,
+                                                      ),
+                                                  child: FoldedStoryStack(
+                                                    previews:
+                                                        storiesModule.previews,
+                                                    opacity: 1.0 - _pullRatio,
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      Flexible(
-                                        child: Text(
-                                          _shareMode &&
-                                                  _selectedChats.isNotEmpty
-                                              ? '${_selectedChats.length} '
-                                                    '${pluralRu(_selectedChats.length, 'получатель', 'получателя', 'получателей')}'
-                                              : connectionStatusLabel(
-                                                      _sessionState,
-                                                    ) ??
-                                                    (_profile?.firstName ??
-                                                        'Чат'),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: cs.onSurface,
-                                            fontSize: 20,
-                                            fontWeight: FontWeight.w600,
-                                            fontFamily: displayFontOf(context),
+                                        Flexible(
+                                          child: Text(
+                                            _shareMode &&
+                                                    _selectedChats.isNotEmpty
+                                                ? '${_selectedChats.length} '
+                                                      '${pluralRu(_selectedChats.length, 'получатель', 'получателя', 'получателей')}'
+                                                : connectionStatusLabel(
+                                                        _sessionState,
+                                                      ) ??
+                                                      (_profile?.firstName ??
+                                                          'Чат'),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: cs.onSurface,
+                                              fontSize: 20,
+                                              fontWeight: FontWeight.w600,
+                                              fontFamily: displayFontOf(
+                                                context,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (!widget.forwardMode &&
-                                        !widget.archiveMode &&
-                                        !_shareMode)
-                                      IconButton(
-                                        key: const ValueKey('downloads-button'),
-                                        tooltip: AppLocalizations.of(
-                                          context,
-                                        )!.downloadsTooltip,
-                                        icon: Icon(
-                                          Symbols.download_for_offline,
-                                          color: cs.outline,
-                                          weight: 400,
-                                        ),
-                                        onPressed: () =>
-                                            unawaited(_openDownloads()),
-                                      ),
-                                    PopupMenuButton<int>(
-                                      icon: Icon(
-                                        Symbols.more_vert,
-                                        color: cs.outline,
-                                        weight: 400,
-                                      ),
-                                      offset: const Offset(0, 48),
-                                      elevation: 4,
-                                      color: cs.surfaceContainerHigh,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                      onSelected: _onOverflowMenuSelected,
-                                      itemBuilder: (context) => [
-                                        _buildPopupMenuItem(
-                                          1,
-                                          'Избранное',
-                                          Symbols.bookmark,
-                                        ),
-                                        _buildPopupMenuItem(
-                                          2,
-                                          'Прочитать всё',
-                                          Symbols.done_all,
                                         ),
                                       ],
                                     ),
-                                  ],
-                                ),
-                              ],
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (!widget.forwardMode &&
+                                          !widget.archiveMode &&
+                                          !_shareMode)
+                                        IconButton(
+                                          key: const ValueKey(
+                                            'downloads-button',
+                                          ),
+                                          tooltip: AppLocalizations.of(
+                                            context,
+                                          )!.downloadsTooltip,
+                                          icon: Icon(
+                                            Symbols.download_for_offline,
+                                            color: cs.outline,
+                                            weight: 400,
+                                          ),
+                                          onPressed: () =>
+                                              unawaited(_openDownloads()),
+                                        ),
+                                      _chatMenu(cs, compact: false),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
                           if (AppStories.current.value)
                             SizedBox(
                               height: 96 * _pullRatio,
@@ -2059,46 +2133,11 @@ class _ChatListScreenState extends State<ChatListScreen>
                                 child: _buildStoriesRow(),
                               ),
                             ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 3, 20, 8),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: (widget.forwardMode || _shareMode)
-                                  ? null
-                                  : _openSearch,
-                              child: GlossyPill(
-                                color: cs.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(50),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                depth: 6,
-                                child: SizedBox(
-                                  height: 44,
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Symbols.search,
-                                        color: cs.outline,
-                                        size: 20,
-                                        weight: 400,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Text(
-                                        widget.forwardMode
-                                            ? 'Пересылка...'
-                                            : 'Поиск',
-                                        style: TextStyle(
-                                          color: cs.outline,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                          if (!compact)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 3, 20, 8),
+                              child: _chatSearch(cs, compact: false),
                             ),
-                          ),
                         ],
                       ),
               ),
@@ -2106,10 +2145,10 @@ class _ChatListScreenState extends State<ChatListScreen>
           ),
           if (_folders.length > 1)
             AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
+              duration: AppVisualStyle.motion(300),
               curve: Curves.easeOutCubic,
               height: 34,
-              color: cs.surface,
+              color: panel,
               child: ScrollConfiguration(
                 behavior: ScrollConfiguration.of(context).copyWith(
                   dragDevices: {
@@ -2505,7 +2544,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     }
 
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 300),
+      duration: AppVisualStyle.motion(300),
       curve: Curves.easeOutCubic,
       left: 8,
       right: 8,
@@ -2567,7 +2606,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                 position: position,
                 animationDuration: _navDragging
                     ? Duration.zero
-                    : const Duration(milliseconds: 350),
+                    : AppVisualStyle.motion(350),
                 geometry: geometry,
                 iconSize: 20,
                 labelGap: 4,
@@ -2591,7 +2630,9 @@ class _ChatListScreenState extends State<ChatListScreen>
       return _buildArchiveScaffold(cs);
     }
     return Scaffold(
-      backgroundColor: cs.surface,
+      backgroundColor: AppVisualStyle.isTelegram
+          ? cs.surfaceContainerLowest
+          : cs.surface,
       body: SafeArea(
         bottom: false,
         child: LayoutBuilder(
@@ -2930,7 +2971,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   Widget _buildSelectionActionBar(ColorScheme cs) {
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 300),
+      duration: AppVisualStyle.motion(300),
       curve: Curves.easeOutCubic,
       top: _isSelectionMode ? 0 : -80,
       left: 0,
@@ -3112,23 +3153,48 @@ class _ChatListScreenState extends State<ChatListScreen>
         Haptics.medium();
         showFolderActionSheet(context, folder: folder);
       },
-      child: GlossyPill(
-        color: isSelected ? cs.primaryContainer : cs.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(50),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        depth: 4,
-        child: Center(
-          child: Text(
-            _folderChipLabel(folder),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: isSelected ? cs.onPrimaryContainer : cs.primary,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
+      child: AppVisualStyle.isTelegram
+          ? AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: isSelected ? cs.primary : Colors.transparent,
+                    width: 3,
+                  ),
+                ),
+              ),
+              child: Text(
+                _folderChipLabel(folder),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: isSelected ? cs.primary : cs.outline,
+                ),
+              ),
+            )
+          : GlossyPill(
+              color: isSelected ? cs.primaryContainer : cs.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(50),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              depth: 4,
+              child: Center(
+                child: Text(
+                  _folderChipLabel(folder),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: isSelected ? cs.onPrimaryContainer : cs.primary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -3151,7 +3217,11 @@ class _ChatListScreenState extends State<ChatListScreen>
   Widget _ownStatusIcon(ColorScheme cs, String status, bool read) {
     final sending = isSendingStatus(status);
     final effective = (read && !sending && status != 'error') ? 'read' : status;
-    final visual = messageStatusVisual(effective, dimColor: cs.outline);
+    final visual = messageStatusVisual(
+      effective,
+      dimColor: AppVisualStyle.isTelegram ? cs.primary : cs.outline,
+      readColor: AppVisualStyle.isTelegram ? cs.primary : kReadReceiptBlue,
+    );
     return Padding(
       padding: const EdgeInsets.only(left: 6),
       child: sending
@@ -3228,14 +3298,20 @@ class _ChatListScreenState extends State<ChatListScreen>
       constraints: const BoxConstraints(minWidth: 20),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: muted ? cs.surfaceContainerHighest : cs.primary,
+        color: muted
+            ? (AppVisualStyle.isTelegram
+                  ? cs.outline
+                  : cs.surfaceContainerHighest)
+            : cs.primary,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
         label,
         textAlign: TextAlign.center,
         style: TextStyle(
-          color: muted ? cs.outline : cs.onPrimary,
+          color: muted && !AppVisualStyle.isTelegram
+              ? cs.outline
+              : cs.onPrimary,
           fontSize: 11,
           fontWeight: FontWeight.w600,
           height: 1.1,
@@ -3272,7 +3348,20 @@ class _ChatListScreenState extends State<ChatListScreen>
     final name = selection.name;
     final imageUrl = selection.imageUrl;
     final chatType = selection.chatType;
-    final cs = Theme.of(context).colorScheme;
+    final base = Theme.of(context).colorScheme;
+    final telegram = AppVisualStyle.isTelegram;
+    final active =
+        telegram && widget.activeChatId == chat.id && !_isSelectionMode;
+    final cs = active
+        ? base.copyWith(
+            onSurface: Colors.white,
+            outline: Colors.white,
+            outlineVariant: Colors.white,
+            primary: Colors.white,
+            onPrimary: base.primary,
+            error: Colors.white,
+          )
+        : base;
     final isSelected = _selectedChats.contains(id);
     final isEncrypted = ChatEncryptionStore.instance.isEnabled(
       _profile?.id ?? 0,
@@ -3380,6 +3469,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             ),
           );
     return SpringyTap(
+      enabled: !telegram,
       key: ValueKey('chat_$id'),
       child: InkWell(
         onTap: () {
@@ -3413,11 +3503,15 @@ class _ChatListScreenState extends State<ChatListScreen>
             : null,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
-          color: isSelected
+          color: active
+              ? base.primary
+              : isSelected
               ? cs.primary.withValues(alpha: 0.08)
               : Colors.transparent,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            padding: telegram
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                : const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -3517,7 +3611,9 @@ class _ChatListScreenState extends State<ChatListScreen>
                                 const SizedBox(width: 4),
                                 Icon(
                                   Symbols.notifications_off,
-                                  color: cs.outlineVariant,
+                                  color: telegram
+                                      ? cs.outline
+                                      : cs.outlineVariant,
                                   size: 14,
                                   weight: 400,
                                 ),
@@ -3526,11 +3622,14 @@ class _ChatListScreenState extends State<ChatListScreen>
                                 const SizedBox(width: 4),
                                 Icon(
                                   Symbols.keep,
-                                  color: cs.outlineVariant,
+                                  color: telegram
+                                      ? cs.outline
+                                      : cs.outlineVariant,
                                   size: 14,
                                   weight: 400,
                                 ),
                               ],
+                              if (telegram) ?statusIcon,
                               const SizedBox(width: 8),
                               Text(
                                 time,
@@ -3549,12 +3648,13 @@ class _ChatListScreenState extends State<ChatListScreen>
                             children: [
                               Expanded(
                                 child: ActivitySubtitle(
+                                  color: active ? Colors.white : null,
                                   chatId: int.tryParse(id) ?? 0,
                                   group: chatType != 'DIALOG',
                                   child: messageLine,
                                 ),
                               ),
-                              ?statusIcon,
+                              if (!telegram) ?statusIcon,
                               const SizedBox(width: 8),
                               if (hasMention) ...[
                                 _countBadge(cs, '@', muted: isMuted),
@@ -3566,7 +3666,8 @@ class _ChatListScreenState extends State<ChatListScreen>
                                   unreadCount.toString(),
                                   muted: isMuted,
                                 )
-                              else if (isRead)
+                              else if (isRead &&
+                                  (!telegram || statusIcon == null))
                                 Icon(
                                   Symbols.done_all,
                                   color: cs.primary,

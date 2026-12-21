@@ -5,6 +5,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../widgets/connection_status.dart';
 
+import '../../../core/config/app_appearance.dart';
 import '../../../core/config/app_bubble_behavior.dart';
 import '../../../core/config/app_bubble_shape.dart';
 import '../../../core/config/app_pill_gradient.dart';
@@ -108,30 +109,34 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
           children: [
             _PreviewSection(color: _color, isSystem: _isSystem),
             const SizedBox(height: 16),
-            _ColorPickerCard(
-              color: _color,
-              isSystem: _isSystem,
-              expanded: _accentExpanded,
-              onToggle: _toggleAccentExpanded,
-              onColorChanged: _onColorChanged,
-              onReset: _resetToSystem,
-            ),
-            const SizedBox(height: 12),
-            _BubbleShapeCard(onChanged: _onStyleChanged),
-            const SizedBox(height: 12),
-            _BubbleBehaviorCard(onChanged: _onBehaviorChanged),
-            const SizedBox(height: 12),
+            if (!AppVisualStyle.isTelegram) ...[
+              _ColorPickerCard(
+                color: _color,
+                isSystem: _isSystem,
+                expanded: _accentExpanded,
+                onToggle: _toggleAccentExpanded,
+                onColorChanged: _onColorChanged,
+                onReset: _resetToSystem,
+              ),
+              const SizedBox(height: 12),
+              _BubbleShapeCard(onChanged: _onStyleChanged),
+              const SizedBox(height: 12),
+              _BubbleBehaviorCard(onChanged: _onBehaviorChanged),
+              const SizedBox(height: 12),
+            ],
             const _VisualStyleCard(),
-            const SizedBox(height: 12),
-            const _ChatChromeCard(),
-            const SizedBox(height: 12),
-            const _ComposerBarCard(),
-            const SizedBox(height: 12),
-            const _NavPillStyleCard(),
-            const SizedBox(height: 12),
-            const _GradientToggleCard(),
-            const SizedBox(height: 12),
-            const _SpectrumToggleCard(),
+            if (!AppVisualStyle.isTelegram) ...[
+              const SizedBox(height: 12),
+              const _ChatChromeCard(),
+              const SizedBox(height: 12),
+              const _ComposerBarCard(),
+              const SizedBox(height: 12),
+              const _NavPillStyleCard(),
+              const SizedBox(height: 12),
+              const _GradientToggleCard(),
+              const SizedBox(height: 12),
+              const _SpectrumToggleCard(),
+            ],
           ],
         ),
       ),
@@ -141,6 +146,7 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
 
 void _applyVisualStyle(VisualStyle style) {
   AppVisualStyle.save(style);
+  if (style == VisualStyle.telegram) return;
   if (style == VisualStyle.liquidGlass) {
     if (AppNavPillStyle.current.value != NavPillStyle.auto) {
       AppNavPillStyle.save(NavPillStyle.liquidGlass);
@@ -192,30 +198,37 @@ class _VisualStyleCard extends StatelessWidget {
                   current == VisualStyle.liquidGlass && !LiquidGlass.isSupported
                   ? VisualStyle.glossy
                   : current;
-              return SegmentedButton<VisualStyle>(
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(
-                    value: VisualStyle.materialYou,
-                    label: Text(l10n.appearanceVisualStyleMaterialYou),
-                  ),
-                  ButtonSegment(
-                    value: VisualStyle.glossy,
-                    label: Text(l10n.appearanceVisualStyleGlossy),
-                  ),
-                  if (LiquidGlass.isSupported)
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<VisualStyle>(
+                  showSelectedIcon: false,
+                  segments: [
                     ButtonSegment(
-                      value: VisualStyle.liquidGlass,
-                      label: Text(l10n.appearanceVisualStyleLiquidGlass),
+                      value: VisualStyle.materialYou,
+                      label: Text(l10n.appearanceVisualStyleMaterialYou),
                     ),
-                ],
-                selected: {selectable},
-                onSelectionChanged: (set) {
-                  if (set.isNotEmpty) {
-                    Haptics.selection();
-                    _applyVisualStyle(set.first);
-                  }
-                },
+                    ButtonSegment(
+                      value: VisualStyle.glossy,
+                      label: Text(l10n.appearanceVisualStyleGlossy),
+                    ),
+                    ButtonSegment(
+                      value: VisualStyle.telegram,
+                      label: Text(l10n.appearanceVisualStyleTelegram),
+                    ),
+                    if (LiquidGlass.isSupported)
+                      ButtonSegment(
+                        value: VisualStyle.liquidGlass,
+                        label: Text(l10n.appearanceVisualStyleLiquidGlass),
+                      ),
+                  ],
+                  selected: {selectable},
+                  onSelectionChanged: (set) {
+                    if (set.isNotEmpty) {
+                      Haptics.selection();
+                      _applyVisualStyle(set.first);
+                    }
+                  },
+                ),
               );
             },
           ),
@@ -610,7 +623,7 @@ class _PreviewSectionState extends State<_PreviewSection> {
     return ValueListenableBuilder<bool>(
       valueListenable: widget.isSystem,
       builder: (context, isSystem, _) {
-        if (isSystem) {
+        if (isSystem || AppVisualStyle.isTelegram) {
           return Theme(
             data: Theme.of(context).copyWith(colorScheme: outerCs),
             child: const _ChatPreview(),
@@ -649,6 +662,7 @@ class _ChatPreview extends StatelessWidget {
     BubbleBehavior behavior,
   ) {
     return computeBubbleRadius(
+      withTail: AppVisualStyle.isTelegram,
       isMe: msg.isMe,
       isTop: msg.isTop,
       isBottom: msg.isBottom,
@@ -669,10 +683,12 @@ class _ChatPreview extends StatelessWidget {
         AppBubbleBehavior.current,
       ]),
       builder: (context, _) {
-        final style = AppBubbleShape.current.value;
-        final behavior = AppBubbleBehavior.current.value;
+        final style = AppAppearance.bubbleStyle;
+        final behavior = AppAppearance.bubbleBehavior;
         return SettingsPanel(
-          color: cs.surfaceContainerLow,
+          color: AppVisualStyle.isTelegram
+              ? TelegramPalette.wallpaper(cs).colors.first
+              : cs.surfaceContainerLow,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -715,7 +731,11 @@ class _PreviewBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bg = isMe ? cs.primaryContainer : cs.surfaceContainerHighest;
+    final bg = AppVisualStyle.isTelegram
+        ? TelegramPalette.bubble(cs, isMe)
+        : isMe
+        ? cs.primaryContainer
+        : cs.surfaceContainerHighest;
     final fg = Theme.of(context).brightness == Brightness.dark
         ? Colors.white
         : Colors.black;

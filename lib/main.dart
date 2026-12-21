@@ -23,6 +23,7 @@ import 'core/storage/archived_chats_store.dart';
 import 'core/storage/chat_encryption_store.dart';
 import 'core/config/app_accent.dart';
 import 'core/config/app_amoled.dart';
+import 'core/config/app_appearance.dart';
 import 'core/config/app_show_extra_info.dart';
 import 'core/config/app_spectrum_background.dart';
 import 'core/config/app_bubble_behavior.dart';
@@ -936,16 +937,22 @@ class KometAppState extends State<KometApp>
     return (light: _seedCacheLight!, dark: _seedCacheDark!);
   }
 
+  String get _effectiveFontId => AppAppearance.fontId(_fontId);
+
   void _rebuildThemesIfNeeded(ColorScheme light, ColorScheme dark) {
-    if (_themeCacheFontId == _fontId &&
+    if (_themeCacheFontId == _effectiveFontId &&
         _themeCacheLight == light &&
         _themeCacheDark == dark) {
       return;
     }
-    _themeCacheFontId = _fontId;
+    _themeCacheFontId = _effectiveFontId;
     _themeCacheLight = light;
     _themeCacheDark = dark;
-    final displayFont = AppDisplayFont(AppFonts.displayFamily(_fontId));
+    final displayFont = AppDisplayFont(
+      AppVisualStyle.isTelegram
+          ? null
+          : AppFonts.displayFamily(_effectiveFontId),
+    );
     _lightTheme = withM3ETheme(
       ThemeData(
         useMaterial3: true,
@@ -954,7 +961,7 @@ class KometAppState extends State<KometApp>
         progressIndicatorTheme: _expressiveProgressTheme,
         extensions: [displayFont],
         textTheme: AppFonts.textTheme(
-          _fontId,
+          _effectiveFontId,
           ThemeData(brightness: Brightness.light).textTheme,
         ),
       ),
@@ -967,7 +974,7 @@ class KometAppState extends State<KometApp>
         progressIndicatorTheme: _expressiveProgressTheme,
         extensions: [displayFont],
         textTheme: AppFonts.textTheme(
-          _fontId,
+          _effectiveFontId,
           ThemeData(brightness: Brightness.dark).textTheme,
         ),
       ),
@@ -976,15 +983,9 @@ class KometAppState extends State<KometApp>
 
   ColorScheme _adjustDarkScheme(ColorScheme base) {
     if (AppAmoled.current.value) {
-      return base.copyWith(
-        surface: Colors.black,
-        surfaceContainerLowest: Colors.black,
-        surfaceContainerLow: const Color(0xFF080808),
-        surfaceContainer: const Color(0xFF101010),
-        surfaceContainerHigh: const Color(0xFF161616),
-        surfaceContainerHighest: const Color(0xFF1C1C1C),
-      );
+      return AppAppearance.amoled(base);
     }
+    if (AppVisualStyle.isTelegram) return base;
     return base.copyWith(
       surface: Color.alphaBlend(
         base.primary.withValues(alpha: 0.05),
@@ -1002,6 +1003,7 @@ class KometAppState extends State<KometApp>
   }
 
   ColorScheme _adjustLightScheme(ColorScheme base) {
+    if (AppVisualStyle.isTelegram) return base;
     return base.copyWith(
       surface: Color.alphaBlend(
         base.primary.withValues(alpha: 0.06),
@@ -1027,6 +1029,7 @@ class KometAppState extends State<KometApp>
             accentSeed,
             wallpaperSeed,
             AppWallpaperTint.current,
+            AppVisualStyle.current,
           ]),
           builder: (context, _) {
             final seed =
@@ -1035,7 +1038,10 @@ class KometAppState extends State<KometApp>
                 : accentSeed.value;
             final ColorScheme lightBase;
             final ColorScheme darkBase;
-            if (seed != null) {
+            if (AppVisualStyle.isTelegram) {
+              lightBase = TelegramPalette.light;
+              darkBase = TelegramPalette.dark;
+            } else if (seed != null) {
               final s = _schemesForSeed(seed);
               lightBase = s.light;
               darkBase = s.dark;
@@ -1071,7 +1077,10 @@ class KometAppState extends State<KometApp>
                   child: child ?? const SizedBox.shrink(),
                   builder: (context, scale, appChild) {
                     Widget scaledChild = appChild!;
-                    final effective = AppFonts.effectiveScale(_fontId, scale);
+                    final effective = AppFonts.effectiveScale(
+                      _effectiveFontId,
+                      scale,
+                    );
                     if ((effective - 1.0).abs() > 0.001) {
                       scaledChild = MediaQuery.withClampedTextScaling(
                         minScaleFactor: effective,

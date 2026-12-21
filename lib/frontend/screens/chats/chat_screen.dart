@@ -88,6 +88,7 @@ import 'chat/view/selection_bar.dart';
 import 'chat/view/chat_header.dart';
 import 'chat/view/shimmer_loading.dart';
 import '../../../core/config/app_commands.dart';
+import '../../../core/config/app_appearance.dart';
 import '../../../core/config/app_visual_style.dart';
 import '../../../core/config/app_chat_chrome.dart';
 import 'package:komet/core/config/app_composer_background.dart';
@@ -714,13 +715,13 @@ class _ChatScreenState extends State<ChatScreen>
   ChatWallpaper? _wallpaper;
 
   bool get _composerFrosted =>
-      AppComposerBackground.current.value != ComposerBackground.standard;
+      AppAppearance.composerBackground != ComposerBackground.standard;
 
   bool get _composerUnderlap =>
-      AppChatChrome.current.value != ChatChromeStyle.color || _composerFrosted;
+      AppAppearance.chatChrome != ChatChromeStyle.color || _composerFrosted;
 
   bool get _materialComposer =>
-      !ComposerChrome.isGlossy(AppComposerStyle.current.value);
+      !ComposerChrome.isGlossy(AppAppearance.composerStyle);
 
   bool get _composerPaintsSurface {
     if (!_commentsMode &&
@@ -733,10 +734,10 @@ class _ChatScreenState extends State<ChatScreen>
 
   bool get _liquidChrome =>
       AppVisualStyle.current.value.glossyChrome &&
-      ChatChromeMaterial.isLiquid(AppChatChrome.current.value);
+      ChatChromeMaterial.isLiquid(AppAppearance.chatChrome);
 
   ChatChromeStyle get _effectiveChrome {
-    final chrome = AppChatChrome.current.value;
+    final chrome = AppAppearance.chatChrome;
     if (chrome == ChatChromeStyle.liquidGlass) {
       return ChatChromeStyle.transparent;
     }
@@ -2583,6 +2584,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _onAttachPanelToggle() {
     if (_showAttachmentPanel.value) {
+      _attachAnim.duration = AppVisualStyle.motion(320);
       _attachAnim.forward();
     } else {
       _attachAnim.reverse();
@@ -2737,6 +2739,7 @@ class _ChatScreenState extends State<ChatScreen>
       _selectionAnim.reverse();
     } else if (_selectionAnim.status != AnimationStatus.forward &&
         _selectionAnim.value < 1) {
+      _selectionAnim.duration = AppVisualStyle.motion(260);
       _selectionAnim.forward();
     }
   }
@@ -3038,8 +3041,8 @@ class _ChatScreenState extends State<ChatScreen>
                   chatType: _commentsMode ? 'CHAT' : widget.chatType,
                   chrome: _effectiveChrome,
                   vignette: _chromeVignette,
-                  style: AppComposerStyle.current.value,
-                  background: AppComposerBackground.current.value,
+                  style: AppAppearance.composerStyle,
+                  background: AppAppearance.composerBackground,
                   backdropKey: _pillBackdrop,
                   attachAnim: _attachAnim,
                   replyTo: _replyTo,
@@ -3139,7 +3142,7 @@ class _ChatScreenState extends State<ChatScreen>
     );
     Widget wrapChrome(Widget child) {
       if (_composerFrosted) {
-        if (ComposerChrome.isGlossy(AppComposerStyle.current.value)) {
+        if (ComposerChrome.isGlossy(AppAppearance.composerStyle)) {
           return child;
         }
         return _FrostedPanel(
@@ -3599,7 +3602,9 @@ class _ChatScreenState extends State<ChatScreen>
       1.0,
     );
     return AppBar(
-      backgroundColor: chrome == ChatChromeStyle.color
+      backgroundColor: AppVisualStyle.isTelegram
+          ? cs.surface
+          : chrome == ChatChromeStyle.color
           ? (glossy ? Colors.transparent : cs.surfaceContainerHigh)
           : Colors.transparent,
       flexibleSpace: chrome == ChatChromeStyle.blur
@@ -5174,6 +5179,7 @@ class _ChatScreenState extends State<ChatScreen>
   void _openSearch() {
     if (_search.searchMode.value || _selectionMode) return;
     _search.searchMode.value = true;
+    _searchAnim.duration = AppVisualStyle.motion(280);
     _searchAnim.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _search.searchMode.value) _searchFocusNode.requestFocus();
@@ -5947,6 +5953,12 @@ class _ChatScreenState extends State<ChatScreen>
               if (_wallpaper != null)
                 Positioned.fill(
                   child: ChatWallpaperView(wallpaper: _wallpaper!),
+                )
+              else if (AppVisualStyle.isTelegram)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: TelegramPalette.wallpaper(cs),
+                  ),
                 ),
               Positioned.fill(child: _buildMessagesArea()),
               ValueListenableBuilder<double>(
@@ -6155,7 +6167,7 @@ class _ChatScreenState extends State<ChatScreen>
       _messageListWidget ??= _ChatMessageList(this, key: _messageListKey);
 
   EdgeInsets _messagesListPadding(BuildContext context) {
-    if (AppChatChrome.current.value == ChatChromeStyle.color) {
+    if (AppAppearance.chatChrome == ChatChromeStyle.color) {
       return const EdgeInsets.symmetric(vertical: 8);
     }
     final topInset = MediaQuery.paddingOf(context).top;
@@ -6163,7 +6175,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   double _floatingDateTop(double pinnedHeight) {
-    if (AppChatChrome.current.value == ChatChromeStyle.color) {
+    if (AppAppearance.chatChrome == ChatChromeStyle.color) {
       final glossy = AppVisualStyle.current.value.glossyChrome;
       return glossy ? 2 : 4;
     }

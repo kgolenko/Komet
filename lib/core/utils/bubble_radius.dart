@@ -15,9 +15,22 @@ BorderRadius computeBubbleRadius({
   required bool isBottom,
   required BubbleStyle style,
   required BubbleBehavior behavior,
+  bool withTail = false,
   bool hasPhotoWithCaption = false,
   bool hasMultiplePhotosNoCaption = false,
 }) {
+  if (withTail) {
+    final rounded = style == BubbleStyle.desktop
+        ? _small
+        : const Radius.circular(14);
+    final grouped = behavior == BubbleBehavior.mutable && !isTop;
+    return BorderRadius.only(
+      topLeft: !isMe && grouped ? _small : rounded,
+      topRight: isMe && grouped ? _small : rounded,
+      bottomLeft: isMe ? rounded : _small,
+      bottomRight: isMe ? _small : rounded,
+    );
+  }
   final isSingle = isTop && isBottom;
 
   if (hasPhotoWithCaption && (isTop || isBottom)) {

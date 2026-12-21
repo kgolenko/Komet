@@ -92,7 +92,7 @@ class SlidingPillNav extends StatelessWidget {
     return ValueListenableBuilder<VisualStyle>(
       valueListenable: AppVisualStyle.current,
       builder: (context, style, _) {
-        if (style == VisualStyle.materialYou) {
+        if (!style.glossyChrome) {
           return _buildNav(
             context,
             glossy: false,
@@ -148,7 +148,7 @@ class SlidingPillNav extends StatelessWidget {
             : (borderColor != null
                   ? Border.all(color: borderColor!, width: 0.5)
                   : null),
-        boxShadow: frosted
+        boxShadow: frosted || AppVisualStyle.isTelegram
             ? null
             : [
                 BoxShadow(

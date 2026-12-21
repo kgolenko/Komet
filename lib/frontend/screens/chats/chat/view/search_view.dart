@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import 'package:komet/core/config/app_animations.dart';
+import 'package:komet/core/config/app_appearance.dart';
 import 'package:komet/core/config/app_chat_chrome.dart';
 import 'package:komet/core/utils/format.dart';
 import 'package:komet/frontend/widgets/animated_lottie_icon.dart';
@@ -132,7 +133,7 @@ class SearchOverlay extends StatelessWidget {
       builder: (context, _) {
         final s = Curves.easeOut.transform(searchAnim.value.clamp(0.0, 1.0));
         if (s == 0) return const SizedBox.shrink();
-        final chrome = AppChatChrome.current.value;
+        final chrome = AppAppearance.chatChrome;
         final topPad = chrome == ChatChromeStyle.color
             ? 0.0
             : MediaQuery.paddingOf(context).top;

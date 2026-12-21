@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/backend/api.dart';
+import 'package:komet/core/config/app_appearance.dart';
+import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/storage/app_database.dart';
 import 'package:komet/frontend/screens/chats/chat_list_screen.dart';
 import 'package:komet/frontend/screens/chats/search_screen.dart';
@@ -232,6 +234,77 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(opened?.chatId, 12);
+    },
+    variant: macOS,
+  );
+
+  testWidgets(
+    'telegram updates the active row in the narrow desktop sidebar',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      AppVisualStyle.current.value = VisualStyle.telegram;
+      addTearDown(() => AppVisualStyle.current.value = VisualStyle.materialYou);
+      await _useLocalDatabase(tester, [
+        for (var i = 1; i <= 2; i++)
+          {
+            'id': i,
+            'account_id': 1,
+            'type': 'CHAT',
+            'title': 'Synthetic $i',
+            'last_event_time': i,
+            'cached_at': 1,
+            'last_msg_id': i,
+            'last_msg_time': i,
+            'unread_count': 1,
+            'participants': '{}',
+          },
+      ]);
+      final active = ValueNotifier<int>(1);
+      addTearDown(active.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(colorScheme: TelegramPalette.light),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: AdaptivePanes.minPrimaryWidth,
+              child: ValueListenableBuilder<int>(
+                valueListenable: active,
+                builder: (_, id, _) => ChatListScreen(
+                  activeChatId: id,
+                  onChatSelected: (chat) => active.value = chat.chatId,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final first = find.text('Synthetic 1');
+      final second = find.text('Synthetic 2');
+      for (
+        var attempt = 0;
+        attempt < 12 && first.evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.runAsync(() => AppDatabase.loadChats(1));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(first).style?.color, Colors.white);
+      expect(
+        tester.widget<Text>(second).style?.color,
+        TelegramPalette.light.onSurface,
+      );
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(second).style?.color, Colors.white);
+      expect(
+        tester.widget<Text>(first).style?.color,
+        TelegramPalette.light.onSurface,
+      );
+      expect(tester.takeException(), isNull);
     },
     variant: macOS,
   );

@@ -1859,7 +1859,7 @@ abstract class AppLocalizations {
   /// No description provided for @appearanceVisualStyleSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Material You or dimensional Glossy capsules'**
+  /// **'Choose the appearance of the app'**
   String get appearanceVisualStyleSubtitle;
 
   /// No description provided for @appearanceStyleAuto.
@@ -1879,6 +1879,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Glossy'**
   String get appearanceVisualStyleGlossy;
+
+  /// No description provided for @appearanceVisualStyleTelegram.
+  ///
+  /// In en, this message translates to:
+  /// **'Telegram Desktop'**
+  String get appearanceVisualStyleTelegram;
 
   /// No description provided for @appearanceVisualStyleLiquidGlass.
   ///
