@@ -736,7 +736,9 @@ class _PreviewBubble extends StatelessWidget {
         : isMe
         ? cs.primaryContainer
         : cs.surfaceContainerHighest;
-    final fg = Theme.of(context).brightness == Brightness.dark
+    final fg = AppVisualStyle.isTelegram
+        ? TelegramPalette.bubbleText(cs, isMe)
+        : Theme.of(context).brightness == Brightness.dark
         ? Colors.white
         : Colors.black;
 

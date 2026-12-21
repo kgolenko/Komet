@@ -59,6 +59,7 @@ import '../../../core/protocol/opcode_map.dart';
 import '../../../core/protocol/packet.dart';
 import '../../../core/utils/haptics.dart';
 import '../../../core/config/app_animations.dart';
+import '../../../core/config/app_appearance.dart';
 import '../../../core/config/app_frost.dart';
 import '../../../core/config/app_spectrum_background.dart';
 import '../../../core/config/app_nav_pill_style.dart';
@@ -1957,11 +1958,8 @@ class _ChatListScreenState extends State<ChatListScreen>
     final cs = Theme.of(context).colorScheme;
     final compact =
         AppVisualStyle.isTelegram && !widget.forwardMode && !_shareMode;
-    final panel = AppVisualStyle.isTelegram
-        ? cs.surfaceContainerLowest
-        : cs.surface;
     return ColoredBox(
-      color: panel,
+      color: cs.surface,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2148,7 +2146,7 @@ class _ChatListScreenState extends State<ChatListScreen>
               duration: AppVisualStyle.motion(300),
               curve: Curves.easeOutCubic,
               height: 34,
-              color: panel,
+              color: cs.surface,
               child: ScrollConfiguration(
                 behavior: ScrollConfiguration.of(context).copyWith(
                   dragDevices: {
@@ -2514,12 +2512,8 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
-  Widget _buildDockedBottomNav(
-    ColorScheme cs,
-    double navInnerW,
-    double bottomInset,
-  ) {
-    final geometry = PillNavGeometry.fromInnerWidth(navInnerW, 4);
+  Widget _buildDockedBottomNav(PillNavGeometry geometry, double bottomInset) {
+    final flat = AppVisualStyle.isTelegram;
     final inactiveWidth = geometry.inactiveWidth;
     final bubbleW = geometry.activeWidth - 8;
 
@@ -2546,9 +2540,13 @@ class _ChatListScreenState extends State<ChatListScreen>
     return AnimatedPositioned(
       duration: AppVisualStyle.motion(300),
       curve: Curves.easeOutCubic,
-      left: 8,
-      right: 8,
-      bottom: _isSelectionMode ? -100 : bottomInset + 10.0,
+      left: flat ? 0 : 8,
+      right: flat ? 0 : 8,
+      bottom: _isSelectionMode
+          ? (flat ? -SlidingPillNav.flatHeight - bottomInset : -100)
+          : flat
+          ? 0
+          : bottomInset + 10.0,
       child: RepaintBoundary(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -2603,6 +2601,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                   : _currentNavIndex.toDouble();
               return SlidingPillNav(
                 items: _chatsNavItems,
+                flat: flat,
                 position: position,
                 animationDuration: _navDragging
                     ? Duration.zero
@@ -2630,9 +2629,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       return _buildArchiveScaffold(cs);
     }
     return Scaffold(
-      backgroundColor: AppVisualStyle.isTelegram
-          ? cs.surfaceContainerLowest
-          : cs.surface,
+      backgroundColor: cs.surface,
       body: SafeArea(
         bottom: false,
         child: LayoutBuilder(
@@ -2657,10 +2654,14 @@ class _ChatListScreenState extends State<ChatListScreen>
               (_) => const ContactsTab(),
               (_) => const SettingsTab(),
             ];
-            final navInnerW = pageW - 20;
-            final totalWeight = 5.2;
-            final unitWidth = navInnerW / totalWeight;
-            final inactiveWidth = unitWidth * 1.0;
+            final telegram = AppVisualStyle.isTelegram;
+            final itemCount = _chatsNavItems.length;
+            final geometry = telegram
+                ? PillNavGeometry.equal(pageW / itemCount, itemCount)
+                : PillNavGeometry.fromInnerWidth(pageW - 20, itemCount);
+            final inactiveWidth = geometry.inactiveWidth;
+            final fabBottom =
+                bottomInset + (telegram ? SlidingPillNav.flatHeight + 12 : 90);
             double bubbleLeftForPageT(int index) {
               double lo = 0;
               for (int i = 0; i < index; i++) {
@@ -2743,7 +2744,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                       ),
                     ),
                   ),
-                _buildDockedBottomNav(cs, navInnerW, bottomInset),
+                _buildDockedBottomNav(geometry, bottomInset),
                 AnimatedBuilder(
                   animation: Listenable.merge([
                     _fabController,
@@ -2781,7 +2782,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                           if (_fabController.value > 0)
                             Positioned(
                               right: 20,
-                              bottom: bottomInset + 90 + 74,
+                              bottom: fabBottom + 74,
                               child: RepaintBoundary(
                                 child: Transform.scale(
                                   scale: val,
@@ -2795,7 +2796,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                             ),
                           Positioned(
                             right: 20,
-                            bottom: bottomInset + 90,
+                            bottom: fabBottom,
                             child: ValueListenableBuilder<VisualStyle>(
                               valueListenable: AppVisualStyle.current,
                               builder: (context, style, child) =>
@@ -2810,7 +2811,9 @@ class _ChatListScreenState extends State<ChatListScreen>
                                           NavPillMaterial.isFrost(navStyle);
                                       return GlossyPill(
                                         onTap: _toggleFab,
-                                        color: frost || liquid
+                                        color: telegram
+                                            ? TelegramPalette.compose(cs)
+                                            : frost || liquid
                                             ? AppFrost.glassTint(cs)
                                             : cs.primaryContainer,
                                         blurSigma: frost
@@ -2819,7 +2822,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                                         liquid: liquid,
                                         backdropKey: _frostBackdrop,
                                         borderRadius: BorderRadius.circular(28),
-                                        elevated: true,
+                                        elevated: !telegram,
                                         depth: 12,
                                         child: child!,
                                       );
@@ -2834,7 +2837,9 @@ class _ChatListScreenState extends State<ChatListScreen>
                                     angle: val * (pi / 4),
                                     child: Icon(
                                       Symbols.add,
-                                      color: cs.onPrimaryContainer,
+                                      color: telegram
+                                          ? cs.onPrimary
+                                          : cs.onPrimaryContainer,
                                       size: 28,
                                       weight: 400,
                                     ),
@@ -3163,7 +3168,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                 border: Border(
                   bottom: BorderSide(
                     color: isSelected ? cs.primary : Colors.transparent,
-                    width: 3,
+                    width: 2,
                   ),
                 ),
               ),
@@ -3214,7 +3219,12 @@ class _ChatListScreenState extends State<ChatListScreen>
     return chat.lastMsgStatus ?? 'sent';
   }
 
-  Widget _ownStatusIcon(ColorScheme cs, String status, bool read) {
+  Widget _ownStatusIcon(
+    ColorScheme cs,
+    String status,
+    bool read, {
+    required bool active,
+  }) {
     final sending = isSendingStatus(status);
     final effective = (read && !sending && status != 'error') ? 'read' : status;
     final visual = messageStatusVisual(
@@ -3222,14 +3232,15 @@ class _ChatListScreenState extends State<ChatListScreen>
       dimColor: AppVisualStyle.isTelegram ? cs.primary : cs.outline,
       readColor: AppVisualStyle.isTelegram ? cs.primary : kReadReceiptBlue,
     );
+    final color = active ? cs.primary : visual.color;
     return Padding(
       padding: const EdgeInsets.only(left: 6),
       child: sending
-          ? SendingClockIcon(color: visual.color, size: _ownStatusIconSize)
+          ? SendingClockIcon(color: color, size: _ownStatusIconSize)
           : Icon(
               visual.icon,
               size: _ownStatusIconSize,
-              color: visual.color,
+              color: color,
               weight: 400,
             ),
     );
@@ -3254,6 +3265,9 @@ class _ChatListScreenState extends State<ChatListScreen>
     String prefix = '',
     ChatPreviewMedia? media,
   }) {
+    final previewColor = AppVisualStyle.isTelegram
+        ? cs.onSurfaceVariant
+        : cs.outline;
     if (draft != null) {
       return Text.rich(
         TextSpan(
@@ -3264,7 +3278,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             ),
             TextSpan(
               text: draft,
-              style: TextStyle(color: cs.outline),
+              style: TextStyle(color: previewColor),
             ),
           ],
           style: const TextStyle(
@@ -3285,7 +3299,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       media: media,
       italic: messageItalic,
       style: TextStyle(
-        color: cs.outline,
+        color: previewColor,
         fontSize: 14,
         fontWeight: FontWeight.w400,
         height: 1.2,
@@ -3293,15 +3307,22 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
-  Widget _countBadge(ColorScheme cs, String label, {required bool muted}) {
+  Widget _countBadge(
+    ColorScheme cs,
+    String label, {
+    required bool muted,
+    required bool active,
+  }) {
     return Container(
       constraints: const BoxConstraints(minWidth: 20),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: muted
-            ? (AppVisualStyle.isTelegram
-                  ? cs.outline
-                  : cs.surfaceContainerHighest)
+        color: active
+            ? cs.primary
+            : AppVisualStyle.isTelegram
+            ? TelegramPalette.badge(cs, muted: muted)
+            : muted
+            ? cs.surfaceContainerHighest
             : cs.primary,
         borderRadius: BorderRadius.circular(10),
       ),
@@ -3352,23 +3373,14 @@ class _ChatListScreenState extends State<ChatListScreen>
     final telegram = AppVisualStyle.isTelegram;
     final active =
         telegram && widget.activeChatId == chat.id && !_isSelectionMode;
-    final cs = active
-        ? base.copyWith(
-            onSurface: Colors.white,
-            outline: Colors.white,
-            outlineVariant: Colors.white,
-            primary: Colors.white,
-            onPrimary: base.primary,
-            error: Colors.white,
-          )
-        : base;
+    final cs = active ? TelegramPalette.activeRow(base) : base;
     final isSelected = _selectedChats.contains(id);
     final isEncrypted = ChatEncryptionStore.instance.isEnabled(
       _profile?.id ?? 0,
       int.tryParse(id) ?? 0,
     );
     final Widget? statusIcon = (ownStatus != null && draft == null)
-        ? _ownStatusIcon(cs, ownStatus, ownRead)
+        ? _ownStatusIcon(cs, ownStatus, ownRead, active: active)
         : null;
     final canDecryptPreview =
         isEncrypted &&
@@ -3441,7 +3453,7 @@ class _ChatListScreenState extends State<ChatListScreen>
           ? Text(
               name.isNotEmpty ? name[0].toUpperCase() : '?',
               style: TextStyle(
-                color: cs.onSurfaceVariant,
+                color: base.onSurfaceVariant,
                 fontSize: story == null ? 20 : 17,
               ),
             )
@@ -3472,6 +3484,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       enabled: !telegram,
       key: ValueKey('chat_$id'),
       child: InkWell(
+        hoverColor: telegram && !active ? cs.surfaceContainerHigh : null,
         onTap: () {
           if (widget.forwardMode) {
             Navigator.of(context).pop(
@@ -3504,13 +3517,13 @@ class _ChatListScreenState extends State<ChatListScreen>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           color: active
-              ? base.primary
+              ? TelegramPalette.selectedChat(base)
               : isSelected
               ? cs.primary.withValues(alpha: 0.08)
               : Colors.transparent,
           child: Padding(
             padding: telegram
-                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
                 : const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
@@ -3574,7 +3587,9 @@ class _ChatListScreenState extends State<ChatListScreen>
                                     if (titleIcon != null) ...[
                                       Icon(
                                         titleIcon,
-                                        color: cs.outline,
+                                        color: telegram
+                                            ? cs.onSurface
+                                            : cs.outline,
                                         size: 15,
                                         weight: 500,
                                         fill: 1,
@@ -3586,7 +3601,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                                         name,
                                         style: TextStyle(
                                           color: cs.onSurface,
-                                          fontSize: 16,
+                                          fontSize: telegram ? 15 : 16,
                                           fontWeight: FontWeight.w600,
                                           height: 1.1,
                                         ),
@@ -3648,7 +3663,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                             children: [
                               Expanded(
                                 child: ActivitySubtitle(
-                                  color: active ? Colors.white : null,
+                                  color: active ? cs.primary : null,
                                   chatId: int.tryParse(id) ?? 0,
                                   group: chatType != 'DIALOG',
                                   child: messageLine,
@@ -3657,7 +3672,12 @@ class _ChatListScreenState extends State<ChatListScreen>
                               if (!telegram) ?statusIcon,
                               const SizedBox(width: 8),
                               if (hasMention) ...[
-                                _countBadge(cs, '@', muted: isMuted),
+                                _countBadge(
+                                  cs,
+                                  '@',
+                                  muted: isMuted,
+                                  active: active,
+                                ),
                                 const SizedBox(width: 4),
                               ],
                               if (unreadCount > 0)
@@ -3665,6 +3685,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                                   cs,
                                   unreadCount.toString(),
                                   muted: isMuted,
+                                  active: active,
                                 )
                               else if (isRead &&
                                   (!telegram || statusIcon == null))

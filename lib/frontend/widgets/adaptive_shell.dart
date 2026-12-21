@@ -298,7 +298,9 @@ class _EmptyChatPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: colorScheme.surfaceContainerLow,
+      color: AppVisualStyle.isTelegram
+          ? colorScheme.surfaceContainerLowest
+          : colorScheme.surfaceContainerLow,
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,

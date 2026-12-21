@@ -1102,9 +1102,11 @@ class MessageBubble extends StatelessWidget {
             !_isVideoNote &&
             _jumboAnimojiUrls == null);
     final hasMultiPhotos = _computeHasMultiplePhotosNoCaption();
-    final textColor = bubbleTextColor(context);
-
     final telegram = AppVisualStyle.isTelegram;
+    final textColor = telegram
+        ? TelegramPalette.bubbleText(cs, isMe)
+        : bubbleTextColor(context);
+
     final first =
         shape == BubbleShape.singleTop || shape == BubbleShape.singleMiddle;
     final last =
@@ -1973,7 +1975,7 @@ class MessageBubble extends StatelessWidget {
         ],
         Text(
           message.status == 'EDITED' ? '${ctx.clockText} ред.' : ctx.clockText,
-          style: TextStyle(color: ctx.dim, fontSize: 10),
+          style: TextStyle(color: ctx.timeColor, fontSize: 10),
         ),
         if (isMe) ...[const SizedBox(width: 4), ctx.statusIcon()],
         if (message.deleted) ...[const SizedBox(width: 4), ctx.deletedIcon()],
