@@ -83,6 +83,7 @@ import 'chat/upload_status.dart';
 import 'chat/view/search_view.dart';
 import 'chat/view/composer_input.dart';
 import 'chat/view/desktop_attachment_preview.dart';
+import 'chat/view/chat_transitions.dart';
 import 'chat/view/desktop_file_drop.dart';
 import 'chat/view/sticker_panel_view.dart';
 import 'chat/view/command_panel_view.dart';
@@ -138,18 +139,19 @@ import 'chat/retain_offset_physics.dart';
 import 'profile_action_sheets.dart';
 import '../../../core/media/media_playback.dart';
 import '../../widgets/media_playback_pill.dart';
+import '../../widgets/message_hover_actions.dart';
 import '../../../core/config/app_shape.dart';
 
 class _DateSeparatorItem {
   final DateTime date;
-  final GlobalKey key;
-  _DateSeparatorItem(this.date, this.key);
+  const _DateSeparatorItem(this.date);
 }
 
 class _MessageItem {
   final CachedMessage message;
   final int index;
-  const _MessageItem(this.message, this.index);
+  final DateTime date;
+  const _MessageItem(this.message, this.index, this.date);
 }
 
 class _UnreadSeparatorItem {
@@ -745,11 +747,10 @@ class _ChatScreenState extends State<ChatScreen>
   late final ScrollPhysics _listPhysics = RetainOffsetScrollPhysics(
     retain: _consumeRetainOffset,
   );
-  int _listEpoch = 0;
+  GlobalKey _messageSliverKey = GlobalKey();
   final List<_ChatReturnAnchor> _returnStack = [];
   bool _returningToAnchor = false;
-  final Map<int, GlobalKey> _separatorKeys = {};
-  String? _lastSentId;
+  final Set<String> _arrivals = {};
   final ValueNotifier<int> _otherUnread = ValueNotifier(0);
   final ValueNotifier<bool> _animojiHold = ValueNotifier(true);
 
@@ -910,9 +911,12 @@ class _ChatScreenState extends State<ChatScreen>
     ContactsModule.revision.addListener(_onContactsChanged);
     _floatingDateAnimController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
-      reverseDuration: const Duration(milliseconds: 380),
+      duration: const Duration(milliseconds: 120),
+      reverseDuration: const Duration(milliseconds: 140),
     );
+    _floatingDateAnimController.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed) _floatingDate.value = null;
+    });
     _floatingDateCurved = CurvedAnimation(
       parent: _floatingDateAnimController,
       curve: Curves.easeOut,
@@ -2320,7 +2324,7 @@ class _ChatScreenState extends State<ChatScreen>
     final anchorId = nearBottom ? null : _viewportAnchorId();
     final anchorAt = anchorId == null ? null : _messageContentOffset(anchorId);
     if (!nearBottom) _retainOffsetForNextLayout();
-    _messages.add(comment);
+    _appendLiveMessage(comment);
     _syncReactionNotifiersFromMessages();
     _bumpMessages();
     unawaited(_resolveCommentNames([comment]));
@@ -2653,6 +2657,18 @@ class _ChatScreenState extends State<ChatScreen>
     } catch (_) {}
   }
 
+  void _appendLiveMessage(CachedMessage message) {
+    if (!_isLoading &&
+        _isNearBottom() &&
+        (_messages.isEmpty || message.time >= _messages.last.time)) {
+      if (_arrivals.isEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _arrivals.clear());
+      }
+      _arrivals.add(message.id);
+    }
+    _messages.add(message);
+  }
+
   void _bumpMessages() {
     if (!_commentsMode &&
         _chatController.trimToWindow(
@@ -2890,7 +2906,7 @@ class _ChatScreenState extends State<ChatScreen>
         sourceChatIconUrl: request.sourceChatIconUrl,
         sourceChatType: request.sourceChatType,
       );
-      _messages.add(optimistic);
+      _appendLiveMessage(optimistic);
       _bumpMessages();
       _scrollToBottom();
       await _syncForwardOutgoing(optimistic);
@@ -3451,7 +3467,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted || !_chatController.settleOutgoing(tempId, message)) return;
     if (message.id != tempId) {
       MessageDecryptionCache.instance.adopt(tempId, message.id);
-      if (_lastSentId == tempId) _lastSentId = message.id;
+      if (_arrivals.remove(tempId)) _arrivals.add(message.id);
       if (_selectedIds.value.contains(tempId)) {
         _selectedIds.value = {..._selectedIds.value}
           ..remove(tempId)
@@ -3480,8 +3496,7 @@ class _ChatScreenState extends State<ChatScreen>
             ? null
             : _messageContentOffset(anchorId);
         if (!nearBottom) _retainOffsetForNextLayout();
-        _lastSentId = message.id;
-        _messages.add(message);
+        _appendLiveMessage(message);
         _bumpMessages();
         _clearTyping(message.senderId);
         Haptics.tap();
@@ -3941,9 +3956,15 @@ class _ChatScreenState extends State<ChatScreen>
         _applyEffectiveWallpaper();
         break;
       case WallpaperPickType.theme:
-        final theme = pick.theme;
+        final theme = pick.wallpaper;
         if (theme == null) break;
-        await store.setTheme(_myId, widget.chatId, theme.id);
+        await store.setTheme(
+          _myId,
+          widget.chatId,
+          theme.themeId!,
+          intensity: theme.intensity,
+          patternBlur: theme.patternBlur,
+        );
         _applyEffectiveWallpaper();
         break;
       case WallpaperPickType.gallery:
@@ -4416,8 +4437,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (encrypted) MessageDecryptionCache.instance.seed(tempId, text);
 
     _hasText.value = false;
-    _lastSentId = tempId;
-    _messages.add(composed);
+    _appendLiveMessage(composed);
     _draftController.clear();
     if (!_commentsMode &&
         DraftStore.instance.get(_myId, widget.chatId) != null) {
@@ -4571,7 +4591,7 @@ class _ChatScreenState extends State<ChatScreen>
       time: now,
       status: online ? 'sending' : 'pending',
     );
-    _messages.add(composed);
+    _appendLiveMessage(composed);
     _bumpMessages();
     _scrollToBottom();
     final saved = _persistOutgoing(composed);
@@ -4780,7 +4800,7 @@ class _ChatScreenState extends State<ChatScreen>
       final teleport = pos.pixels > runway * _scrollDownTeleportFactor;
       if (teleport) {
         _pinnedMessageId = null;
-        _listEpoch++;
+        _messageSliverKey = GlobalKey();
         _jumpCacheExtent.value = _jumpCacheExtentPx;
         _bumpMessages();
         _scrollController.jumpTo(runway);
@@ -5502,49 +5522,19 @@ class _ChatScreenState extends State<ChatScreen>
     final unreadIndex = _firstUnreadIndex();
 
     final List<Object> items = [];
-    final Set<int> usedDates = {};
-
-    for (int i = 0; i < _messages.length; i++) {
+    DateTime? day;
+    for (var i = 0; i < _messages.length; i++) {
       final msg = _messages[i];
-      final msgDate = DateTime.fromMillisecondsSinceEpoch(msg.time);
-      final dayMillis = DateTime(
-        msgDate.year,
-        msgDate.month,
-        msgDate.day,
-      ).millisecondsSinceEpoch;
-
-      bool needSeparator = i == 0;
-      if (!needSeparator) {
-        final prevDate = DateTime.fromMillisecondsSinceEpoch(
-          _messages[i - 1].time,
-        );
-        final prevDayMillis = DateTime(
-          prevDate.year,
-          prevDate.month,
-          prevDate.day,
-        ).millisecondsSinceEpoch;
-        needSeparator = dayMillis != prevDayMillis;
+      final local = DateTime.fromMillisecondsSinceEpoch(msg.time);
+      if (!DateUtils.isSameDay(local, day)) {
+        day = DateUtils.dateOnly(local);
+        items.add(_DateSeparatorItem(day));
       }
-
-      if (needSeparator) {
-        _separatorKeys.putIfAbsent(dayMillis, () => GlobalKey());
-        usedDates.add(dayMillis);
-        items.add(
-          _DateSeparatorItem(
-            DateTime.fromMillisecondsSinceEpoch(dayMillis),
-            _separatorKeys[dayMillis]!,
-          ),
-        );
-      }
-
-      if (i == unreadIndex) {
-        items.add(const _UnreadSeparatorItem());
-      }
-
-      items.add(_MessageItem(msg, i));
+      if (i == unreadIndex) items.add(const _UnreadSeparatorItem());
+      items.add(_MessageItem(msg, i, day!));
     }
 
-    _separatorKeys.removeWhere((k, _) => !usedDates.contains(k));
+    if (_floatingDateTimer?.isActive == true) _scheduleDateUpdate();
     _combinedItemsCache = items;
     _combinedItemsKey = key;
     return items;
@@ -5554,89 +5544,70 @@ class _ChatScreenState extends State<ChatScreen>
     if (!_scrollController.hasClients) return;
 
     _floatingDateTimer?.cancel();
-    _floatingDateTimer = Timer(const Duration(seconds: 1), () {
-      if (mounted) _floatingDateAnimController.reverse();
+    _floatingDateTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _floatingDateAnimController.reset();
+      } else {
+        _floatingDateAnimController.reverse();
+      }
     });
+    _scheduleDateUpdate();
+  }
 
+  void _scheduleDateUpdate() {
     if (_floatingDateScheduled) return;
     _floatingDateScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _floatingDateScheduled = false;
+      if (!mounted || _floatingDateTimer?.isActive != true) return;
       _updateFloatingDate();
     });
   }
 
   void _updateFloatingDate() {
-    if (!mounted || _separatorKeys.isEmpty) return;
-    DateTime? result;
-
-    final listRenderBox = _listKey.currentContext?.findRenderObject();
-    if (listRenderBox is! RenderBox) return;
-
-    _separatorKeys.forEach((dayMillis, gkey) {
-      final ctx = gkey.currentContext;
-      if (ctx == null) return;
-      final box = ctx.findRenderObject();
-      if (box is! RenderBox) return;
-      final pos = box.localToGlobal(Offset.zero, ancestor: listRenderBox);
-      if (pos.dy + box.size.height < 4) {
-        final date = DateTime.fromMillisecondsSinceEpoch(dayMillis);
-        if (result == null || date.isAfter(result!)) {
-          result = date;
-        }
+    final items = _combinedItemsCache;
+    final sliver = _messageSliverKey.currentContext?.findRenderObject();
+    final viewport = _listKey.currentContext?.findRenderObject();
+    if (items == null ||
+        sliver is! RenderSliverList ||
+        !sliver.attached ||
+        viewport is! RenderBox ||
+        !viewport.hasSize) {
+      return;
+    }
+    final top = _floatingDateTop(_pinnedBannerHeight.value);
+    for (
+      var row = sliver.lastChild;
+      row != null;
+      row = sliver.childBefore(row)
+    ) {
+      final index = items.length - sliver.indexOf(row);
+      if (index < 0 || index >= items.length) continue;
+      final y = row.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      if (y + row.size.height <= top) continue;
+      final item = items[index];
+      if (item is _DateSeparatorItem) break;
+      if (item is! _MessageItem) continue;
+      _floatingDate.value = item.date;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _floatingDateAnimController.value = 1;
+      } else if (!_floatingDateAnimController.isForwardOrCompleted) {
+        _floatingDateAnimController.forward();
       }
-    });
-
-    if (result == null) return;
-
-    final bool dateChanged = result != _floatingDate.value;
-    _floatingDate.value = result;
-
-    if (dateChanged) {
-      _floatingDateAnimController.forward(from: 0);
-    } else {
-      _floatingDateAnimController.forward();
+      return;
     }
-  }
-
-  String _formatDateLabel(DateTime date) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-    final d = DateTime(date.year, date.month, date.day);
-
-    if (d == today) return 'Сегодня';
-    if (d == yesterday) return 'Вчера';
-
-    const months = [
-      'января',
-      'февраля',
-      'марта',
-      'апреля',
-      'мая',
-      'июня',
-      'июля',
-      'августа',
-      'сентября',
-      'октября',
-      'ноября',
-      'декабря',
-    ];
-    if (date.year == now.year) {
-      return '${date.day} ${months[date.month - 1]}';
-    }
-    return '${date.day} ${months[date.month - 1]} ${date.year}';
+    _floatingDateAnimController.reset();
   }
 
   Widget _buildDateSeparatorWidget(
     BuildContext context,
     DateTime date, {
-    Key? key,
     bool floating = false,
   }) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      key: key,
+      key: floating ? const ValueKey('floating-chat-date') : ValueKey(date),
       padding: EdgeInsets.symmetric(vertical: floating ? 2 : 8),
       child: Center(
         child: Container(
@@ -5646,7 +5617,7 @@ class _ChatScreenState extends State<ChatScreen>
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
-            _formatDateLabel(date),
+            formatChatDate(date, AppLocalizations.of(context)!),
             style: TextStyle(
               color: cs.onSurfaceVariant,
               fontSize: 12,
@@ -5715,7 +5686,7 @@ class _ChatScreenState extends State<ChatScreen>
     final bottomInset = _keyboardReserve > 0
         ? math.max(mq.viewInsets.bottom, _keyboardReserve)
         : mq.viewInsets.bottom;
-    return ListenableBuilder(
+    final screen = ListenableBuilder(
       listenable: Listenable.merge([
         _selectedIds,
         _search.searchMode,
@@ -5743,7 +5714,7 @@ class _ChatScreenState extends State<ChatScreen>
           viewInsets: mq.viewInsets.copyWith(bottom: bottomInset),
         ),
         child: Theme(
-          data: theme,
+          data: isDesktopPlatform ? chatFocusTheme(theme) : theme,
           child: RepaintBoundary(
             key: _prank.captureKey,
             child: ValueListenableBuilder<bool>(
@@ -5779,6 +5750,12 @@ class _ChatScreenState extends State<ChatScreen>
           ),
         ),
       ),
+    );
+    if (!isDesktopPlatform || !widget.embedded) return screen;
+    return ChatPaneTransition(
+      boundaryKey: _prank.captureKey,
+      chatId: widget.chatId,
+      child: screen,
     );
   }
 
@@ -5849,11 +5826,7 @@ class _ChatScreenState extends State<ChatScreen>
                   child: ChatWallpaperView(wallpaper: _wallpaper!),
                 )
               else if (AppVisualStyle.isTelegram)
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: TelegramPalette.wallpaper(cs),
-                  ),
-                ),
+                const DefaultChatWallpaper(),
               Positioned.fill(child: _buildMessagesArea()),
               ValueListenableBuilder<double>(
                 valueListenable: _composerHeight,
@@ -6120,6 +6093,16 @@ class _ChatScreenState extends State<ChatScreen>
                       ? jumpExtent
                       : userCacheExtent;
                   return CustomScrollView(
+                    key:
+                        widget.embedded &&
+                            widget.initialMessageId == null &&
+                            !_commentsMode
+                        ? PageStorageKey((
+                            MessageSessionCache.generation,
+                            _myId,
+                            widget.chatId,
+                          ))
+                        : null,
                     controller: _scrollController,
                     reverse: true,
                     physics: _listPhysics,
@@ -6128,7 +6111,7 @@ class _ChatScreenState extends State<ChatScreen>
                       SliverPadding(
                         padding: _messagesListPadding(context),
                         sliver: SliverList(
-                          key: ValueKey(_listEpoch),
+                          key: _messageSliverKey,
                           delegate: SliverChildBuilderDelegate(
                             (context, index) {
                               if (index == 0) {
@@ -6148,7 +6131,6 @@ class _ChatScreenState extends State<ChatScreen>
                                 return _buildDateSeparatorWidget(
                                   context,
                                   item.date,
-                                  key: item.key,
                                 );
                               }
 
@@ -6239,6 +6221,7 @@ class _ChatScreenState extends State<ChatScreen>
                                 message: message,
                                 isMe: isMe,
                                 selectedIds: _selectedIds,
+                                textSelection: _textSelection,
                                 selectionAnim: _selectionAnim,
                                 isSelectionActive: () => _selectionMode,
                                 onToggleSelection: () =>
@@ -6320,19 +6303,11 @@ class _ChatScreenState extends State<ChatScreen>
                                   onComplete: () => _finalizeDelete(message.id),
                                   child: IgnorePointer(child: swipeable),
                                 );
-                              } else if (message.id == _lastSentId) {
-                                child = _SentMessageAnimation(
-                                  key: ValueKey('anim_${message.id}'),
-                                  onComplete: () {
-                                    if (mounted) {
-                                      _lastSentId = null;
-                                      _bumpMessages();
-                                    }
-                                  },
+                              } else {
+                                child = MessageEntrance(
+                                  animate: _arrivals.contains(message.id),
                                   child: swipeable,
                                 );
-                              } else {
-                                child = swipeable;
                               }
 
                               final highlightable =
@@ -6633,8 +6608,7 @@ class _ChatScreenState extends State<ChatScreen>
       status: 'sending',
       attachments: [attachment],
     );
-    _lastSentId = tempId;
-    _messages.add(msg);
+    _appendLiveMessage(msg);
     _bumpMessages();
     Haptics.send();
     _scrollToBottom();
@@ -7035,8 +7009,7 @@ class _ChatScreenState extends State<ChatScreen>
       attachments: attachments,
     );
 
-    _messages.add(placeholder);
-    _lastSentId = tempId;
+    _appendLiveMessage(placeholder);
     _bumpMessages();
     Haptics.send();
     _scrollToBottom();
@@ -7122,8 +7095,7 @@ class _ChatScreenState extends State<ChatScreen>
           ),
         ],
       );
-      _messages.add(placeholder);
-      _lastSentId = tempId;
+      _appendLiveMessage(placeholder);
       _bumpMessages();
       Haptics.send();
       _scrollToBottom();
@@ -7316,8 +7288,7 @@ class _ChatScreenState extends State<ChatScreen>
       status: 'sending',
       attachments: optimistic,
     );
-    _messages.add(tempMessage);
-    _lastSentId = tempId;
+    _appendLiveMessage(tempMessage);
     _bumpMessages();
     Haptics.send();
     _scrollToBottom();
@@ -7890,6 +7861,7 @@ class _SelectableMessageRow extends StatefulWidget {
   final CachedMessage message;
   final bool isMe;
   final ValueListenable<Set<String>> selectedIds;
+  final ValueListenable<MessageTextSelectionRequest?> textSelection;
   final Animation<double> selectionAnim;
   final bool Function() isSelectionActive;
   final VoidCallback onToggleSelection;
@@ -7925,6 +7897,7 @@ class _SelectableMessageRow extends StatefulWidget {
     required this.message,
     required this.isMe,
     required this.selectedIds,
+    required this.textSelection,
     required this.selectionAnim,
     required this.isSelectionActive,
     required this.onToggleSelection,
@@ -8071,12 +8044,12 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     settings: settings,
   );
 
-  void _onSecondaryTapDown(TapDownDetails details) {
+  void _onSecondaryTapDown(TapDownDetails details) =>
+      _openDesktopMenu(details.globalPosition);
+
+  void _openDesktopMenu(Offset position) {
     _openTimer?.cancel();
-    _openMenu(
-      tapPoint: details.globalPosition,
-      interaction: MessageActionsInteraction.click,
-    );
+    _openMenu(tapPoint: position, interaction: MessageActionsInteraction.click);
   }
 
   void _handleTap() {
@@ -8207,7 +8180,19 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
                         ignoring: active,
                         child: Padding(
                           padding: EdgeInsets.only(left: _gutterWidth * t),
-                          child: widget.child,
+                          child: isDesktopPlatform
+                              ? MessageActionScope(
+                                  selection: widget.textSelection,
+                                  onReply: widget.onReply,
+                                  onReact:
+                                      widget.onReact != null &&
+                                          widget.reactionSettings.allows('❤️')
+                                      ? () => widget.onReact!('❤️')
+                                      : null,
+                                  onMenu: _openDesktopMenu,
+                                  child: widget.child,
+                                )
+                              : widget.child,
                         ),
                       ),
                     ),
@@ -8331,63 +8316,6 @@ class _DeletingMessageAnimationState extends State<_DeletingMessageAnimation>
           child: widget.child,
         ),
       ),
-    );
-  }
-}
-
-class _SentMessageAnimation extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onComplete;
-
-  const _SentMessageAnimation({
-    super.key,
-    required this.child,
-    required this.onComplete,
-  });
-
-  @override
-  State<_SentMessageAnimation> createState() => _SentMessageAnimationState();
-}
-
-class _SentMessageAnimationState extends State<_SentMessageAnimation>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _opacity;
-  late final Animation<double> _slide;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-    );
-    _opacity = CurvedAnimation(parent: _ctrl, curve: Curves.easeOut);
-    _slide = Tween<double>(
-      begin: 16,
-      end: 0,
-    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOut));
-    _ctrl.forward().whenComplete(widget.onComplete);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, child) => Opacity(
-        opacity: _opacity.value,
-        child: Transform.translate(
-          offset: Offset(0, _slide.value),
-          child: child,
-        ),
-      ),
-      child: widget.child,
     );
   }
 }

@@ -31,6 +31,8 @@ class ChatWallpaper {
   final ChatWallpaperKind kind;
   final String? imagePath;
   final String? themeId;
+  final double intensity;
+  final double patternBlur;
   final double dim;
   final bool blur;
   final bool motion;
@@ -44,16 +46,21 @@ class ChatWallpaper {
     this.offsetX = 0,
   }) : kind = ChatWallpaperKind.image,
        imagePath = path,
+       intensity = 0,
+       patternBlur = 0,
        themeId = null;
 
-  const ChatWallpaper.theme(String id)
-    : kind = ChatWallpaperKind.theme,
-      imagePath = null,
-      themeId = id,
-      dim = 0,
-      blur = false,
-      motion = false,
-      offsetX = 0;
+  const ChatWallpaper.theme(
+    String id, {
+    this.intensity = 0.45,
+    this.patternBlur = 0,
+  }) : kind = ChatWallpaperKind.theme,
+       imagePath = null,
+       themeId = id,
+       dim = 0,
+       blur = false,
+       motion = false,
+       offsetX = 0;
 
   bool get isImage => kind == ChatWallpaperKind.image;
 
@@ -65,7 +72,7 @@ class ChatWallpaper {
           'motion': motion,
           'offsetX': offsetX,
         }
-      : {'theme': themeId};
+      : {'theme': themeId, 'intensity': intensity, 'patternBlur': patternBlur};
 
   static ChatWallpaper? _fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -80,7 +87,18 @@ class ChatWallpaper {
       );
     }
     final theme = raw['theme'];
-    if (theme is String && theme.isNotEmpty) return ChatWallpaper.theme(theme);
+    if (theme is String && theme.isNotEmpty) {
+      double setting(String key, double fallback) {
+        final v = raw[key];
+        return v is num && v.isFinite ? v.clamp(0, 1).toDouble() : fallback;
+      }
+
+      return ChatWallpaper.theme(
+        theme,
+        intensity: setting('intensity', 0.45),
+        patternBlur: setting('patternBlur', 0),
+      );
+    }
     return null;
   }
 }
@@ -126,9 +144,15 @@ class ChatWallpaperStore extends PerChatJsonStore<ChatWallpaper> {
   Future<ChatWallpaper> setTheme(
     int accountId,
     int chatId,
-    String themeId,
-  ) async {
-    final wallpaper = ChatWallpaper.theme(themeId);
+    String themeId, {
+    double intensity = 0.45,
+    double patternBlur = 0,
+  }) async {
+    final wallpaper = ChatWallpaper.theme(
+      themeId,
+      intensity: intensity,
+      patternBlur: patternBlur,
+    );
     await write(accountId, chatId, wallpaper);
     return wallpaper;
   }

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'package:komet/l10n/app_localizations.dart';
+import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/config/chat_wallpaper_themes.dart';
 import 'package:komet/core/config/app_colors.dart';
 import 'package:komet/core/storage/chat_wallpaper_store.dart';
@@ -13,13 +15,13 @@ enum WallpaperPickType { none, theme, gallery }
 
 class WallpaperPick {
   final WallpaperPickType type;
-  final ChatWallpaperTheme? theme;
+  final ChatWallpaper? wallpaper;
 
-  const WallpaperPick.none() : type = WallpaperPickType.none, theme = null;
+  const WallpaperPick.none() : type = WallpaperPickType.none, wallpaper = null;
   const WallpaperPick.gallery()
     : type = WallpaperPickType.gallery,
-      theme = null;
-  const WallpaperPick.theme(this.theme) : type = WallpaperPickType.theme;
+      wallpaper = null;
+  const WallpaperPick.theme(this.wallpaper) : type = WallpaperPickType.theme;
 }
 
 Future<WallpaperPick?> showChatWallpaperSheet(
@@ -48,12 +50,22 @@ class _ChatWallpaperGalleryScreenState
     extends State<ChatWallpaperGalleryScreen> {
   ChatWallpaperTheme? _selected;
   bool _keepsImage = false;
+  late double _intensity;
+  late double _blur;
+
+  ChatWallpaper get _previewTheme => ChatWallpaper.theme(
+    _selected!.id,
+    intensity: _intensity,
+    patternBlur: _blur,
+  );
 
   @override
   void initState() {
     super.initState();
     final current = widget.current;
     _keepsImage = current?.isImage ?? false;
+    _intensity = _keepsImage ? 0.45 : current?.intensity ?? 0.45;
+    _blur = current?.patternBlur ?? 0;
     _selected = current == null || current.isImage
         ? null
         : chatWallpaperThemeById(current.themeId);
@@ -62,14 +74,17 @@ class _ChatWallpaperGalleryScreenState
   bool get _changed {
     if (_keepsImage) return false;
     if (widget.current?.isImage == true) return true;
-    return _selected?.id != chatWallpaperThemeById(widget.current?.themeId)?.id;
+    if (_selected?.id != widget.current?.themeId) return true;
+    return _selected?.motif != null &&
+        (_intensity != widget.current?.intensity ||
+            _blur != widget.current?.patternBlur);
   }
 
   void _apply() {
     if (_selected == null) {
       Navigator.pop(context, const WallpaperPick.none());
     } else {
-      Navigator.pop(context, WallpaperPick.theme(_selected));
+      Navigator.pop(context, WallpaperPick.theme(_previewTheme));
     }
   }
 
@@ -86,7 +101,7 @@ class _ChatWallpaperGalleryScreenState
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          'Обои',
+          AppLocalizations.of(context)!.wallpaperTitle,
           style: TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.w700,
@@ -114,9 +129,11 @@ class _ChatWallpaperGalleryScreenState
           fit: StackFit.expand,
           children: [
             if (theme != null)
-              theme.buildBackground()
+              ChatWallpaperView(wallpaper: _previewTheme)
             else if (image != null)
               ChatWallpaperView(wallpaper: image)
+            else if (AppVisualStyle.isTelegram)
+              const DefaultChatWallpaper()
             else
               ColoredBox(color: cs.surfaceContainerHighest),
             const IgnorePointer(child: _PreviewScrim()),
@@ -140,7 +157,23 @@ class _ChatWallpaperGalleryScreenState
     );
   }
 
+  Widget _slider(String label, double value, ValueChanged<double> change) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          Expanded(child: Text(label)),
+          Expanded(
+            flex: 2,
+            child: Slider(value: value, onChanged: change),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _panel(ColorScheme cs) {
+    final l10n = AppLocalizations.of(context)!;
     final currentImage = _currentImageTile();
     return Container(
       decoration: BoxDecoration(
@@ -179,6 +212,18 @@ class _ChatWallpaperGalleryScreenState
                 ],
               ),
             ),
+            if (_selected?.motif != null) ...[
+              _slider(
+                l10n.wallpaperIntensity,
+                _intensity,
+                (v) => setState(() => _intensity = v),
+              ),
+              _slider(
+                l10n.wallpaperBlur,
+                _blur,
+                (v) => setState(() => _blur = v),
+              ),
+            ],
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -241,7 +286,7 @@ class _SampleBubbles extends StatelessWidget {
           children: [
             _bubble(
               context,
-              text: 'Как насчёт новых обоев для этого чата?',
+              text: AppLocalizations.of(context)!.wallpaperSample,
               color: cs.surfaceContainerHighest.withValues(alpha: 0.94),
               textColor: cs.onSurface,
               alignment: Alignment.centerLeft,
@@ -249,7 +294,7 @@ class _SampleBubbles extends StatelessWidget {
             const SizedBox(height: 8),
             _bubble(
               context,
-              text: 'Выглядит отлично 🔥',
+              text: AppLocalizations.of(context)!.wallpaperSampleReply,
               color: cs.primary,
               textColor: cs.onPrimary,
               alignment: Alignment.centerRight,
@@ -386,13 +431,15 @@ class _NoneTile extends StatelessWidget {
     return _TileFrame(
       selected: selected,
       onTap: onTap,
-      label: 'Без обоев',
-      child: ColoredBox(
-        color: cs.surfaceContainerHighest,
-        child: const Center(
-          child: Icon(Symbols.block, color: kDangerRed, size: 34),
-        ),
-      ),
+      label: AppLocalizations.of(context)!.wallpaperDefault,
+      child: AppVisualStyle.isTelegram
+          ? defaultChatWallpaper.buildPreview()
+          : ColoredBox(
+              color: cs.surfaceContainerHighest,
+              child: const Center(
+                child: Icon(Symbols.block, color: kDangerRed, size: 34),
+              ),
+            ),
     );
   }
 }
@@ -415,7 +462,7 @@ class _CurrentImageTile extends StatelessWidget {
     return _TileFrame(
       selected: selected,
       onTap: onTap,
-      label: 'Ваше фото',
+      label: AppLocalizations.of(context)!.wallpaperPhoto,
       child: path == null
           ? ColoredBox(color: cs.surfaceContainerHighest)
           : Image.file(File(path), fit: BoxFit.cover, cacheWidth: 320),
@@ -439,7 +486,7 @@ class _ThemeTile extends StatelessWidget {
     return _TileFrame(
       selected: selected,
       onTap: onTap,
-      label: theme.name,
+      label: theme.label(AppLocalizations.of(context)!),
       child: theme.buildPreview(),
     );
   }
@@ -467,7 +514,7 @@ class _GalleryButton extends StatelessWidget {
             Icon(Symbols.image, color: cs.onSurface, size: 22),
             const SizedBox(width: 8),
             Text(
-              'Из галереи',
+              AppLocalizations.of(context)!.wallpaperGallery,
               style: TextStyle(
                 color: cs.onSurface,
                 fontSize: 16,
@@ -504,7 +551,7 @@ class _ApplyButton extends StatelessWidget {
           ),
           child: Center(
             child: Text(
-              'Применить',
+              AppLocalizations.of(context)!.wallpaperApply,
               style: TextStyle(
                 color: cs.onPrimary,
                 fontSize: 16,

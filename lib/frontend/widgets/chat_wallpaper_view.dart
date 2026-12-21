@@ -8,6 +8,18 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'package:komet/core/config/chat_wallpaper_themes.dart';
 import 'package:komet/core/storage/chat_wallpaper_store.dart';
 
+class DefaultChatWallpaper extends StatelessWidget {
+  const DefaultChatWallpaper({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (Theme.of(context).colorScheme.surfaceContainerLowest == Colors.black) {
+      return const ColoredBox(color: Colors.black);
+    }
+    return defaultChatWallpaper.buildBackground();
+  }
+}
+
 class ChatWallpaperView extends StatelessWidget {
   final ChatWallpaper wallpaper;
 
@@ -28,7 +40,10 @@ class ChatWallpaperView extends StatelessWidget {
     }
     final theme = chatWallpaperThemeById(wallpaper.themeId);
     if (theme == null) return const SizedBox.shrink();
-    return theme.buildBackground();
+    return theme.buildBackground(
+      intensity: wallpaper.intensity,
+      blur: wallpaper.patternBlur,
+    );
   }
 }
 

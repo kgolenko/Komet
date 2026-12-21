@@ -652,6 +652,90 @@ class AppLocalizationsRu extends AppLocalizations {
   String get registrationChooseAvatar => 'Выберите аватар';
 
   @override
+  String get chatDateToday => 'Сегодня';
+
+  @override
+  String get chatDateYesterday => 'Вчера';
+
+  @override
+  String get chatQuickReaction => 'Быстрая реакция';
+
+  @override
+  String get chatMoreActions => 'Ещё действия';
+
+  @override
+  String get wallpaperTitle => 'Обои';
+
+  @override
+  String get wallpaperDefault => 'По умолчанию';
+
+  @override
+  String get wallpaperPhoto => 'Ваше фото';
+
+  @override
+  String get wallpaperGallery => 'Из галереи';
+
+  @override
+  String get wallpaperApply => 'Применить';
+
+  @override
+  String get wallpaperIntensity => 'Интенсивность узора';
+
+  @override
+  String get wallpaperBlur => 'Размытие';
+
+  @override
+  String get wallpaperSample => 'Как насчёт новых обоев для этого чата?';
+
+  @override
+  String get wallpaperSampleReply => 'Выглядит отлично 🔥';
+
+  @override
+  String get wallpaperOrbit => 'Орбита';
+
+  @override
+  String get wallpaperTide => 'Прилив';
+
+  @override
+  String get wallpaperFacet => 'Грани';
+
+  @override
+  String get wallpaperOcean => 'Океан';
+
+  @override
+  String get wallpaperSunset => 'Закат';
+
+  @override
+  String get wallpaperLavender => 'Лаванда';
+
+  @override
+  String get wallpaperMint => 'Мята';
+
+  @override
+  String get wallpaperGraphite => 'Графит';
+
+  @override
+  String get wallpaperSky => 'Небо';
+
+  @override
+  String get wallpaperPeach => 'Персик';
+
+  @override
+  String get wallpaperForest => 'Лес';
+
+  @override
+  String get wallpaperGrape => 'Виноград';
+
+  @override
+  String get wallpaperNight => 'Ночь';
+
+  @override
+  String get wallpaperRose => 'Роза';
+
+  @override
+  String get wallpaperAmber => 'Янтарь';
+
+  @override
   String get msgActionsMoreReactions => 'Больше реакций';
 
   @override
