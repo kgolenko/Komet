@@ -3991,6 +3991,9 @@ class _ChatListScreenState extends State<ChatListScreen>
       key: ValueKey('chat_$id'),
       child: InkWell(
         hoverColor: telegram && !active ? cs.surfaceContainerHigh : null,
+        splashFactory: telegram ? NoSplash.splashFactory : null,
+        splashColor: telegram ? Colors.transparent : null,
+        highlightColor: telegram ? Colors.transparent : null,
         onTap: () {
           if (widget.forwardMode) {
             Navigator.of(context).pop(
@@ -4021,7 +4024,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             ? (details) => _showChatRowMenu(chat, details.globalPosition)
             : null,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: telegram ? Duration.zero : const Duration(milliseconds: 200),
           color: active
               ? TelegramPalette.selectedChat(base)
               : _keyboardChatId == chat.id && !_isSelectionMode
