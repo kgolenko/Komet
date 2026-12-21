@@ -1622,6 +1622,84 @@ abstract class AppLocalizations {
   /// **'New message'**
   String get notificationsNewMessage;
 
+  /// No description provided for @notificationsDesktopPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Show message text'**
+  String get notificationsDesktopPreview;
+
+  /// No description provided for @notificationsIncludeMuted.
+  ///
+  /// In en, this message translates to:
+  /// **'Include muted chats in the unread count'**
+  String get notificationsIncludeMuted;
+
+  /// No description provided for @notificationsBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Run in the background'**
+  String get notificationsBackground;
+
+  /// No description provided for @notificationsBackgroundHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Closing the window keeps Komet in the menu bar. Press ⌘Q to quit.'**
+  String get notificationsBackgroundHint;
+
+  /// No description provided for @notificationsOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Komet'**
+  String get notificationsOpen;
+
+  /// No description provided for @notificationsUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread: {count}'**
+  String notificationsUnread(int count);
+
+  /// No description provided for @notificationsSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get notificationsSettings;
+
+  /// No description provided for @notificationsQuit.
+  ///
+  /// In en, this message translates to:
+  /// **'Quit'**
+  String get notificationsQuit;
+
+  /// No description provided for @notificationsRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as read'**
+  String get notificationsRead;
+
+  /// No description provided for @notificationsReplyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send the reply. Open the chat and try again.'**
+  String get notificationsReplyFailed;
+
+  /// No description provided for @notificationsReadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not mark the message as read.'**
+  String get notificationsReadFailed;
+
+  /// No description provided for @notificationsPermissionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow notifications in macOS to see messages and reply without opening Komet.'**
+  String get notificationsPermissionHint;
+
+  /// No description provided for @notificationsPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Komet notifications in System Settings → Notifications.'**
+  String get notificationsPermissionDenied;
+
   /// No description provided for @notificationsPreviewLabel.
   ///
   /// In en, this message translates to:

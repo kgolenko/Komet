@@ -997,6 +997,25 @@ class AppDatabase {
     'admins',
   ];
 
+  static Future<List<({int unread, int mutedUntil})>> unreadByMuteTime(
+    int accountId,
+  ) async {
+    final db = await _instance;
+    final rows = await db.rawQuery(
+      'SELECT dont_disturb_until, SUM(unread_count) AS total '
+      'FROM chats_cache WHERE account_id = ? AND in_list = 1 '
+      'AND unread_count > 0 GROUP BY dont_disturb_until',
+      [accountId],
+    );
+    return [
+      for (final row in rows)
+        (
+          unread: row['total'] as int,
+          mutedUntil: row['dont_disturb_until'] as int,
+        ),
+    ];
+  }
+
   static Future<int> sumUnread(
     int accountId, {
     int? excludeChatId,

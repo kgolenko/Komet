@@ -811,6 +811,52 @@ class AppLocalizationsRu extends AppLocalizations {
   String get notificationsNewMessage => 'Новое сообщение';
 
   @override
+  String get notificationsDesktopPreview => 'Показывать текст сообщения';
+
+  @override
+  String get notificationsIncludeMuted => 'Учитывать чаты без звука в счётчике';
+
+  @override
+  String get notificationsBackground => 'Работать в фоне';
+
+  @override
+  String get notificationsBackgroundHint =>
+      'При закрытии окна Komet останется в строке меню. Для выхода нажмите ⌘Q.';
+
+  @override
+  String get notificationsOpen => 'Открыть Komet';
+
+  @override
+  String notificationsUnread(int count) {
+    return 'Непрочитанные: $count';
+  }
+
+  @override
+  String get notificationsSettings => 'Настройки';
+
+  @override
+  String get notificationsQuit => 'Выйти';
+
+  @override
+  String get notificationsRead => 'Прочитано';
+
+  @override
+  String get notificationsReplyFailed =>
+      'Не удалось отправить ответ. Откройте чат и повторите попытку.';
+
+  @override
+  String get notificationsReadFailed =>
+      'Не удалось отметить сообщение прочитанным.';
+
+  @override
+  String get notificationsPermissionHint =>
+      'Разрешите уведомления в macOS, чтобы видеть сообщения и отвечать, не открывая Komet.';
+
+  @override
+  String get notificationsPermissionDenied =>
+      'Разрешите уведомления Komet в системных настройках macOS в разделе «Уведомления».';
+
+  @override
   String get notificationsPreviewLabel => 'Предпросмотр сообщений';
 
   @override
