@@ -1871,6 +1871,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get chatSendConfirmAction => 'Отправить';
 
   @override
+  String get chatDesktopAttachmentDrop => 'Отпустите файлы, чтобы отправить';
+
+  @override
   String get chatDesktopAttachmentCaption => 'Добавить подпись';
 
   @override

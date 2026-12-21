@@ -3602,6 +3602,12 @@ abstract class AppLocalizations {
   /// **'Send'**
   String get chatSendConfirmAction;
 
+  /// No description provided for @chatDesktopAttachmentDrop.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop files to send'**
+  String get chatDesktopAttachmentDrop;
+
   /// No description provided for @chatDesktopAttachmentCaption.
   ///
   /// In en, this message translates to:

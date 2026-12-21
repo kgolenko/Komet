@@ -1,12 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config/app_visual_style.dart';
 import '../../core/config/debug_test.dart';
+import '../../core/config/persisted_setting.dart';
+import '../../core/storage/app_instance.dart';
 import '../../core/utils/update_checker.dart';
 import '../screens/chats/chat_list_screen.dart';
 import '../screens/chats/chat_screen.dart';
@@ -48,11 +50,21 @@ class DesktopChatSelection {
 class _AdaptiveShellState extends State<AdaptiveShell> {
   static const double _defaultListWidth = 380;
   static const double _minListWidth = AdaptivePanes.minPrimaryWidth;
-  static const double _maxListWidth = 560;
-  static const double _minChatPaneWidth = 360;
+  static const double _maxListWidth = 480;
+  static const double _minChatPaneWidth = 420;
   static const double _dividerHitWidth = 10;
   static const double _dividerLineWidth = 1;
-  static const String _prefsKey = 'desktop_list_width';
+  final _widthSetting = PersistedSetting<double>(
+    prefKey: 'desktop_list_width${AppInstance.suffix}',
+    defaultValue: _defaultListWidth,
+    read: (prefs, key) => prefs.getDouble(key),
+    write: (prefs, key, value) async {
+      await prefs.setDouble(key, value);
+    },
+    sanitize: (value) => value.isFinite
+        ? value.clamp(_minListWidth, _maxListWidth)
+        : _defaultListWidth,
+  );
 
   double _listWidth = _defaultListWidth;
   DesktopChatSelection? _selected;
@@ -85,17 +97,13 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   }
 
   Future<void> _loadListWidth() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getDouble(_prefsKey);
-    if (saved == null || !mounted) return;
-    setState(() {
-      _listWidth = saved.clamp(_minListWidth, _maxListWidth);
-    });
+    final saved = await _widthSetting.load();
+    if (mounted && saved != _listWidth) setState(() => _listWidth = saved);
   }
 
-  Future<void> _persistListWidth() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_prefsKey, _listWidth);
+  void _resetListWidth() {
+    setState(() => _listWidth = _defaultListWidth);
+    unawaited(_widthSetting.save(_listWidth));
   }
 
   void _onChatSelected(DesktopChatSelection chat) {
@@ -130,15 +138,21 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
     });
   }
 
+  double _boundedWidth(double width, double totalWidth) {
+    final maxWidth = math.min(
+      totalWidth * 0.45,
+      totalWidth - _minDetailWidth - _dividerHitWidth,
+    );
+    return width.clamp(
+      _minListWidth,
+      maxWidth.clamp(_minListWidth, _maxListWidth),
+    );
+  }
+
   void _onDrag(double dx, double totalWidth) {
-    final maxAllowedByPane = totalWidth - _minDetailWidth - _dividerHitWidth;
-    final upperBound = maxAllowedByPane < _maxListWidth
-        ? maxAllowedByPane
-        : _maxListWidth;
-    final lower = _minListWidth;
-    final next = (_listWidth + dx).clamp(lower, upperBound);
-    if (next == _listWidth) return;
-    setState(() => _listWidth = next);
+    final current = _boundedWidth(_listWidth, totalWidth);
+    final next = _boundedWidth(current + dx, totalWidth);
+    if (next != current) setState(() => _listWidth = next);
   }
 
   @override
@@ -150,17 +164,13 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
         final totalWidth = constraints.maxWidth;
         final split = _settingsTabActive
             ? DesktopSettingsPane.canSplit(totalWidth, _dividerHitWidth)
-            : windowWidth >= AdaptivePanes.desktopBreakpoint;
+            : windowWidth >= AdaptivePanes.desktopBreakpoint &&
+                  totalWidth >=
+                      _minListWidth + _dividerHitWidth + _minChatPaneWidth;
         if (!split && !isDesktopPlatform) {
           return const ChatListScreen();
         }
-        final effectiveListWidth = _listWidth.clamp(
-          _minListWidth,
-          (totalWidth - _minDetailWidth - _dividerHitWidth).clamp(
-            _minListWidth,
-            _maxListWidth,
-          ),
-        );
+        final effectiveListWidth = _boundedWidth(_listWidth, totalWidth);
         final cs = Theme.of(context).colorScheme;
         final chat = switch (_selected) {
           final selected? => ChatScreen(
@@ -206,7 +216,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
                     ? cs.outlineVariant
                     : cs.outlineVariant.withValues(alpha: 0.35),
                 onDrag: (dx) => _onDrag(dx, totalWidth),
-                onDragEnd: _persistListWidth,
+                onDragEnd: () => _widthSetting.save(_listWidth),
+                onReset: _resetListWidth,
               ),
               detail: Stack(
                 fit: StackFit.expand,
@@ -241,6 +252,7 @@ class _ResizeDivider extends StatefulWidget {
   final double lineWidth;
   final Color color;
   final ValueChanged<double> onDrag;
+  final VoidCallback onReset;
   final Future<void> Function() onDragEnd;
 
   const _ResizeDivider({
@@ -248,6 +260,7 @@ class _ResizeDivider extends StatefulWidget {
     required this.lineWidth,
     required this.color,
     required this.onDrag,
+    required this.onReset,
     required this.onDragEnd,
   });
 
@@ -269,6 +282,7 @@ class _ResizeDividerState extends State<_ResizeDivider> {
       onExit: (_) => setState(() => _hovering = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onDoubleTap: widget.onReset,
         onHorizontalDragStart: (_) => setState(() => _dragging = true),
         onHorizontalDragUpdate: (d) => widget.onDrag(d.delta.dx),
         onHorizontalDragEnd: (_) async {

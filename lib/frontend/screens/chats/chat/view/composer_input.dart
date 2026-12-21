@@ -57,6 +57,7 @@ class ComposerInputBar extends StatelessWidget {
     this.onPickReplyChat,
     this.attachmentPreview,
     this.onClipboardImage,
+    this.onClipboardFiles,
     this.onClipboardImageError,
     required this.formatElapsed,
     this.allowLinkFormatting = true,
@@ -102,6 +103,7 @@ class ComposerInputBar extends StatelessWidget {
   final VoidCallback? onPickReplyChat;
   final Widget? attachmentPreview;
   final ValueChanged<Uint8List>? onClipboardImage;
+  final ValueChanged<List<String>>? onClipboardFiles;
   final ValueChanged<PlatformException>? onClipboardImageError;
   final String Function(int ms) formatElapsed;
   final bool allowLinkFormatting;
@@ -332,6 +334,7 @@ class ComposerInputBar extends StatelessWidget {
                                           onImage: editing == null
                                               ? onClipboardImage
                                               : null,
+                                          onFiles: onClipboardFiles,
                                           onError: onClipboardImageError,
                                           child: ComposerTextField(
                                             controller: messageEdit.composer,

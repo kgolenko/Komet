@@ -1864,6 +1864,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatSendConfirmAction => 'Send';
 
   @override
+  String get chatDesktopAttachmentDrop => 'Drop files to send';
+
+  @override
   String get chatDesktopAttachmentCaption => 'Add a caption';
 
   @override

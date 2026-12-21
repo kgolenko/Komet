@@ -73,7 +73,6 @@ class DesktopAttachmentPreview extends StatelessWidget {
   Widget _thumbnail(DesktopAttachment attachment, ColorScheme colors) {
     final icon = Icon(switch (attachment.kind) {
       DesktopAttachmentKind.photo => Icons.image_outlined,
-      DesktopAttachmentKind.video => Icons.movie_outlined,
       DesktopAttachmentKind.file => Icons.insert_drive_file_outlined,
     }, color: colors.onSurfaceVariant);
     if (attachment.kind != DesktopAttachmentKind.photo) return icon;
