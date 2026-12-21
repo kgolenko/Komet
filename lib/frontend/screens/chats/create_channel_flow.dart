@@ -9,8 +9,8 @@ import '../../../core/utils/image_utils.dart';
 import '../../../main.dart';
 import '../../widgets/custom_notification.dart';
 import '../../widgets/sheet_helpers.dart';
-import '../../widgets/swipe_route.dart';
-import 'chat_screen.dart';
+import '../../widgets/adaptive_shell.dart';
+import 'chat_navigation.dart';
 
 Future<void> showCreateChannelFlow(BuildContext context) async {
   final cs = Theme.of(context).colorScheme;
@@ -97,14 +97,13 @@ class _CreateChannelFlowState extends State<_CreateChannelFlow> {
 
       if (!mounted) return;
       navigator.pop();
-      navigator.push(
-        SwipeRoute(
-          builder: (_) => ChatScreen(
-            chatId: chat.id,
-            name: chat.title ?? title,
-            imageUrl: chat.iconUrl ?? '',
-            chatType: chat.type,
-          ),
+      openChatSelection(
+        navigator,
+        DesktopChatSelection(
+          chatId: chat.id,
+          name: chat.title ?? title,
+          imageUrl: chat.iconUrl ?? '',
+          chatType: chat.type,
         ),
       );
     } catch (e) {

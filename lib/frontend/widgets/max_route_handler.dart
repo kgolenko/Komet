@@ -163,6 +163,7 @@ Future<bool> openChatInfoById(
   return _push(
     context,
     ChatInfoScreen(
+      fromSplitView: ChatListScreen.hasActiveSplitView,
       chatId: chatId,
       name: (title != null && title.isNotEmpty) ? title : 'Чат',
       imageUrl: chat?.iconUrl ?? '',

@@ -30,6 +30,8 @@ import 'package:komet/frontend/widgets/custom_notification.dart';
 import 'package:komet/frontend/widgets/chat_menu_overlay.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../../../main.dart';
+import '../../widgets/adaptive_shell.dart';
+import 'chat_navigation.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../backend/api.dart';
 import '../../../backend/modules/messages.dart';
@@ -43,6 +45,7 @@ import '../../../core/calls/call_controller.dart';
 import '../../../core/media/rlottie/rlottie.dart';
 import '../calls/call_screen.dart';
 import '../../../core/protocol/opcode_map.dart';
+import '../../../core/utils/debouncer.dart';
 import '../../../core/protocol/packet.dart';
 import '../../../core/push/notification_bridge.dart';
 import '../../../core/push/push_service.dart';
@@ -377,6 +380,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver, ReloadOnReconnect {
+  final _draftSave = Debouncer(const Duration(milliseconds: 300));
   final RichMessageController _draftController = RichMessageController();
   late final MessageEditController _messageEdit = MessageEditController(
     _draftController,
@@ -1052,6 +1056,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
     if (_commentsMode) return;
     _restoreDraft();
+    _draftController.addListener(_scheduleDraftSave);
     unawaited(_loadPeerKind());
     unawaited(_loadWallpaper());
     unawaited(_loadEncryption());
@@ -2436,6 +2441,7 @@ class _ChatScreenState extends State<ChatScreen>
     chats.historyResyncRevision.removeListener(_onPushHistoryResync);
     _otherUnread.dispose();
     _animojiHold.dispose();
+    _draftController.removeListener(_scheduleDraftSave);
     _saveDraft();
     _messageEdit.composerChanges.removeListener(_onTextChanged);
     _scrollController.removeListener(_onScrollForDate);
@@ -2574,7 +2580,16 @@ class _ChatScreenState extends State<ChatScreen>
     _draftController.selection = TextSelection.collapsed(offset: text.length);
   }
 
+  void _scheduleDraftSave() {
+    if (_draftController.text.trim().isEmpty) {
+      _saveDraft();
+    } else {
+      _draftSave.run(_saveDraft);
+    }
+  }
+
   void _saveDraft() {
+    _draftSave.cancel();
     if (_myId == 0 || _commentsMode) return;
     final content = _draftController.buildContent();
     unawaited(
@@ -5000,9 +5015,9 @@ class _ChatScreenState extends State<ChatScreen>
     final cached = await chats.getChat(_myId, sourceChatId);
     if (!mounted) return;
     final channel = cached.isEmpty ? null : cached.first;
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
+    openChatSelection(
+      Navigator.of(context),
+      DesktopChatSelection(
         chatId: sourceChatId,
         name: channel?.title ?? forwarded.originalSenderName ?? 'Канал',
         imageUrl: channel?.iconUrl ?? forwarded.originalSenderAvatar ?? '',
@@ -5057,9 +5072,9 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted || !_isRouteCurrent || sourceChat == null) return false;
     final l10n = AppLocalizations.of(context)!;
     unawaited(
-      pushSwipeable(
-        context,
-        (_) => ChatScreen(
+      openChatSelection(
+        Navigator.of(context),
+        DesktopChatSelection(
           chatId: sourceChatId,
           name: sourceChat.title ?? l10n.contactProfileActionChat,
           imageUrl: sourceChat.iconUrl ?? '',

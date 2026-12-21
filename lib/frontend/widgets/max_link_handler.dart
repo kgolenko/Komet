@@ -11,6 +11,8 @@ import '../../core/storage/app_database.dart';
 import '../../core/utils/share_origin.dart';
 import '../../main.dart';
 import '../screens/chats/chat_screen.dart';
+import '../screens/chats/chat_navigation.dart';
+import 'adaptive_shell.dart';
 import '../screens/contacts/open_contact_profile.dart';
 import 'call_link_handler.dart';
 import 'confirm_dialog.dart';
@@ -268,9 +270,9 @@ Future<void> _openResolvedChat(
   }
 
   final target = _messageTarget(link, resolved.message);
-  pushSwipeable(
-    context,
-    (_) => ChatScreen(
+  openChatSelection(
+    Navigator.of(context),
+    DesktopChatSelection(
       chatId: id,
       name: title,
       imageUrl: icon,

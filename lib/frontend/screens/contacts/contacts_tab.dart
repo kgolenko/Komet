@@ -17,6 +17,7 @@ import '../../widgets/small_spinner.dart';
 import '../../widgets/spectrum_tint.dart';
 import '../../widgets/springy_tap.dart';
 import '../chats/chat_info_screen.dart';
+import '../chats/chat_list_screen.dart';
 import 'nfc_exchange_sheet.dart';
 import 'open_contact_profile.dart';
 import '../../../core/config/app_frost.dart';
@@ -355,15 +356,14 @@ class _SearchContactSheetState extends State<_SearchContactSheet> {
       }
       final navigator = Navigator.of(context);
       final accountId = await TokenStorage.getActiveAccountId();
-      final existing = accountId == null
-          ? null
-          : await AppDatabase.findDialogChatByParticipant(accountId, result.id);
-      final chatId = existing ?? ((accountId ?? 0) ^ result.id);
+      final chatId = await resolveContactDialogId(accountId, result.id);
       if (!mounted) return;
       navigator.pop();
+      final fromSplitView = ChatListScreen.hasActiveSplitView;
       navigator.push(
         MaterialPageRoute(
           builder: (_) => ChatInfoScreen(
+            fromSplitView: fromSplitView,
             chatId: chatId,
             name:
                 ContactCache.get(result.id) ??
@@ -416,15 +416,14 @@ class _SearchContactSheetState extends State<_SearchContactSheet> {
       if (!mounted) return;
       final navigator = Navigator.of(context);
       final accountId = await TokenStorage.getActiveAccountId();
-      final existing = accountId == null
-          ? null
-          : await AppDatabase.findDialogChatByParticipant(accountId, id);
-      final chatId = existing ?? ((accountId ?? 0) ^ id);
+      final chatId = await resolveContactDialogId(accountId, id);
       if (!mounted) return;
       navigator.pop();
+      final fromSplitView = ChatListScreen.hasActiveSplitView;
       navigator.push(
         MaterialPageRoute(
           builder: (_) => ChatInfoScreen(
+            fromSplitView: fromSplitView,
             chatId: chatId,
             name: ContactCache.get(id) ?? info.displayName ?? 'User #$id',
             imageUrl: info.avatarUrl ?? '',
