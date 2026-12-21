@@ -3434,6 +3434,12 @@ abstract class AppLocalizations {
   /// **'Recently active'**
   String get contactProfileRecentlyActive;
 
+  /// No description provided for @contactProfileActionWrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get contactProfileActionWrite;
+
   /// No description provided for @contactProfileActionChat.
   ///
   /// In en, this message translates to:

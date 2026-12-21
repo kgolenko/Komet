@@ -630,6 +630,7 @@
   "contactProfileBot": "Bot",
   "contactProfileOnline": "Online",
   "contactProfileRecentlyActive": "Recently active",
+  "contactProfileActionWrite": "Message",
   "contactProfileActionChat": "Chat",
   "contactProfileActionSound": "Sound",
   "contactProfileActionCall": "Call",

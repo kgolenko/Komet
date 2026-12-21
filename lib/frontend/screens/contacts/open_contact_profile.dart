@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/storage/app_database.dart';
 import '../../../core/storage/token_storage.dart';
-import '../chats/chat_info_screen.dart';
-import '../chats/chat_list_screen.dart';
+import '../chats/chat_navigation.dart';
 
 Future<int> resolveContactDialogId(int? accountId, int contactId) async {
   final existing = accountId == null
@@ -17,22 +16,17 @@ Future<void> openContactDialogProfile(
   required int contactId,
   required String name,
   String? avatarUrl,
+  int? accountId,
 }) async {
-  final accountId = await TokenStorage.getActiveAccountId();
+  accountId ??= await TokenStorage.getActiveAccountId();
   final chatId = await resolveContactDialogId(accountId, contactId);
   if (!context.mounted) return;
-  final fromSplitView = ChatListScreen.hasActiveSplitView;
-  Navigator.push(
+  await openChatProfile(
     context,
-    MaterialPageRoute(
-      builder: (_) => ChatInfoScreen(
-        chatId: chatId,
-        name: name,
-        imageUrl: avatarUrl ?? '',
-        chatType: 'DIALOG',
-        dialogPeerId: contactId,
-        fromSplitView: fromSplitView,
-      ),
-    ),
+    chatId: chatId,
+    name: name,
+    imageUrl: avatarUrl ?? '',
+    chatType: 'DIALOG',
+    dialogPeerId: contactId,
   );
 }

@@ -5,6 +5,7 @@ import '../../../core/storage/app_database.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../widgets/animated_slash_icon.dart';
 import '../../widgets/custom_notification.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/glossy_pill.dart';
 import '../../widgets/primary_loading_button.dart';
 import '../../widgets/small_spinner.dart';
@@ -118,7 +119,7 @@ class _PasswordEntryScreenState extends State<PasswordEntryScreen> {
     if (password == null || password.isEmpty || !mounted) return;
     await Navigator.of(
       context,
-    ).push(MaterialPageRoute(builder: (_) => builder(password)));
+    ).push(settingsPageRoute(builder: (_) => builder(password)));
   }
 
   Future<void> _check2faStatus() async {
@@ -235,7 +236,7 @@ class _PasswordEntryScreenState extends State<PasswordEntryScreen> {
             isLast: true,
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(
+              settingsPageRoute(
                 builder: (context) => const TwoFactorSetupScreen(),
               ),
             ),

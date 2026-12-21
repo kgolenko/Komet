@@ -1389,6 +1389,23 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
+  void _openHeaderProfile() {
+    if (!usesDesktopProfileDialog(context)) {
+      _openChatInfo();
+      return;
+    }
+    unawaited(
+      openChatProfile(
+        context,
+        chatId: widget.chatId,
+        name: _headerName(),
+        imageUrl: _headerAvatarUrl(),
+        chatType: widget.chatType,
+        dialogPeerId: _resolveOtherId(),
+      ),
+    );
+  }
+
   void _openChatInfo({ChatInfoTab? initialTab}) {
     final panel = DesktopChatPanel.of(context);
     final pane = DesktopDetailPane.maybeOf(context, DesktopDetailKind.chatInfo);
@@ -3747,6 +3764,12 @@ class _ChatScreenState extends State<ChatScreen>
                                 !_peerIsBot,
                             onClose: widget.onClose,
                             onOpenInfo: _commentsMode ? () {} : _openChatInfo,
+                            onOpenProfile:
+                                !_commentsMode &&
+                                    widget.chatType == 'DIALOG' &&
+                                    widget.chatId != 0
+                                ? _openHeaderProfile
+                                : null,
                             onOpenScheduled: _openScheduledMessages,
                             onCall: _startCall,
                             onMenu: _commentsMode ? (_) {} : _openChatMenu,
@@ -4029,7 +4052,9 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted) return;
     final settings = await Navigator.of(context).push<WallpaperImageSettings>(
       MaterialPageRoute(
-        builder: (_) => ChatWallpaperPreviewScreen(imageBytes: bytes),
+        builder: (_) => DesktopEscapeScope.route(
+          child: ChatWallpaperPreviewScreen(imageBytes: bytes),
+        ),
       ),
     );
     if (settings == null || !mounted) return;
@@ -5005,6 +5030,7 @@ class _ChatScreenState extends State<ChatScreen>
     unawaited(
       openContactDialogProfile(
         context,
+        accountId: _myId == 0 ? null : _myId,
         contactId: senderId,
         name: ContactCache.get(senderId) ?? 'User #$senderId',
         avatarUrl: ContactCache.getAvatar(senderId),
@@ -5022,6 +5048,7 @@ class _ChatScreenState extends State<ChatScreen>
     unawaited(
       openContactDialogProfile(
         context,
+        accountId: _myId == 0 ? null : _myId,
         contactId: senderId,
         name:
             forwarded.originalSenderName ??

@@ -447,9 +447,10 @@ class _SearchPanelState extends State<SearchPanel> {
   }
 
   Future<void> _openContact(int id, String name, String? avatarUrl) async {
-    if (!widget.embedded) {
+    if (!widget.embedded || usesDesktopProfileDialog(context)) {
       return openContactDialogProfile(
         context,
+        accountId: _accountId,
         contactId: id,
         name: name,
         avatarUrl: avatarUrl,

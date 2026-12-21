@@ -14,6 +14,7 @@ import '../../widgets/confirm_dialog.dart';
 import '../../widgets/connection_status.dart';
 import '../../widgets/reload_on_reconnect.dart';
 import '../../widgets/custom_notification.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/settings_card.dart';
 import '../../widgets/small_spinner.dart';
@@ -121,7 +122,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
 
   void _openWebPush() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (context) => const WebPushScreen()),
+      settingsPageRoute(builder: (context) => const WebPushScreen()),
     );
   }
 

@@ -1179,6 +1179,7 @@ class KometAppState extends State<KometApp>
                   child: DesktopShortcuts(
                     onEscape: () =>
                         ChatListScreen.closeSearch() ||
+                        ChatListScreen.closeSettingsTab() ||
                         ChatScreen.dismissDesktopChat(),
                     onCommandK: ChatListScreen.openSearch,
                     onChatSearch: ChatScreen.openDesktopSearch,

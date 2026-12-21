@@ -9,6 +9,7 @@ import '../../../core/config/app_colors.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/custom_notification.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/connection_status.dart';
 import '../../widgets/reload_on_reconnect.dart';
 import '../../widgets/glossy_pill.dart';
@@ -286,7 +287,7 @@ class _SecurityScreenState extends State<SecurityScreen>
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
+                settingsPageRoute(
                   builder: (context) => const PasswordEntryScreen(),
                 ),
               );
@@ -792,7 +793,7 @@ class _SecurityScreenState extends State<SecurityScreen>
   Future<void> _openBlacklist() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      settingsPageRoute(
         builder: (_) => BlacklistScreen(initialContacts: _blockedContacts),
       ),
     );

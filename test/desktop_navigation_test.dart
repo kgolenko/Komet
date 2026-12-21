@@ -17,6 +17,7 @@ import 'package:komet/core/protocol/packet.dart';
 import 'package:komet/core/storage/app_database.dart';
 import 'package:komet/core/storage/draft_store.dart';
 import 'package:komet/frontend/screens/chats/chat_list_screen.dart';
+import 'package:komet/frontend/screens/chats/chat_info_screen.dart';
 import 'package:komet/frontend/screens/chats/search_screen.dart';
 import 'package:komet/frontend/widgets/max_link_nav.dart';
 import 'package:komet/frontend/widgets/adaptive_panes.dart';
@@ -623,6 +624,78 @@ void main() {
       isFalse,
     );
   }, variant: macOS);
+
+  testWidgets(
+    'wide contact search opens a profile and Chat selects the right pane',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 720);
+      addTearDown(tester.view.reset);
+      await _useLocalDatabase(tester, []);
+      await tester.runAsync(
+        () => AppDatabase.saveContacts([
+          {
+            'id': 53,
+            'account_id': 1,
+            'first_name': 'Sample contact',
+            'phone': 123,
+          },
+        ]),
+      );
+      final selected = <DesktopChatSelection>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => DesktopShortcuts(
+            onEscape: ChatListScreen.closeSearch,
+            child: child!,
+          ),
+          home: Row(
+            children: [
+              SizedBox(
+                width: 380,
+                child: ChatListScreen(onChatSelected: selected.add),
+              ),
+              const Expanded(child: Text('Detail')),
+            ],
+          ),
+        ),
+      );
+      Future<void> advance() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.runAsync(() => AppDatabase.loadChats(1));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await advance();
+      final field = find.byType(TextField);
+      await tester.tap(field);
+      await tester.pump();
+      await tester.enterText(field, 'Sample');
+      await advance();
+      await tester.tap(find.text('Sample contact'));
+      await advance();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(
+        tester.widget<ChatInfoScreen>(find.byType(ChatInfoScreen)).dialogPeerId,
+        53,
+      );
+      expect(selected, isEmpty);
+      await tester.tap(find.byIcon(Symbols.chat_bubble).hitTestable().first);
+      await advance();
+      expect(find.byType(ChatInfoScreen), findsNothing);
+      expect(selected.single.chatId, 1 ^ 53);
+      expect(
+        tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: macOS,
+  );
 
   testWidgets(
     'wide search stays beside the chat and narrow search uses a route',

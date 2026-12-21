@@ -293,6 +293,18 @@ class ChatListScreen extends StatefulWidget {
     return true;
   }
 
+  static bool closeSettingsTab() {
+    final root = _root;
+    if (root == null ||
+        !root.mounted ||
+        root._currentNavIndex != 3 ||
+        ModalRoute.isCurrentOf(root.context) != true) {
+      return false;
+    }
+    root._onNavTabSelected(0);
+    return true;
+  }
+
   static bool openSettingsShortcut() {
     if (_desktopList == null) return false;
     openDesktopSettings();
@@ -323,6 +335,19 @@ class ChatListScreen extends StatefulWidget {
         root._wide &&
         root.widget.onChatSelected != null &&
         ModalRoute.isCurrentOf(root.context) == true;
+  }
+
+  static void revealSplitView(NavigatorState navigator) {
+    final root = _root;
+    if (root == null ||
+        !root.mounted ||
+        !root._wide ||
+        root.widget.onChatSelected == null) {
+      return;
+    }
+    final route = ModalRoute.of(root.context);
+    if (route == null || route.navigator != navigator || !route.isActive) return;
+    navigator.popUntil((candidate) => candidate == route);
   }
 
   static bool selectDesktopChat(DesktopChatSelection selection) {

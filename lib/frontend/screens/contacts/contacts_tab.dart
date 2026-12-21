@@ -5,7 +5,6 @@ import '../../../core/contacts/device_contacts_service.dart';
 import '../../../core/protocol/opcode_map.dart';
 import '../../../core/protocol/packet.dart';
 import '../../../core/storage/app_database.dart';
-import '../../../core/storage/token_storage.dart';
 import '../../../backend/modules/contacts.dart';
 import '../../../backend/modules/messages.dart' show ContactCache;
 import '../../../main.dart';
@@ -16,8 +15,6 @@ import '../../widgets/sheet_helpers.dart';
 import '../../widgets/small_spinner.dart';
 import '../../widgets/spectrum_tint.dart';
 import '../../widgets/springy_tap.dart';
-import '../chats/chat_info_screen.dart';
-import '../chats/chat_list_screen.dart';
 import 'nfc_exchange_sheet.dart';
 import 'open_contact_profile.dart';
 import '../../../core/config/app_frost.dart';
@@ -25,6 +22,8 @@ import '../../../core/config/app_fonts.dart';
 import '../../../core/config/app_shape.dart';
 
 enum _SearchMode { phone, id }
+
+typedef _ContactMatch = ({int id, String name, String? avatarUrl});
 
 class ContactsTab extends StatefulWidget {
   const ContactsTab({super.key});
@@ -85,12 +84,19 @@ class _ContactsTabState extends State<ContactsTab> with SpectrumSurface {
 
   Future<void> _openSearchById() async {
     final cs = Theme.of(context).colorScheme;
-    await showModalBottomSheet<void>(
+    final match = await showModalBottomSheet<_ContactMatch>(
       context: context,
       isScrollControlled: true,
       backgroundColor: cs.surfaceContainerHigh,
       shape: kSheetShape,
       builder: (_) => const _SearchContactSheet(),
+    );
+    if (!mounted || match == null) return;
+    await openContactDialogProfile(
+      context,
+      contactId: match.id,
+      name: match.name,
+      avatarUrl: match.avatarUrl,
     );
   }
 
@@ -354,27 +360,12 @@ class _SearchContactSheetState extends State<_SearchContactSheet> {
         });
         return;
       }
-      final navigator = Navigator.of(context);
-      final accountId = await TokenStorage.getActiveAccountId();
-      final chatId = await resolveContactDialogId(accountId, result.id);
-      if (!mounted) return;
-      navigator.pop();
-      final fromSplitView = ChatListScreen.hasActiveSplitView;
-      navigator.push(
-        MaterialPageRoute(
-          builder: (_) => ChatInfoScreen(
-            fromSplitView: fromSplitView,
-            chatId: chatId,
-            name:
-                ContactCache.get(result.id) ??
-                result.name ??
-                'User #${result.id}',
-            imageUrl: result.avatarUrl ?? '',
-            chatType: 'DIALOG',
-            dialogPeerId: result.id,
-          ),
-        ),
-      );
+      Navigator.of(context).pop<_ContactMatch>((
+        id: result.id,
+        name:
+            ContactCache.get(result.id) ?? result.name ?? 'User #${result.id}',
+        avatarUrl: result.avatarUrl,
+      ));
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -414,24 +405,11 @@ class _SearchContactSheetState extends State<_SearchContactSheet> {
       final info = ContactInfo.fromMap(raw);
       ContactsModule.primeContactCache(raw);
       if (!mounted) return;
-      final navigator = Navigator.of(context);
-      final accountId = await TokenStorage.getActiveAccountId();
-      final chatId = await resolveContactDialogId(accountId, id);
-      if (!mounted) return;
-      navigator.pop();
-      final fromSplitView = ChatListScreen.hasActiveSplitView;
-      navigator.push(
-        MaterialPageRoute(
-          builder: (_) => ChatInfoScreen(
-            fromSplitView: fromSplitView,
-            chatId: chatId,
-            name: ContactCache.get(id) ?? info.displayName ?? 'User #$id',
-            imageUrl: info.avatarUrl ?? '',
-            chatType: 'DIALOG',
-            dialogPeerId: id,
-          ),
-        ),
-      );
+      Navigator.of(context).pop<_ContactMatch>((
+        id: id,
+        name: ContactCache.get(id) ?? info.displayName ?? 'User #$id',
+        avatarUrl: info.avatarUrl,
+      ));
     } on PacketError catch (e) {
       if (mounted) {
         setState(() {

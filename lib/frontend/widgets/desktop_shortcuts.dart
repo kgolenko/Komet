@@ -11,6 +11,19 @@ bool get isDesktopPlatform =>
       _ => false,
     };
 
+bool _releaseEditor({bool popupOnly = false}) {
+  final focus = FocusManager.instance.primaryFocus;
+  final context = focus?.context;
+  if (context == null) return false;
+  final editor = context.findAncestorStateOfType<EditableTextState>();
+  if (editor == null || editor.widget.readOnly) return false;
+  if (popupOnly && ModalRoute.of(context) is! PopupRoute) return false;
+  final value = editor.widget.controller.value;
+  if (value.text.isEmpty && !value.isComposingRangeValid) return false;
+  focus!.unfocus();
+  return true;
+}
+
 class DesktopShortcuts extends StatelessWidget {
   const DesktopShortcuts({
     super.key,
@@ -83,7 +96,9 @@ class DesktopShortcuts extends StatelessWidget {
       };
     } else if (!keyboard.isMetaPressed && !keyboard.isControlPressed) {
       if (key == LogicalKeyboardKey.escape) {
-        handled = onEscape?.call();
+        handled =
+            onEscape != null &&
+            (_releaseEditor(popupOnly: true) || onEscape!());
       } else {
         final focus = FocusManager.instance.primaryFocus?.context;
         if (focus?.widget is EditableText ||
@@ -123,7 +138,10 @@ class DesktopEscapeScope extends StatefulWidget {
     required this.child,
   });
 
-  final VoidCallback onDismiss;
+  const DesktopEscapeScope.route({super.key, required this.child})
+    : onDismiss = null;
+
+  final VoidCallback? onDismiss;
   final Widget child;
 
   @override
@@ -153,7 +171,13 @@ class _DesktopEscapeScopeState extends State<DesktopEscapeScope> {
     if (!isDesktopPlatform) return widget.child;
     return DesktopShortcuts(
       onEscape: () {
-        widget.onDismiss();
+        final dismiss = widget.onDismiss;
+        if (dismiss != null) {
+          dismiss();
+        } else if (!_releaseEditor() &&
+            ModalRoute.isCurrentOf(context) == true) {
+          Navigator.of(context).maybePop();
+        }
         return true;
       },
       child: FocusScope(node: _focus, child: widget.child),
