@@ -22,7 +22,8 @@ import '../api.dart';
 import 'chat_parsing.dart';
 import 'chat_preview.dart';
 import 'folders.dart';
-import 'messages.dart' show ContactCache, CachedMessage, TranscriptionCache;
+import 'messages.dart'
+    show ContactCache, CachedMessage, OutgoingId, TranscriptionCache;
 
 Map<int, int> parseParticipants(dynamic raw) {
   try {
@@ -472,6 +473,29 @@ class ChatsModule {
 
   void emitMessageSent(int chatId, String tempId, CachedMessage message) {
     _messageEventsController.add(MessageSentEvent(chatId, tempId, message));
+  }
+
+  Future<T> waitForOutgoing<T>(
+    CachedMessage pending,
+    Future<T> response,
+    T Function(CachedMessage) onConfirmation,
+  ) async {
+    final confirmation = Completer<T>();
+    final subscription = messageEvents.listen((event) {
+      if (event is MessageSentEvent &&
+          event.tempId == pending.id &&
+          event.chatId == pending.chatId &&
+          event.message.accountId == pending.accountId &&
+          event.message.id != pending.id &&
+          !confirmation.isCompleted) {
+        confirmation.complete(onConfirmation(event.message));
+      }
+    });
+    try {
+      return await Future.any([response, confirmation.future]);
+    } finally {
+      await subscription.cancel();
+    }
   }
 
   Future<void> markRead(
@@ -941,33 +965,39 @@ class ChatsModule {
     if (payload is! Map) return;
     final chatId = payload['chatId'];
     if (chatId is! int) return;
-    final msg = payload['message'];
-    if (msg is! Map) return;
+    final raw = payload['message'];
+    if (raw is! Map) return;
+    final msg = raw['cid'] == null && payload['cid'] != null
+        ? {...raw, 'cid': payload['cid']}
+        : raw;
 
     final msgLink = msg['link'];
     final linkPostId = (msgLink is Map) ? msgLink['postId'] : null;
     final payloadPostId = payload['postId'];
     final isCommentPush =
-        payloadPostId is String ||
-        (linkPostId is String) ||
-        (msg['postId'] is String);
+        payloadPostId != null || linkPostId != null || msg['postId'] != null;
     if (isCommentPush) return;
 
     final accountId = await TokenStorage.getActiveAccountId();
     if (accountId == null) return;
 
-    final senderId = msg['sender'] as int?;
+    final senderId = int.tryParse(msg['sender']?.toString() ?? '');
     final msgIdStr = msg['id']?.toString();
     final msgIdInt = (msg['id'] is int)
         ? msg['id'] as int
         : int.tryParse(msgIdStr ?? '');
-    final msgTime = msg['time'] as int?;
+    final msgTime = int.tryParse(msg['time']?.toString() ?? '');
     final msgText = msg['text'] as String?;
     final status = msg['status'] as String?;
     final unread = payload['unread'] as int?;
 
     var rows = await AppDatabase.loadChat(accountId, chatId);
     if (rows.isEmpty) {
+      if (senderId == accountId && status != 'REMOVED') {
+        final outgoing = CachedMessage.fromPushPayload(accountId, chatId, msg);
+        final tempId = outgoing.acknowledgedTempId;
+        if (tempId != null) emitMessageSent(chatId, tempId, outgoing);
+      }
       try {
         final chatInfo = await ChatInfoFetch.get(chatId);
         if (chatInfo != null) {
@@ -1057,12 +1087,22 @@ class ChatsModule {
         chatId,
         msgIdStr,
       );
-      if (existing == null) {
-        final cached = CachedMessage.fromPushPayload(accountId, chatId, msg);
-        await AppDatabase.saveMessages([cached.toDbRow()]);
-        emittedMessage = cached;
-        _applyMembershipControl(accountId, chatId, cached);
-        _messageEventsController.add(MessageAddedEvent(chatId, cached));
+      final cached = CachedMessage.fromPushPayload(accountId, chatId, msg);
+      final tempId = cached.acknowledgedTempId;
+      if (existing == null || tempId != null) {
+        await AppDatabase.saveMessages(
+          [cached.toDbRow()],
+          keepExisting: true,
+          replacing: {cached.id: ?tempId},
+        );
+        if (tempId != null) {
+          emitMessageSent(chatId, tempId, cached);
+        }
+        if (existing == null) {
+          emittedMessage = cached;
+          _applyMembershipControl(accountId, chatId, cached);
+          _messageEventsController.add(MessageAddedEvent(chatId, cached));
+        }
       }
     }
 
@@ -1215,6 +1255,15 @@ class ChatsModule {
     if (rows.isEmpty) return;
     final chat = CachedChat.fromDbRow(rows.first);
     if (!chat.isLastMsgDeleted) return;
+    await _reconcileLastMessage(accountId, chatId, rows.first);
+    _bump();
+  }
+
+  Future<void> reconcileOutgoingPreview(int accountId, int chatId) async {
+    final rows = await AppDatabase.loadChat(accountId, chatId);
+    if (rows.isEmpty) return;
+    final chat = CachedChat.fromDbRow(rows.first);
+    if (chat.lastMsgId != null || chat.lastMsgSenderId != accountId) return;
     await _reconcileLastMessage(accountId, chatId, rows.first);
     _bump();
   }
@@ -1387,7 +1436,10 @@ class ChatsModule {
   Future<void> _handleChatReadSnapshot(dynamic payload) async {
     if (payload is! Map || payload['chat'] is! Map) return;
     final accountId = await TokenStorage.getActiveAccountId();
-    if (accountId != null) await _applyReadSnapshot(payload['chat'], accountId);
+    if (accountId == null) return;
+    final chat = payload['chat'] as Map;
+    await _confirmLastMessages(accountId, [chat]);
+    await _applyReadSnapshot(chat, accountId);
   }
 
   Future<void> _applyReadSnapshot(
@@ -1636,6 +1688,38 @@ class ChatsModule {
     }
   }
 
+  Future<void> _confirmLastMessages(
+    int accountId,
+    Iterable<Map> snapshots,
+  ) async {
+    final confirmations = <String, (int, String)>{};
+    for (final chat in snapshots) {
+      final last = chat['lastMessage'];
+      final chatId = chat['id'];
+      if (chatId is! int || last is! Map || last['sender'] != accountId) {
+        continue;
+      }
+      final tempId = OutgoingId.fromCid(last['cid']);
+      final id = OutgoingId.server(last['id']);
+      if (tempId != null && id != null) confirmations[tempId] = (chatId, id);
+    }
+    if (confirmations.isEmpty) return;
+    final rows = await AppDatabase.loadMessagesByIds(
+      accountId,
+      null,
+      confirmations.keys.toList(),
+    );
+    for (final row in rows) {
+      final pending = CachedMessage.fromDbRow(row);
+      final confirmation = confirmations[pending.id];
+      if (confirmation == null || confirmation.$1 != pending.chatId) continue;
+      final sent = pending.confirmedAs(confirmation.$2);
+      if (await AppDatabase.settleOutgoing(pending.id, sent.toDbRow())) {
+        emitMessageSent(pending.chatId, pending.id, sent);
+      }
+    }
+  }
+
   Future<int> _persistChatMaps(
     List<dynamic> chats,
     int accountId,
@@ -1680,6 +1764,7 @@ class ChatsModule {
 
     if (rows.isNotEmpty) {
       await AppDatabase.saveChats(rows);
+      await _confirmLastMessages(accountId, chats.whereType<Map>());
       _bump();
     }
     return rows.length;

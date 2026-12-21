@@ -12,6 +12,7 @@ import '../../models/shared_payload.dart';
 import '../../main.dart';
 import 'chats.dart';
 import 'messages.dart';
+import 'outbox.dart';
 import 'upload_service.dart';
 
 class PreparedShareFile {
@@ -254,34 +255,7 @@ class ShareSender {
       status: 'sending',
     );
 
-    String realId = tempId;
-    var status = 'sent';
-    try {
-      final sent = await messagesModule.sendMessage(accountId, chatId, text);
-      if (sent.isNotEmpty) realId = sent;
-    } catch (e) {
-      logger.w('Поделиться: текст в $chatId не ушёл: $e');
-      status = 'error';
-    }
-    final settled = CachedMessage(
-      id: realId,
-      accountId: accountId,
-      chatId: chatId,
-      senderId: accountId,
-      text: text,
-      time: now,
-      status: status,
-    );
-    await _persist(settled, removeId: realId == tempId ? null : tempId);
-    await _bumpChat(
-      accountId: accountId,
-      chatId: chatId,
-      messageId: realId,
-      time: now,
-      text: text,
-      preview: null,
-      status: status,
-    );
+    await OutboxService.send(messagesModule, placeholder);
   }
 
   static Future<void> _sendPhotos({
@@ -478,18 +452,8 @@ class ShareSender {
     return ChatPreviewMedia(kind: kind, thumbs: thumbs, label: label).encode();
   }
 
-  static Future<void> _persist(
-    CachedMessage message, {
-    String? removeId,
-  }) async {
+  static Future<void> _persist(CachedMessage message) async {
     try {
-      if (removeId != null && removeId != message.id) {
-        await AppDatabase.deleteMessage(
-          message.accountId,
-          message.chatId,
-          removeId,
-        );
-      }
       await AppDatabase.saveMessages([message.toDbRow()]);
     } catch (e) {
       logger.w('Поделиться: не сохранить плейсхолдер: $e');

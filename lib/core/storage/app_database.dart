@@ -1196,14 +1196,25 @@ class AppDatabase {
     );
   }
 
-  static Future<void> saveMessages(
+  static Future<Set<String>> saveMessages(
     List<Map<String, dynamic>> rows, {
     bool keepExisting = false,
+    Map<String, String> replacing = const {},
   }) async {
     final db = await _instance;
-    await db.transaction((txn) async {
+    return db.transaction((txn) async {
       final batch = txn.batch();
+      final deletions = <int, String>{};
       for (final row in rows) {
+        final tempId = replacing[row['id']];
+        if (tempId != null) {
+          deletions[batch.length] = tempId;
+          batch.delete(
+            'messages',
+            where: 'account_id = ? AND chat_id = ? AND id = ?',
+            whereArgs: [row['account_id'], row['chat_id'], tempId],
+          );
+        }
         batch.insert(
           'messages',
           row,
@@ -1212,7 +1223,48 @@ class AppDatabase {
               : ConflictAlgorithm.replace,
         );
       }
-      await batch.commit(noResult: true);
+      final results = await batch.commit(noResult: deletions.isEmpty);
+      return {
+        for (final entry in deletions.entries)
+          if (results[entry.key] == 1) entry.value,
+      };
+    });
+  }
+
+  static Future<bool> updateOutgoingStatus(
+    int accountId,
+    int chatId,
+    String tempId,
+    String status,
+  ) async {
+    final db = await _instance;
+    final changed = await db.update(
+      'messages',
+      {'status': status},
+      where: 'account_id = ? AND chat_id = ? AND id = ?',
+      whereArgs: [accountId, chatId, tempId],
+    );
+    return changed != 0;
+  }
+
+  static Future<bool> settleOutgoing(
+    String tempId,
+    Map<String, dynamic> row,
+  ) async {
+    final db = await _instance;
+    return db.transaction((txn) async {
+      final removed = await txn.delete(
+        'messages',
+        where: 'account_id = ? AND chat_id = ? AND id = ?',
+        whereArgs: [row['account_id'], row['chat_id'], tempId],
+      );
+      if (removed == 0) return false;
+      await txn.insert(
+        'messages',
+        row,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      return true;
     });
   }
 
@@ -1411,7 +1463,7 @@ class AppDatabase {
 
   static Future<List<Map<String, dynamic>>> loadMessagesByIds(
     int accountId,
-    int chatId,
+    int? chatId,
     List<String> messageIds,
   ) async {
     if (messageIds.isEmpty) return const [];
@@ -1419,8 +1471,10 @@ class AppDatabase {
     final placeholders = List.filled(messageIds.length, '?').join(',');
     return db.query(
       'messages',
-      where: 'account_id = ? AND chat_id = ? AND id IN ($placeholders)',
-      whereArgs: [accountId, chatId, ...messageIds],
+      where: chatId == null
+          ? 'account_id = ? AND id IN ($placeholders)'
+          : 'account_id = ? AND chat_id = ? AND id IN ($placeholders)',
+      whereArgs: [accountId, ?chatId, ...messageIds],
     );
   }
 

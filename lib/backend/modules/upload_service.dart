@@ -181,12 +181,9 @@ class UploadService {
   final Map<String, CachedMessage> _completed = {};
   final Set<String> _failed = {};
 
-  int _tempIdCounter = 0;
-
   Stream<UploadJobEvent> get events => _events.stream;
 
-  String newTempId() =>
-      'temp_${++_tempIdCounter}_${DateTime.now().microsecondsSinceEpoch}';
+  String newTempId() => OutgoingId.temporary();
 
   UploadJob? job(String tempId) => _jobs[tempId];
 
@@ -240,6 +237,7 @@ class UploadService {
         final sent = await messagesModule.sendPhotoMessage(
           chatId,
           tokens.cast<String>(),
+          tempId: tempId,
           caption: caption.isEmpty ? null : caption,
           scheduledTime: scheduledTime,
         );
@@ -286,6 +284,7 @@ class UploadService {
         final sent = await messagesModule.sendVideoMessage(
           chatId,
           info.token,
+          tempId: tempId,
           caption: caption.isEmpty ? null : caption,
           scheduledTime: scheduledTime,
         );
@@ -318,6 +317,7 @@ class UploadService {
       send: (token) => messagesModule.sendAudioMessage(
         chatId,
         token,
+        tempId: tempId,
         duration: durationMs,
         wave: wave,
       ),
@@ -346,6 +346,7 @@ class UploadService {
       send: (token) => messagesModule.sendVideoNoteMessage(
         chatId,
         token,
+        tempId: tempId,
         duration: durationMs,
       ),
     );
@@ -450,9 +451,7 @@ class UploadService {
           size: size,
         );
         return CachedMessage(
-          id: done.messageId == null || done.messageId!.isEmpty
-              ? tempId
-              : done.messageId!,
+          id: done.messageId!,
           accountId: accountId,
           chatId: chatId,
           senderId: accountId,
@@ -482,6 +481,7 @@ class UploadService {
     sub = fileUploader
         .upload(
           chatId: chatId,
+          tempId: job.id,
           file: source,
           filename: filename,
           totalSize: size,
@@ -536,7 +536,15 @@ class UploadService {
     CachedMessage? real;
     String? failure;
     try {
-      real = await upload(job);
+      final pending = job.placeholder;
+      final response = upload(job);
+      real = pending == null || job.scheduled
+          ? await response
+          : await chats.waitForOutgoing(
+              pending,
+              response,
+              (message) => message,
+            );
       if (real == null && !job.scheduled) failure = 'send_failed';
     } catch (e) {
       failure = e is UploadFailure ? e.message : e.toString();
@@ -551,6 +559,16 @@ class UploadService {
       if (!job.scheduled) {
         _replaceInSessionCache(job.accountId, job.chatId, job.id, null);
         _remember(job.id, null);
+        try {
+          await AppDatabase.updateOutgoingStatus(
+            job.accountId,
+            job.chatId,
+            job.id,
+            'error',
+          );
+        } catch (e) {
+          logger.w('UploadService: не удалось сохранить статус: $e');
+        }
       }
       _events.add(
         UploadJobFailed(
@@ -579,14 +597,15 @@ class UploadService {
       return;
     }
 
-    final message = real!;
+    final message = real!.copyWith(
+      payload: {'cid': OutgoingId.cid(job.id), ...?real.payload},
+    );
     try {
-      await AppDatabase.saveMessages([
-        message.toDbRow(),
-      ], keepExisting: job.kind == UploadKind.photo);
-      if (message.id != job.id) {
-        await AppDatabase.deleteMessage(job.accountId, job.chatId, job.id);
-      }
+      await AppDatabase.saveMessages(
+        [message.toDbRow()],
+        keepExisting: true,
+        replacing: {message.id: job.id},
+      );
     } catch (e) {
       logger.w('UploadService: не удалось сохранить сообщение: $e');
     }

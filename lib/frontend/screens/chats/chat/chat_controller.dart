@@ -198,6 +198,52 @@ class ChatController extends ChangeNotifier {
     return toAdd.length;
   }
 
+  bool settleOutgoing(String tempId, CachedMessage message) {
+    if (message.accountId != myId || message.chatId != chatId) return false;
+    final index = messages.indexWhere((m) => m.id == tempId);
+    if (index == -1) return false;
+    if (message.id == tempId) {
+      messages[index] = message;
+    } else if (hasNewerHistory || messages.any((m) => m.id == message.id)) {
+      messages.removeAt(index);
+    } else {
+      messages[index] = message;
+    }
+    return true;
+  }
+
+  String resolveOutgoingId(String id) {
+    if (!id.startsWith('temp_')) return id;
+    return messages.where((m) => m.acknowledgedTempId == id).firstOrNull?.id ??
+        id;
+  }
+
+  Future<bool> deleteMessages(
+    List<String> ids, {
+    required bool forEveryone,
+  }) async {
+    final resolved = ids.map(resolveOutgoingId).toSet();
+    final local = resolved.where((id) => id.startsWith('temp_'));
+    final server = resolved.where((id) => !id.startsWith('temp_')).toList();
+    try {
+      if (server.isNotEmpty &&
+          !await _messagesApi.deleteMessages(
+            chatId,
+            server,
+            forEveryone: forEveryone,
+          )) {
+        return false;
+      }
+      for (final id in local) {
+        await AppDatabase.deleteMessage(myId, chatId, id);
+      }
+      return true;
+    } catch (error) {
+      logger.w('Could not delete messages: $error');
+      return false;
+    }
+  }
+
   bool mergeMessages(
     List<CachedMessage> decodedDesc, {
     String? anchorId,
@@ -206,7 +252,16 @@ class ChatController extends ChangeNotifier {
   }) {
     final byId = <String, CachedMessage>{for (final m in messages) m.id: m};
     var changed = false;
+    final confirmed = <String>{
+      if (decodedDesc.any(isLocalChatMessage))
+        for (final m in messages) ?m.acknowledgedTempId,
+      for (final m in decodedDesc) ?m.acknowledgedTempId,
+    };
+    for (final id in confirmed) {
+      if (byId.remove(id) != null) changed = true;
+    }
     for (final fresh in decodedDesc) {
+      if (confirmed.contains(fresh.id)) continue;
       final old = byId[fresh.id];
       if (old == null) {
         byId[fresh.id] = fresh;
@@ -700,7 +755,9 @@ class ChatController extends ChangeNotifier {
       onApplyMerged(fullDecoded);
     }
 
-    if (fullDecoded.isNotEmpty && chats.wasHistoryFetched(chatId)) {
+    if (fullDecoded.isNotEmpty &&
+        !fullDecoded.any(isLocalChatMessage) &&
+        chats.wasHistoryFetched(chatId)) {
       if (isMounted()) {
         onLoadingFinished();
       }

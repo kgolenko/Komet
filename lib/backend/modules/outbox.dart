@@ -40,73 +40,30 @@ class OutboxService {
       if (accountId == null) return;
 
       final rows = await AppDatabase.loadPendingMessages(accountId);
+      final refreshed = <int>{};
       for (final row in rows) {
         if (api.state != SessionState.online) break;
         final pending = CachedMessage.fromDbRow(row);
-        final text = pending.text;
-        if (text == null || text.isEmpty) continue;
-
-        final payload = pending.payload;
-        final replyToMessageId = _replyIdFromPayload(payload);
-        final replySourceChatId = _replySourceChatIdFromPayload(payload);
-        final elements = _elementsFromPayload(payload);
-
-        try {
-          final actualId = await messages.sendMessage(
-            accountId,
-            pending.chatId,
-            text,
-            replyToMessageId: replyToMessageId,
-            replySourceChatId: replySourceChatId,
-            elements: elements,
-          );
-          final sent = CachedMessage(
-            id: actualId.isNotEmpty ? actualId : pending.id,
-            accountId: accountId,
-            chatId: pending.chatId,
-            senderId: accountId,
-            text: text,
-            time: pending.time,
-            status: 'sent',
-            payload: payload,
-          );
-          await AppDatabase.saveMessages([sent.toDbRow()]);
-          if (sent.id != pending.id) {
-            await AppDatabase.deleteMessage(
+        if (pending.text?.isNotEmpty != true) continue;
+        if (refreshed.add(pending.chatId)) {
+          try {
+            await messages.fetchHistory(
               accountId,
               pending.chatId,
-              pending.id,
+              silent: true,
             );
+          } catch (e) {
+            logger.w('Outbox: не удалось обновить историю: $e');
           }
-          chats.emitMessageSent(pending.chatId, pending.id, sent);
-          await chats.applyOutgoing(
-            accountId,
-            pending.chatId,
-            messageId: sent.id,
-            time: sent.time,
-            text: text,
-            status: 'sent',
-            elements: elements.isEmpty ? null : elements,
-          );
-        } catch (e) {
-          if (!isPermanentSendFailure(e)) {
-            logger.w('Outbox: отправка ${pending.id} не удалась: $e');
-            continue;
-          }
-          logger.w('Outbox: ${pending.id} отклонено сервером: $e');
-          final failed = pending.copyWith(status: 'error');
-          await AppDatabase.saveMessages([failed.toDbRow()]);
-          chats.emitMessageSent(pending.chatId, pending.id, failed);
-          await chats.applyOutgoing(
-            accountId,
-            pending.chatId,
-            messageId: failed.id,
-            time: failed.time,
-            text: text,
-            status: 'error',
-            elements: elements.isEmpty ? null : elements,
-          );
         }
+        final current = await AppDatabase.loadMessage(
+          accountId,
+          pending.chatId,
+          pending.id,
+        );
+        if (current?['status'] != 'pending') continue;
+        if (api.state != SessionState.online) break;
+        await send(messages, pending);
       }
     } catch (e) {
       logger.e('Outbox flush: $e');
@@ -115,35 +72,70 @@ class OutboxService {
     }
   }
 
-  int? _replyIdFromPayload(Map<String, dynamic>? payload) {
-    if (payload == null) return null;
-    final link = payload['link'];
-    if (link is! Map) return null;
-    if ((link['type'] as String?)?.toUpperCase() != 'REPLY') return null;
-    final msg = link['message'];
-    if (msg is Map) {
-      final id = msg['id'];
-      if (id is int) return id;
-      if (id != null) return int.tryParse(id.toString());
+  static Future<String> send(
+    MessagesModule messages,
+    CachedMessage pending,
+  ) async {
+    final reply = pending.replyInfo;
+    final elements = _elementsFromPayload(pending.payload);
+    final accountId = pending.accountId;
+    final chatId = pending.chatId;
+    final text = pending.text!;
+    String id;
+    String status;
+    try {
+      final response = messages.sendMessage(
+        accountId,
+        chatId,
+        text,
+        tempId: pending.id,
+        replyToMessageId: int.tryParse(reply?.messageId ?? ''),
+        replySourceChatId: reply?.chatId,
+        elements: elements,
+      );
+      var fromPush = false;
+      id = await chats.waitForOutgoing(pending, response, (message) {
+        fromPush = true;
+        return message.id;
+      });
+      if (fromPush) return id;
+      status = id.isEmpty ? 'pending' : 'sent';
+    } catch (e) {
+      id = '';
+      status = isPermanentSendFailure(e) ? 'error' : 'pending';
+      logger.w('Outbox: отправка ${pending.id} не удалась: $e');
     }
-    final mid = link['messageId'];
-    if (mid is int) return mid;
-    if (mid != null) return int.tryParse(mid.toString());
-    return null;
+    final result = id.isEmpty
+        ? pending.copyWith(status: status)
+        : pending.confirmedAs(id);
+    try {
+      final updated = id.isEmpty
+          ? await AppDatabase.updateOutgoingStatus(
+              accountId,
+              chatId,
+              pending.id,
+              status,
+            )
+          : await AppDatabase.settleOutgoing(pending.id, result.toDbRow());
+      if (updated) {
+        await chats.applyOutgoing(
+          accountId,
+          chatId,
+          messageId: result.id,
+          time: result.time,
+          text: text,
+          status: status,
+          elements: elements,
+        );
+      }
+    } catch (e) {
+      logger.w('Outbox: не удалось сохранить статус сообщения: $e');
+    }
+    chats.emitMessageSent(chatId, pending.id, result);
+    return result.id;
   }
 
-  int? _replySourceChatIdFromPayload(Map<String, dynamic>? payload) {
-    if (payload == null) return null;
-    final link = payload['link'];
-    if (link is! Map) return null;
-    if ((link['type'] as String?)?.toUpperCase() != 'REPLY') return null;
-    final chatId = link['chatId'];
-    if (chatId is int) return chatId;
-    if (chatId != null) return int.tryParse(chatId.toString());
-    return null;
-  }
-
-  List<Map<String, dynamic>> _elementsFromPayload(
+  static List<Map<String, dynamic>> _elementsFromPayload(
     Map<String, dynamic>? payload,
   ) {
     final raw = payload?['elements'];

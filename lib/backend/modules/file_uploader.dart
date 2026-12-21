@@ -61,6 +61,7 @@ class FileUploader {
     required String filename,
     required int totalSize,
     String? caption,
+    String? tempId,
     int? scheduledTime,
     Duration autoForceAfter = const Duration(seconds: 1),
     Duration overallTimeout = const Duration(minutes: 5),
@@ -150,6 +151,7 @@ class FileUploader {
           chatId,
           info.fileId,
           token: info.token,
+          tempId: tempId,
           caption: caption,
           scheduledTime: scheduledTime,
         );
