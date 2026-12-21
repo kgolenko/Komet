@@ -31,6 +31,7 @@ import 'core/config/app_bubble_behavior.dart';
 import 'core/config/komet_settings.dart';
 import 'core/config/call_no_mute.dart';
 import 'core/config/debug_test.dart';
+import 'core/config/desktop_notification_settings.dart';
 import 'core/config/app_bubble_shape.dart';
 import 'core/config/app_cache_extent.dart';
 import 'core/config/app_fonts.dart';
@@ -276,6 +277,9 @@ void main(List<String> args) async {
   await DraftStore.instance.load();
   await ArchivedChatsStore.instance.load();
   await ChatEncryptionStore.instance.load();
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+    await DesktopNotificationSettings.load();
+  }
   await KometSettings.load();
   if (KometSettings.ghostMode.value) SelfPresence.markOffline();
   await ContactCache.load();
@@ -434,8 +438,15 @@ class KometAppState extends State<KometApp>
       _macOSNotifications = MacOSNotifications(
         openChat: _openChatFromMacOSNotification,
         visibleChatId: () => ChatScreen.visibleDesktopChatId,
-        newMessageLabel: () =>
-            lookupAppLocalizations(_locale).notificationsNewMessage,
+        labels: () => lookupAppLocalizations(_locale),
+        showNotice: (message) {
+          final overlay = KometApp.navigatorKey.currentState?.overlay;
+          if (overlay != null) {
+            showCustomNotificationOnOverlay(overlay, message);
+          }
+        },
+        sendReply: _replyFromNotification,
+        markRead: _readFromNotification,
       )..start();
     }
 
@@ -590,6 +601,58 @@ class KometAppState extends State<KometApp>
     _shellReady = true;
     _macOSNotifications?.markNavigationReady();
     _presentIncomingCall();
+  }
+
+  Future<void> onNotificationsEnabled() async {
+    await _macOSNotifications?.onEnabled();
+  }
+
+  Future<void> _ensureNotificationSession(int accountId) async {
+    if (!accountModule.isLoggedIn) {
+      await accountModule.loginStatusStream
+          .firstWhere((status) => status != LoginStatus.loading)
+          .timeout(const Duration(seconds: 20));
+    }
+    if (await TokenStorage.getActiveAccountId() != accountId ||
+        !accountModule.isLoggedIn ||
+        !mounted) {
+      throw StateError('Inactive notification session');
+    }
+  }
+
+  Future<void> _replyFromNotification(
+    MacOSNotificationMessage message,
+    String text,
+  ) async {
+    final (:accountId, :chatId) = message.target;
+    await _ensureNotificationSession(accountId);
+    final chat = (await chats.getChat(accountId, chatId)).firstOrNull;
+    if (chat == null ||
+        chat.confirmBeforeSend ||
+        await TokenStorage.getActiveAccountId() != accountId ||
+        !accountModule.isLoggedIn ||
+        ChatEncryptionStore.instance.isEnabled(accountId, chatId)) {
+      throw StateError('Quick reply unavailable');
+    }
+    await messagesModule.sendMessage(
+      accountId,
+      chatId,
+      text,
+      replyToMessageId: message.id,
+    );
+  }
+
+  Future<void> _readFromNotification(MacOSNotificationMessage message) async {
+    final (:accountId, :chatId) = message.target;
+    await _ensureNotificationSession(accountId);
+    await chats.markReadUpTo(
+      api,
+      accountId,
+      chatId,
+      message.id.toString(),
+      message.time,
+      remaining: null,
+    );
   }
 
   Future<void> _openChatFromMacOSNotification(int accountId, int chatId) async {
@@ -857,6 +920,7 @@ class KometAppState extends State<KometApp>
     await prefs.setString('app_locale', locale.languageCode);
     if (mounted) {
       setState(() => _locale = locale);
+      _macOSNotifications?.refreshLocale();
     }
   }
 

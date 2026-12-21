@@ -807,6 +807,52 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationsNewMessage => 'New message';
 
   @override
+  String get notificationsDesktopPreview => 'Show message text';
+
+  @override
+  String get notificationsIncludeMuted =>
+      'Include muted chats in the unread count';
+
+  @override
+  String get notificationsBackground => 'Run in the background';
+
+  @override
+  String get notificationsBackgroundHint =>
+      'Closing the window keeps Komet in the menu bar. Press ⌘Q to quit.';
+
+  @override
+  String get notificationsOpen => 'Open Komet';
+
+  @override
+  String notificationsUnread(int count) {
+    return 'Unread: $count';
+  }
+
+  @override
+  String get notificationsSettings => 'Settings';
+
+  @override
+  String get notificationsQuit => 'Quit';
+
+  @override
+  String get notificationsRead => 'Mark as read';
+
+  @override
+  String get notificationsReplyFailed =>
+      'Could not send the reply. Open the chat and try again.';
+
+  @override
+  String get notificationsReadFailed => 'Could not mark the message as read.';
+
+  @override
+  String get notificationsPermissionHint =>
+      'Allow notifications in macOS to see messages and reply without opening Komet.';
+
+  @override
+  String get notificationsPermissionDenied =>
+      'Allow Komet notifications in System Settings → Notifications.';
+
+  @override
   String get notificationsPreviewLabel => 'Message preview';
 
   @override

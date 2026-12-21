@@ -8,26 +8,15 @@ import '../../backend/modules/account/account_models.dart';
 import '../../backend/modules/chat_preview.dart';
 import '../../backend/modules/chats.dart';
 import '../../backend/modules/messages.dart';
+import '../../l10n/app_localizations.dart';
+import '../config/desktop_notification_settings.dart';
 import '../storage/app_database.dart';
 import '../storage/chat_encryption_store.dart';
 import '../storage/token_storage.dart';
 import '../utils/logger.dart';
+import 'macos_notification_actions.dart';
 
-typedef MacOSNotificationDestination = ({int accountId, int chatId});
-
-String encodeMacOSNotificationPayload(MacOSNotificationDestination target) =>
-    '${target.accountId}/${target.chatId}';
-
-MacOSNotificationDestination? decodeMacOSNotificationPayload(String? payload) {
-  final parts = payload?.split('/');
-  if (parts == null || parts.length != 2) return null;
-  final accountId = int.tryParse(parts[0]);
-  final chatId = int.tryParse(parts[1]);
-  if (accountId == null || accountId <= 0 || chatId == null || chatId == 0) {
-    return null;
-  }
-  return (accountId: accountId, chatId: chatId);
-}
+export 'macos_notification_actions.dart';
 
 ({String title, String body, bool sound})? macOSMessageNotification(
   CachedMessage message,
@@ -67,16 +56,28 @@ class MacOSNotifications {
   MacOSNotifications({
     required Future<void> Function(int accountId, int chatId) openChat,
     required int? Function() visibleChatId,
-    required String Function() newMessageLabel,
+    required AppLocalizations Function() labels,
+    required void Function(String) showNotice,
+    required Future<void> Function(MacOSNotificationMessage, String) sendReply,
+    required Future<void> Function(MacOSNotificationMessage) markRead,
   }) : _openChat = openChat,
        _visibleChatId = visibleChatId,
-       _newMessageLabel = newMessageLabel;
+       _labels = labels,
+       _showNotice = showNotice,
+       _sendReply = sendReply,
+       _markRead = markRead;
 
   static const _window = MethodChannel('ru.komet.app/desktop_notifications');
 
   final Future<void> Function(int accountId, int chatId) _openChat;
   final int? Function() _visibleChatId;
-  final String Function() _newMessageLabel;
+  static const _messagesCategory = 'komet.messages';
+  static const _readOnlyCategory = 'komet.readOnly';
+  final AppLocalizations Function() _labels;
+  final void Function(String) _showNotice;
+  final Future<void> Function(MacOSNotificationMessage, String) _sendReply;
+  final Future<void> Function(MacOSNotificationMessage) _markRead;
+  Timer? _muteExpiry;
   final _plugin = MacOSFlutterLocalNotificationsPlugin();
 
   StreamSubscription<MessageEvent>? _messages;
@@ -91,6 +92,13 @@ class MacOSNotifications {
   int? _lastBadge;
 
   void start() {
+    DesktopNotificationSettings.includeMuted.current.addListener(
+      _requestBadgeRefresh,
+    );
+    DesktopNotificationSettings.runInBackground.current.addListener(
+      _configureMenu,
+    );
+    _configureMenu();
     _initialization = _initialize();
     _messages = chats.messageEvents.listen((event) {
       if (event is MessageAddedEvent) unawaited(_showMessage(event.message));
@@ -103,10 +111,54 @@ class MacOSNotifications {
     _requestBadgeRefresh();
   }
 
-  Future<void> _initialize() async {
+  void refreshLocale() {
+    _configureMenu();
+    _lastBadge = null;
+    _requestBadgeRefresh();
+    _initialization = _initialize(readLaunch: false);
+  }
+
+  Future<void> _configureMenu() async {
+    final labels = _labels();
     try {
+      await _window.invokeMethod<void>('configureMenu', {
+        'open': labels.notificationsOpen,
+        'settings': labels.notificationsSettings,
+        'quit': labels.notificationsQuit,
+        'background': DesktopNotificationSettings.runInBackground.current.value,
+      });
+    } catch (e) {
+      logger.w('macOS status menu: $e');
+    }
+  }
+
+  Future<void> _initialize({bool readLaunch = true}) async {
+    try {
+      final labels = _labels();
+      const locked = {DarwinNotificationActionOption.authenticationRequired};
+      final read = DarwinNotificationAction.plain(
+        macOSReadAction,
+        labels.notificationsRead,
+        options: locked,
+      );
       await _plugin.initialize(
-        settings: const DarwinInitializationSettings(
+        settings: DarwinInitializationSettings(
+          notificationCategories: [
+            DarwinNotificationCategory(
+              _messagesCategory,
+              actions: [
+                DarwinNotificationAction.text(
+                  macOSReplyAction,
+                  labels.msgActionsReply,
+                  buttonTitle: labels.cloudStorageSend,
+                  placeholder: labels.chatReplyMessage,
+                  options: locked,
+                ),
+                read,
+              ],
+            ),
+            DarwinNotificationCategory(_readOnlyCategory, actions: [read]),
+          ],
           requestAlertPermission: false,
           requestBadgePermission: false,
           requestSoundPermission: false,
@@ -114,6 +166,7 @@ class MacOSNotifications {
         ),
         onDidReceiveNotificationResponse: _onResponse,
       );
+      if (!readLaunch) return;
       final launch = await _plugin.getNotificationAppLaunchDetails();
       final response = launch?.notificationResponse;
       if (launch?.didNotificationLaunchApp == true && response != null) {
@@ -155,7 +208,27 @@ class MacOSNotifications {
 
   Future<bool?> _requestPermissions() async {
     await _initialization;
-    return _permission ??= _plugin.requestPermissions(alert: true, sound: true);
+    return _permission ??= _askPermission();
+  }
+
+  Future<bool?> _askPermission() async {
+    if (await _window.invokeMethod<bool>('needsPermission') == true &&
+        !_disposed) {
+      _showNotice(_labels().notificationsPermissionHint);
+    }
+    return _plugin.requestPermissions(alert: true, sound: true, badge: true);
+  }
+
+  Future<void> onEnabled() async {
+    try {
+      _permission = null;
+      if (await _requestPermissions() != true && !_disposed) {
+        _showNotice(_labels().notificationsPermissionDenied);
+      }
+    } catch (e) {
+      logger.w('macOS notification permissions: $e');
+      if (!_disposed) _showNotice(_labels().notificationsPermissionDenied);
+    }
   }
 
   Future<int?> _focusedChatId() async {
@@ -189,28 +262,40 @@ class MacOSNotifications {
       final stillActive = await TokenStorage.getActiveAccountId() == accountId;
       if (_disposed || !stillActive) return;
 
+      final encrypted = ChatEncryptionStore.instance.isEnabled(
+        accountId,
+        chatId,
+      );
       final notification = macOSMessageNotification(
         message,
         rows.first,
         config,
-        newMessageLabel: _newMessageLabel(),
+        newMessageLabel: _labels().notificationsNewMessage,
         visibleChatId: focusedChatId,
-        encrypted: ChatEncryptionStore.instance.isEnabled(accountId, chatId),
+        encrypted: encrypted,
       );
       if (notification == null) return;
 
+      final target = (accountId: accountId, chatId: chatId);
+      final thread = encodeMacOSNotificationPayload(target);
+      final id = int.tryParse(message.id);
+      final payload = id == null || id <= 0
+          ? thread
+          : encodeMacOSMessage((target: target, id: id, time: message.time));
       await _plugin.show(
-        id: chatId & 0x7fffffff,
+        id: payload.hashCode & 0x7fffffff,
         title: notification.title,
         body: notification.body,
         notificationDetails: DarwinNotificationDetails(
           presentSound: notification.sound,
-          threadIdentifier: '$accountId/$chatId',
+          threadIdentifier: thread,
+          categoryIdentifier: payload == thread
+              ? null
+              : encrypted || rows.first.confirmBeforeSend
+              ? _readOnlyCategory
+              : _messagesCategory,
         ),
-        payload: encodeMacOSNotificationPayload((
-          accountId: accountId,
-          chatId: chatId,
-        )),
+        payload: payload,
       );
     } catch (e) {
       logger.w('macOS message notification: $e');
@@ -218,11 +303,48 @@ class MacOSNotifications {
   }
 
   void _onResponse(NotificationResponse response) {
-    final target = decodeMacOSNotificationPayload(response.payload);
-    if (_disposed || target == null) return;
+    if (_disposed) return;
+    if (response.notificationResponseType ==
+        NotificationResponseType.selectedNotificationAction) {
+      unawaited(_handleAction(response));
+      return;
+    }
+    final target =
+        decodeMacOSMessage(response.payload)?.target ??
+        decodeMacOSNotificationPayload(response.payload);
+    if (target == null) return;
     _pendingChat = target;
     unawaited(_activateWindow());
     unawaited(_flushPendingChat());
+  }
+
+  Future<void> _handleAction(NotificationResponse response) async {
+    try {
+      final accountId = await TokenStorage.getActiveAccountId();
+      if (_disposed) return;
+      await handleMacOSAction(
+        response,
+        activeAccountId: accountId,
+        sendReply: _sendReply,
+        markRead: _markRead,
+      );
+    } catch (e) {
+      if (_disposed) return;
+      logger.w('macOS notification action failed: ${e.runtimeType}');
+      final label = response.actionId == macOSReplyAction
+          ? _labels().notificationsReplyFailed
+          : _labels().notificationsReadFailed;
+      try {
+        await _plugin.show(
+          id: response.id ?? 0,
+          title: 'Komet',
+          body: label,
+          payload: response.payload,
+        );
+      } catch (_) {
+        _showNotice(label);
+      }
+    }
   }
 
   Future<void> _activateWindow() async {
@@ -257,13 +379,28 @@ class MacOSNotifications {
     if (_disposed || revision != _badgeRevision) return;
     try {
       final accountId = await TokenStorage.getActiveAccountId();
-      final count = accountId == null
-          ? 0
-          : await AppDatabase.sumUnread(accountId);
-      if (_disposed || revision != _badgeRevision || count == _lastBadge) {
-        return;
+      final groups = accountId == null
+          ? const <({int unread, int mutedUntil})>[]
+          : await AppDatabase.unreadByMuteTime(accountId);
+      if (_disposed || revision != _badgeRevision) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final (:count, :nextExpiry) = macOSUnreadBadge(
+        groups,
+        includeMuted: DesktopNotificationSettings.includeMuted.current.value,
+        now: now,
+      );
+      _muteExpiry?.cancel();
+      if (nextExpiry != null) {
+        _muteExpiry = Timer(
+          Duration(milliseconds: nextExpiry - now),
+          _requestBadgeRefresh,
+        );
       }
-      await _window.invokeMethod<void>('setBadge', count);
+      if (count == _lastBadge) return;
+      await _window.invokeMethod<void>('setBadge', {
+        'count': count,
+        'label': _labels().notificationsUnread(count),
+      });
       _lastBadge = count;
     } catch (e) {
       logger.w('macOS Dock badge: $e');
@@ -272,6 +409,13 @@ class MacOSNotifications {
 
   void dispose() {
     _disposed = true;
+    _muteExpiry?.cancel();
+    DesktopNotificationSettings.includeMuted.current.removeListener(
+      _requestBadgeRefresh,
+    );
+    DesktopNotificationSettings.runInBackground.current.removeListener(
+      _configureMenu,
+    );
     chats.chatsChanged.removeListener(_requestBadgeRefresh);
     unawaited(_messages?.cancel());
     unawaited(_accountChanges?.cancel());

@@ -3,11 +3,13 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../../core/config/desktop_notification_settings.dart';
+import '../../../core/config/persisted_setting.dart';
 import '../../../core/push/fkm_bridge.dart';
 import '../../../core/push/fkm_controller.dart';
 import '../../../core/utils/haptics.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../../main.dart' show accountModule, isOnemeFlavor;
+import '../../../main.dart' show KometApp, accountModule, isOnemeFlavor;
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/connection_status.dart';
 import '../../widgets/reload_on_reconnect.dart';
@@ -83,6 +85,33 @@ class _NotificationsScreenState extends State<NotificationsScreen>
       if (mounted) setState(() => _saving = false);
     }
   }
+
+  Future<void> _setNotifications(bool enabled) async {
+    await accountModule.setChatsPushNotification(enabled);
+    if (mounted && enabled && Platform.isMacOS) {
+      await KometApp.stateOf(context)?.onNotificationsEnabled();
+    }
+  }
+
+  Widget _desktopToggle(
+    PersistedSetting<bool> setting,
+    IconData icon,
+    String label, {
+    String? subtitle,
+  }) => ValueListenableBuilder<bool>(
+    valueListenable: setting.current,
+    builder: (context, value, _) => SettingsToggleTile(
+      icon: icon,
+      label: label,
+      subtitle: subtitle,
+      value: value,
+      onChanged: (next) => _apply(
+        next,
+        () => setting.save(next),
+        (v) => setting.current.value = v,
+      ),
+    ),
+  );
 
   Future<void> _setHaptics(bool value) async {
     await Haptics.setEnabled(value);
@@ -210,10 +239,13 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                       SettingsToggleTile(
                         icon: Symbols.notifications,
                         label: l10n.notificationsAllLabel,
+                        subtitle: Platform.isMacOS
+                            ? l10n.notificationsPermissionHint
+                            : null,
                         value: _allNotifications,
                         onChanged: (v) => _apply(
                           v,
-                          () => accountModule.setChatsPushNotification(v),
+                          () => _setNotifications(v),
                           (b) => _allNotifications = b,
                         ),
                       ),
@@ -229,7 +261,9 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                     children: [
                       SettingsToggleTile(
                         icon: Symbols.chat,
-                        label: l10n.notificationsPreviewLabel,
+                        label: Platform.isMacOS
+                            ? l10n.notificationsDesktopPreview
+                            : l10n.notificationsPreviewLabel,
                         value: _messagePreview,
                         enabled: _allNotifications,
                         onChanged: (v) => _apply(
@@ -252,6 +286,24 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                     ],
                   ),
                   const SizedBox(height: 20),
+                  if (Platform.isMacOS) ...[
+                    SettingsCard(
+                      children: [
+                        _desktopToggle(
+                          DesktopNotificationSettings.includeMuted,
+                          Symbols.mark_chat_unread,
+                          l10n.notificationsIncludeMuted,
+                        ),
+                        _desktopToggle(
+                          DesktopNotificationSettings.runInBackground,
+                          Symbols.desktop_mac,
+                          l10n.notificationsBackground,
+                          subtitle: l10n.notificationsBackgroundHint,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                  ],
                   SectionHeader(
                     l10n.notificationsAdditionalSectionTitle,
                     padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
