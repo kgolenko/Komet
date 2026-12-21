@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/backend/api.dart';
 import 'package:komet/backend/modules/chats.dart';
+import 'package:komet/backend/modules/comments.dart';
 import 'package:komet/backend/modules/messages.dart';
+import 'package:komet/backend/modules/outbox.dart';
 import 'package:komet/core/protocol/opcode_map.dart';
 import 'package:komet/core/protocol/packet.dart';
 import 'package:komet/core/storage/app_database.dart';
@@ -30,6 +32,12 @@ class _TestApi extends Api {
   final pushes = StreamController<Packet>.broadcast();
   final requests = <(int, Map<dynamic, dynamic>)>[];
   Packet? response;
+  bool online = false;
+
+  @override
+  SessionState get state =>
+      online ? SessionState.online : SessionState.disconnected;
+
   Future<Packet> Function()? onRequest;
 
   @override
@@ -135,6 +143,318 @@ void main() {
       PathProviderPlatform.instance = priorProvider;
       await directory.delete(recursive: true);
     });
+  });
+
+  const pending = CachedMessage(
+    id: 'temp_601',
+    accountId: _account,
+    chatId: _chat,
+    senderId: _account,
+    text: 'Synthetic outgoing',
+    time: 120,
+    status: 'pending',
+  );
+  const server = {
+    'id': '701',
+    'cid': '-601',
+    'sender': _account,
+    'time': 121,
+    'text': 'Synthetic outgoing',
+  };
+
+  test('history replaces a pending row and merges the same cid once', () async {
+    await AppDatabase.saveChats([_chatRow().toDbRow()]);
+    await AppDatabase.saveMessages([pending.toDbRow()]);
+    api.response = Packet(
+      cmd: CmdType.ok,
+      payload: {
+        'messages': [server],
+      },
+    );
+    await chats.applyOutgoing(
+      _account,
+      _chat,
+      messageId: pending.id,
+      time: pending.time,
+      text: pending.text!,
+      status: 'pending',
+    );
+    final history = await messages.fetchHistory(_account, _chat);
+    final preview = await _preview();
+    expect(preview.lastMsgId, 701);
+    expect(preview.lastMsgStatus, 'sent');
+    final controller = ChatController(messagesApi: messages)
+      ..messages = [pending]
+      ..mergeMessages(history);
+    addTearDown(controller.dispose);
+    expect(controller.messages.map((m) => m.id), ['701']);
+    expect(await AppDatabase.loadPendingMessages(_account), isEmpty);
+  });
+
+  test(
+    'send accepts a messageId acknowledgement without a message map',
+    () async {
+      api.response = Packet(cmd: CmdType.ok, payload: {'messageId': 701});
+      expect(
+        await messages.sendMessage(_account, _chat, 'Synthetic outgoing'),
+        '701',
+      );
+    },
+  );
+
+  for (final order in [
+    'response then push',
+    'push then response',
+    'push only',
+    'response only',
+    'push then rejection',
+    'timeout then push',
+    'empty response then push',
+    'rejection then push',
+  ]) {
+    test('outgoing message settles once on $order', () async {
+      await AppDatabase.saveChats([_chatRow().toDbRow()]);
+      await AppDatabase.saveMessages([pending.toDbRow()]);
+      final controller = ChatController(messagesApi: messages)
+        ..myId = _account
+        ..chatId = _chat
+        ..messages = [pending];
+      addTearDown(controller.dispose);
+      final subscription = chats.messageEvents.listen((event) {
+        if (event is MessageSentEvent) {
+          controller.settleOutgoing(event.tempId, event.message);
+        }
+      });
+      addTearDown(subscription.cancel);
+      final response = Completer<Packet>();
+      api.onRequest = () => response.future;
+      final sending = OutboxService.send(messages, pending);
+      expect(api.requests.single.$2['message']['cid'], -601);
+
+      Future<void> push() async {
+        final event = chats.messageEvents.firstWhere(
+          (e) => e is MessageSentEvent && e.message.id == '701',
+        );
+        api.pushes.add(
+          Packet(
+            opcode: Opcode.notifMessage,
+            payload: {'chatId': _chat, 'message': server},
+          ),
+        );
+        await event.timeout(const Duration(seconds: 3));
+      }
+
+      void checkSent() {
+        expect(controller.messages.map((m) => m.id), ['701']);
+        expect(controller.messages.single.status, 'sent');
+        expect(controller.resolveOutgoingId(pending.id), '701');
+      }
+
+      if (order.startsWith('push')) {
+        await push();
+        checkSent();
+        expect(await sending.timeout(const Duration(seconds: 2)), '701');
+      }
+      if (order != 'push only') {
+        if (order.contains('rejection')) {
+          response.completeError(const PacketError('Synthetic failure'));
+        } else if (order == 'timeout then push') {
+          response.completeError(TimeoutException('Synthetic timeout'));
+        } else {
+          response.complete(
+            Packet(
+              cmd: CmdType.ok,
+              payload: {
+                if (order != 'empty response then push') 'message': {'id': 701},
+              },
+            ),
+          );
+        }
+        await sending;
+        await Future<void>.delayed(Duration.zero);
+      }
+      if (order.endsWith('then push')) {
+        if (order == 'response then push') checkSent();
+        await push();
+      }
+      checkSent();
+      final saved = await AppDatabase.loadMessages(_account, _chat);
+      expect(saved.map((row) => row['id']), ['701']);
+      expect(await AppDatabase.loadPendingMessages(_account), isEmpty);
+      api.onRequest = null;
+      api.response = Packet(cmd: CmdType.ok);
+      expect(
+        await controller.deleteMessages([pending.id], forEveryone: true),
+        isTrue,
+      );
+      expect(api.requests.last.$1, Opcode.msgDelete);
+      expect(api.requests.last.$2, {
+        'chatId': _chat,
+        'messageIds': [701],
+        'forMe': false,
+        'itemType': 'REGULAR',
+      });
+    });
+  }
+
+  test(
+    'local failures and queued messages are removed without a request',
+    () async {
+      await AppDatabase.saveChats([_chatRow().toDbRow()]);
+      final failed = pending.copyWith(id: 'temp_602', status: 'error');
+      await AppDatabase.saveMessages([pending.toDbRow(), failed.toDbRow()]);
+      final controller = ChatController(messagesApi: messages)
+        ..myId = _account
+        ..chatId = _chat;
+      addTearDown(controller.dispose);
+      expect(
+        await controller.deleteMessages([
+          pending.id,
+          failed.id,
+        ], forEveryone: true),
+        isTrue,
+      );
+      expect(await AppDatabase.loadMessages(_account, _chat), isEmpty);
+      expect(await AppDatabase.loadPendingMessages(_account), isEmpty);
+      expect(api.requests, isEmpty);
+    },
+  );
+
+  test('a peer with the same cid cannot confirm an outgoing message', () async {
+    await AppDatabase.saveChats([_chatRow().toDbRow()]);
+    await AppDatabase.saveMessages([pending.toDbRow()]);
+    api.response = Packet(
+      cmd: CmdType.ok,
+      payload: {
+        'messages': [
+          {...server, 'sender': _peer},
+        ],
+      },
+    );
+    final page = await messages.fetchHistory(_account, _chat);
+    expect(page.single.acknowledgedTempId, isNull);
+    expect(await AppDatabase.loadPendingMessages(_account), hasLength(1));
+  });
+
+  test('retry uses the persisted cid, original reply and formatting', () async {
+    await AppDatabase.saveChats([_chatRow().toDbRow()]);
+    final reply = pending.copyWith(
+      payload: {
+        'link': {'type': 'REPLY', 'chatId': _sourceChat, 'messageId': 700},
+        'elements': [
+          {'type': 'BOLD', 'from': 0, 'length': 3},
+        ],
+      },
+    );
+    await AppDatabase.saveMessages([reply.toDbRow()]);
+    await OutboxService.send(messages, reply);
+    final queued = CachedMessage.fromDbRow(
+      (await AppDatabase.loadPendingMessages(_account)).single,
+    );
+    api.response = Packet(cmd: CmdType.ok, payload: {'messageId': 701});
+    await OutboxService.send(messages, queued);
+    expect(api.requests, hasLength(2));
+    expect(api.requests.first.$2, api.requests.last.$2);
+    final wire = api.requests.last.$2['message'];
+    expect(wire['cid'], -601);
+    expect(wire['link'], reply.payload!['link']);
+    expect(wire['elements'], reply.payload!['elements']);
+    expect(await AppDatabase.loadPendingMessages(_account), isEmpty);
+  });
+
+  test(
+    'media, forwards and comments keep the placeholder correlation',
+    () async {
+      api.response = Packet(
+        cmd: CmdType.ok,
+        payload: {
+          'message': {'id': 701},
+        },
+      );
+      final comments = CommentsModule(api);
+      addTearDown(comments.dispose);
+      await messages.forwardMessage(
+        _chat,
+        _sourceChat,
+        700,
+        tempId: pending.id,
+      );
+      await messages.sendPhotoMessage(_chat, ['synthetic'], tempId: pending.id);
+      await messages.sendAudioMessage(
+        _chat,
+        'synthetic',
+        duration: 5,
+        tempId: pending.id,
+      );
+      await messages.sendVideoMessage(_chat, 'synthetic', tempId: pending.id);
+      await messages.sendVideoNoteMessage(
+        _chat,
+        'synthetic',
+        duration: 5,
+        tempId: pending.id,
+      );
+      await messages.sendStickerMessage(_chat, 5, tempId: pending.id);
+      await messages.sendContactMessage(_chat, _peer, tempId: pending.id);
+      await messages.sendLocationMessage(_chat, 0, 0, tempId: pending.id);
+      await messages.sendPollMessage(_chat, 'Synthetic', [
+        'A',
+        'B',
+      ], tempId: pending.id);
+      await comments.sendComment(
+        _account,
+        _chat,
+        '706',
+        'Synthetic',
+        tempId: pending.id,
+      );
+      for (final request in api.requests) {
+        expect(request.$2['message']['cid'], -601);
+      }
+      await messages.sendFileMessage(_chat, 5, tempId: pending.id);
+      expect(api.requests.last.$2['message']['cid'], 601);
+      final file = CachedMessage.fromPushPayload(_account, _chat, {
+        ...server,
+        'cid': 601,
+      });
+      expect(file.acknowledgedTempId, pending.id);
+    },
+  );
+
+  test('reconnect checks history before retrying the pending queue', () async {
+    await AppDatabase.saveChats([_chatRow().toDbRow()]);
+    await AppDatabase.saveMessages([pending.toDbRow()]);
+    api.response = Packet(
+      cmd: CmdType.ok,
+      payload: {
+        'messages': [server],
+      },
+    );
+    final outbox = OutboxService.instance;
+    outbox.init(api, messages);
+    api.online = true;
+    await outbox.flush();
+    expect(api.requests.map((r) => r.$1), [Opcode.chatHistory]);
+    expect(await AppDatabase.loadPendingMessages(_account), isEmpty);
+  });
+
+  test('a login snapshot confirms an interrupted send from its cid', () async {
+    await AppDatabase.saveChats([_chatRow().toDbRow()]);
+    await AppDatabase.saveMessages([
+      pending.copyWith(status: 'sending').toDbRow(),
+    ]);
+    await chats.syncFromLoginPayload(
+      {
+        'chats': [
+          {'id': _chat, 'type': 'CHAT', 'lastMessage': server},
+        ],
+      },
+      _account,
+      _account,
+    );
+    final rows = await AppDatabase.loadMessages(_account, _chat);
+    expect(rows.map((row) => row['id']), ['701']);
+    expect(rows.single['status'], 'sent');
+    expect(rows.single['text'], pending.text);
   });
 
   test(

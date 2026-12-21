@@ -496,6 +496,34 @@ class AudioUploadInfo {
   });
 }
 
+abstract final class OutgoingId {
+  static int _last = 0;
+
+  static int _next() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return _last = now > _last ? now : _last + 1;
+  }
+
+  static String temporary() => 'temp_${_next()}';
+
+  static int cid([String? tempId]) {
+    final value = tempId != null && tempId.startsWith('temp_')
+        ? int.tryParse(tempId.substring(5))
+        : null;
+    return -(value ?? _next());
+  }
+
+  static String? fromCid(Object? value) {
+    final cid = int.tryParse(value?.toString() ?? '');
+    return cid == null || cid == 0 ? null : 'temp_${cid.abs()}';
+  }
+
+  static String? server(Object? value) {
+    final id = int.tryParse(value?.toString() ?? '');
+    return id != null && id > 0 ? id.toString() : null;
+  }
+}
+
 class CachedMessage {
   final String id;
   final int accountId;
@@ -549,14 +577,21 @@ class CachedMessage {
   bool get isSilentBotStart =>
       (controlAttachment?.isBotStart ?? false) && botStartPayload == null;
 
+  CachedMessage confirmedAs(String serverId) => copyWith(
+    id: serverId,
+    status: 'sent',
+    payload: {...?payload, 'cid': OutgoingId.cid(id)},
+  );
+
   CachedMessage copyWith({
+    String? id,
     String? status,
     bool? deleted,
     List<MessageAttachment>? attachments,
     List<Map<String, dynamic>>? editHistory,
     Map<String, dynamic>? payload,
   }) => CachedMessage(
-    id: id,
+    id: id ?? this.id,
     accountId: accountId,
     chatId: chatId,
     senderId: senderId,
@@ -675,6 +710,12 @@ class CachedMessage {
     return null;
   }
 
+  String? get acknowledgedTempId {
+    if (senderId != accountId || payload?['cid'] == null) return null;
+    if (OutgoingId.server(id) == null) return null;
+    return OutgoingId.fromCid(payload?['cid']);
+  }
+
   bool get isDelayed => delayedTimeToFire != null;
 
   bool get isRemoved => deleted || status == 'REMOVED';
@@ -716,9 +757,11 @@ class CachedMessage {
       id: msg['id']?.toString() ?? '',
       accountId: accountId,
       chatId: chatId,
-      senderId: msg['sender'] as int? ?? 0,
+      senderId: int.tryParse(msg['sender']?.toString() ?? '') ?? 0,
       text: msg['text'] as String?,
-      time: (msg['time'] as int?) ?? DateTime.now().millisecondsSinceEpoch,
+      time:
+          int.tryParse(msg['time']?.toString() ?? '') ??
+          DateTime.now().millisecondsSinceEpoch,
       status: (msg['status'] as String?) ?? 'sent',
       payload: full,
       attachments: parsed.$1,
@@ -899,7 +942,21 @@ class MessagesModule {
 
     if (toSave.isNotEmpty) {
       try {
-        await AppDatabase.saveMessages(toSave.map((m) => m.toDbRow()).toList());
+        final replaced = await AppDatabase.saveMessages(
+          toSave.map((m) => m.toDbRow()).toList(),
+          replacing: {
+            for (final message in toSave)
+              message.id: ?message.acknowledgedTempId,
+          },
+        );
+        if (replaced.isEmpty) return toSave;
+        for (final message in toSave) {
+          final tempId = message.acknowledgedTempId;
+          if (tempId != null && replaced.contains(tempId)) {
+            chats.emitMessageSent(chatId, tempId, message);
+          }
+        }
+        await chats.reconcileOutgoingPreview(accountId, chatId);
       } catch (e) {
         logger.e('saveMessages error: $e');
       }
@@ -1002,7 +1059,9 @@ class MessagesModule {
       senderId: _parseIntField(m['sender']),
       text: m['text']?.toString(),
       time: _parseIntField(m['time']),
-      status: m['status']?.toString(),
+      status:
+          m['status']?.toString() ??
+          (m['cid'] != null && m['sender'] == accountId ? 'sent' : null),
       deleted: m['status'] == 'REMOVED',
       payload: full,
       attachments: parsed.$1,
@@ -1026,10 +1085,11 @@ class MessagesModule {
     int? replyToMessageId,
     int? replySourceChatId,
     List<Map<String, dynamic>> elements = const [],
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
       'text': text,
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'elements': elements,
       'attaches': [],
     };
@@ -1059,7 +1119,7 @@ class MessagesModule {
     final payload = {
       'chatId': chatId,
       'message': {
-        'cid': DateTime.now().millisecondsSinceEpoch * -1,
+        'cid': OutgoingId.cid(),
         'text': '',
         'attaches': [control],
       },
@@ -1075,7 +1135,7 @@ class MessagesModule {
     final response = await _api.sendRequest(Opcode.msgSend, {
       'chatId': chatId,
       'message': {
-        'cid': DateTime.now().millisecondsSinceEpoch * -1,
+        'cid': OutgoingId.cid(),
         'attaches': [
           {
             '_type': 'CONTROL',
@@ -1085,7 +1145,7 @@ class MessagesModule {
         ],
       },
     });
-    return _sentMessageMap(response);
+    return sentMessageMap(response);
   }
 
   Future<String> _sendAndExtractMessageId(
@@ -1096,15 +1156,7 @@ class MessagesModule {
     if (!response.isOk) {
       _throwSendError(response.payload, defaultError);
     }
-    final data = response.payload;
-    if (data is Map) {
-      final msgMap = data['message'];
-      if (msgMap is Map) {
-        final id = msgMap['id'];
-        if (id != null) return id.toString();
-      }
-    }
-    return '';
+    return sentMessageMap(response)?['id']?.toString() ?? '';
   }
 
   Never _throwSendError(dynamic payload, String fallback) {
@@ -1114,14 +1166,16 @@ class MessagesModule {
     throw Exception(msg.toString());
   }
 
-  Map<String, dynamic>? _sentMessageMap(Packet response) {
-    if (!response.isOk) return null;
+  static Map<String, dynamic>? sentMessageMap(Packet response) {
     final data = response.payload;
-    if (data is Map) {
-      final msg = data['message'];
-      if (msg is Map) return Map<String, dynamic>.from(msg);
-    }
-    return null;
+    if (!response.isOk || data is! Map) return null;
+    final nested = data['message'];
+    final message = nested is Map ? nested : data;
+    final id =
+        OutgoingId.server(message['id']) ??
+        OutgoingId.server(data['messageId'] ?? data['msgId']);
+    if (id == null) return null;
+    return {...Map<String, dynamic>.from(message), 'id': int.parse(id)};
   }
 
   Future<T> _sendWithNotReadyRetry<T>({
@@ -1152,13 +1206,14 @@ class MessagesModule {
     int sourceChatId,
     int messageId, {
     bool notify = true,
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
       'isLive': false,
       'detectShare': false,
       'elements': [],
       'attaches': [],
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'link': {
         'type': 'FORWARD',
         'chatId': sourceChatId,
@@ -1246,25 +1301,6 @@ class MessagesModule {
     );
   }
 
-  static CachedMessage reidentifyMessage(
-    CachedMessage message,
-    String newId, {
-    String? status,
-  }) => CachedMessage(
-    id: newId,
-    accountId: message.accountId,
-    chatId: message.chatId,
-    senderId: message.senderId,
-    text: message.text,
-    time: message.time,
-    status: status ?? message.status,
-    payload: message.payload,
-    attachments: message.attachments,
-    isControl: message.isControl,
-    deleted: message.deleted,
-    editHistory: message.editHistory,
-  );
-
   static String forwardPreviewText(CachedMessage message) {
     final link = message.payload?['link'];
     if (link is Map && link['message'] is Map) {
@@ -1278,7 +1314,7 @@ class MessagesModule {
   Future<bool> sendLinkMessage(int chatId, String url) async {
     final message = <String, dynamic>{
       'text': url,
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(),
       'elements': [
         {
           'type': 'LINK',
@@ -1387,8 +1423,10 @@ class MessagesModule {
     String itemType = 'REGULAR',
   }) async {
     final ids = messageIds
-        .map((id) => int.tryParse(id))
+        .map(int.tryParse)
         .whereType<int>()
+        .where((id) => id > 0)
+        .toSet()
         .toList();
     if (ids.isEmpty) return false;
 
@@ -1663,12 +1701,13 @@ class MessagesModule {
     int? scheduledTime,
     int maxAttempts = 20,
     Duration retryDelay = const Duration(seconds: 1),
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
       'isLive': false,
       'detectShare': false,
       'elements': <dynamic>[],
-      'cid': DateTime.now().millisecondsSinceEpoch,
+      'cid': -OutgoingId.cid(tempId),
       'attaches': [
         if (token != null)
           {'_type': 'FILE', 'token': token}
@@ -1689,7 +1728,7 @@ class MessagesModule {
       payload: payload,
       maxAttempts: maxAttempts,
       retryDelay: retryDelay,
-      onResult: (response) => _sentMessageMap(response)?['id']?.toString(),
+      onResult: (response) => sentMessageMap(response)?['id']?.toString(),
       onExhausted: null,
     );
   }
@@ -1713,9 +1752,10 @@ class MessagesModule {
     int? scheduledTime,
     int maxAttempts = 20,
     Duration retryDelay = const Duration(seconds: 1),
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'attaches': [
         for (final token in photoTokens)
           {'_type': 'PHOTO', 'photoToken': token},
@@ -1735,7 +1775,7 @@ class MessagesModule {
       maxAttempts: maxAttempts,
       retryDelay: retryDelay,
       onResult: (response) {
-        final sent = _sentMessageMap(response);
+        final sent = sentMessageMap(response);
         if (sent == null) return null;
         final id = int.tryParse(sent['id']?.toString() ?? '');
         if (id == null || id <= 0) return null;
@@ -1790,12 +1830,13 @@ class MessagesModule {
     int? scheduledTime,
     int maxAttempts = 30,
     Duration retryDelay = const Duration(seconds: 1),
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
       'isLive': false,
       'detectShare': false,
       'elements': <dynamic>[],
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'attaches': [
         {'videoType': 0, '_type': 'VIDEO', 'token': token},
       ],
@@ -1813,7 +1854,7 @@ class MessagesModule {
       payload: payload,
       maxAttempts: maxAttempts,
       retryDelay: retryDelay,
-      onResult: _sentMessageMap,
+      onResult: sentMessageMap,
       onExhausted: null,
     );
   }
@@ -1851,12 +1892,13 @@ class MessagesModule {
     int? scheduledTime,
     int maxAttempts = 30,
     Duration retryDelay = const Duration(seconds: 1),
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
       'isLive': false,
       'detectShare': false,
       'elements': <dynamic>[],
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'attaches': [
         {
           'duration': duration,
@@ -1878,7 +1920,7 @@ class MessagesModule {
       payload: payload,
       maxAttempts: maxAttempts,
       retryDelay: retryDelay,
-      onResult: _sentMessageMap,
+      onResult: sentMessageMap,
       onExhausted: null,
     );
   }
@@ -1916,12 +1958,13 @@ class MessagesModule {
     bool notify = true,
     int maxAttempts = 30,
     Duration retryDelay = const Duration(seconds: 1),
+    String? tempId,
   }) async {
     final message = <String, dynamic>{
       'isLive': false,
       'detectShare': false,
       'elements': <dynamic>[],
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'attaches': [
         {
           'duration': duration,
@@ -1939,7 +1982,7 @@ class MessagesModule {
       payload: payload,
       maxAttempts: maxAttempts,
       retryDelay: retryDelay,
-      onResult: _sentMessageMap,
+      onResult: sentMessageMap,
       onExhausted: null,
     );
   }
@@ -1950,11 +1993,12 @@ class MessagesModule {
     double longitude, {
     double zoom = 15,
     bool notify = true,
+    String? tempId,
   }) async {
     final payload = {
       'chatId': chatId,
       'message': {
-        'cid': DateTime.now().millisecondsSinceEpoch * -1,
+        'cid': OutgoingId.cid(tempId),
         'attaches': [
           {
             '_type': 'LOCATION',
@@ -1968,18 +2012,19 @@ class MessagesModule {
     };
 
     final response = await _api.sendRequest(Opcode.msgSend, payload);
-    return _sentMessageMap(response);
+    return sentMessageMap(response);
   }
 
   Future<Map<String, dynamic>?> sendContactMessage(
     int chatId,
     int contactId, {
     bool notify = true,
+    String? tempId,
   }) async {
     final payload = {
       'chatId': chatId,
       'message': {
-        'cid': DateTime.now().millisecondsSinceEpoch * -1,
+        'cid': OutgoingId.cid(tempId),
         'attaches': [
           {'_type': 'CONTACT', 'contactId': contactId},
         ],
@@ -1988,7 +2033,7 @@ class MessagesModule {
     };
 
     final response = await _api.sendRequest(Opcode.msgSend, payload);
-    return _sentMessageMap(response);
+    return sentMessageMap(response);
   }
 
   static const int _pollAnonymousFlag = 4;
@@ -2001,6 +2046,7 @@ class MessagesModule {
     bool multiple = false,
     bool anonymous = true,
     bool notify = true,
+    String? tempId,
   }) async {
     final settings =
         (anonymous ? _pollAnonymousFlag : 0) |
@@ -2008,7 +2054,7 @@ class MessagesModule {
     final payload = {
       'chatId': chatId,
       'message': {
-        'cid': DateTime.now().millisecondsSinceEpoch * -1,
+        'cid': OutgoingId.cid(tempId),
         'attaches': [
           {
             '_type': 'POLL',
@@ -2024,7 +2070,7 @@ class MessagesModule {
     };
 
     final response = await _api.sendRequest(Opcode.msgSend, payload);
-    return _sentMessageMap(response);
+    return sentMessageMap(response);
   }
 
   void sendTyping(int chatId, String type) {
@@ -2042,11 +2088,12 @@ class MessagesModule {
     int chatId,
     int stickerId, {
     bool notify = true,
+    String? tempId,
   }) async {
     final payload = {
       'chatId': chatId,
       'message': {
-        'cid': DateTime.now().millisecondsSinceEpoch * -1,
+        'cid': OutgoingId.cid(tempId),
         'attaches': [
           {'_type': 'STICKER', 'stickerId': stickerId},
         ],
@@ -2055,7 +2102,7 @@ class MessagesModule {
     };
 
     final response = await _api.sendRequest(Opcode.msgSend, payload);
-    return _sentMessageMap(response);
+    return sentMessageMap(response);
   }
 
   Future<Uint8List?> downloadPhoto(String baseUrl, String photoToken) async {

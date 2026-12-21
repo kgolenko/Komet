@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/protocol/opcode_map.dart';
 import '../../core/protocol/packet.dart';
 import '../api.dart';
-import 'messages.dart' show CachedMessage;
+import 'messages.dart' show CachedMessage, MessagesModule, OutgoingId;
 
 class CommentsInfo {
   final String postId;
@@ -219,13 +219,14 @@ class CommentsModule {
     String text, {
     bool notify = true,
     int? replyToMessageId,
+    String? tempId,
     List<Map<String, dynamic>> elements = const [],
   }) async {
     _accountId = accountId;
     final Object postIdField = int.tryParse(postId) ?? postId;
     final message = <String, dynamic>{
       'text': text,
-      'cid': DateTime.now().millisecondsSinceEpoch * -1,
+      'cid': OutgoingId.cid(tempId),
       'elements': elements,
       'attaches': [],
     };
@@ -252,15 +253,7 @@ class CommentsModule {
           : 'Ошибка отправки';
       throw Exception(msg.toString());
     }
-    final data = response.payload;
-    if (data is Map) {
-      final msgMap = data['message'];
-      if (msgMap is Map) {
-        final id = msgMap['id'];
-        if (id != null) return id.toString();
-      }
-    }
-    return '';
+    return MessagesModule.sentMessageMap(response)?['id']?.toString() ?? '';
   }
 
   void sendTyping(int chatId, String postId, String type) {

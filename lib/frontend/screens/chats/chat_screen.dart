@@ -33,6 +33,7 @@ import '../../../main.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../backend/api.dart';
 import '../../../backend/modules/messages.dart';
+import '../../../backend/modules/outbox.dart';
 import '../../../backend/modules/contacts.dart';
 import '../../../backend/modules/animoji.dart';
 import '../../../models/animoji.dart';
@@ -657,13 +658,11 @@ class _ChatScreenState extends State<ChatScreen>
   );
   final ValueNotifier<String> _headerStatusNotifier = ValueNotifier('');
   final ValueNotifier<int> _otherReadTime = ValueNotifier(0);
-  int _tempIdCounter = 0;
   late final AnimationController _attachAnim;
   late final CommandPanelController _commandPanel;
   late final MentionPanelController _mentionPanel;
 
-  String _nextTempId() =>
-      'temp_${++_tempIdCounter}_${DateTime.now().microsecondsSinceEpoch}';
+  String _nextTempId() => OutgoingId.temporary();
   late AnimationController _shimmerController;
   Timer? _shimmerStartTimer;
   bool _previewChat = false;
@@ -2307,6 +2306,10 @@ class _ChatScreenState extends State<ChatScreen>
         backward: 0,
       );
       if (!mounted) return;
+      for (final comment in more) {
+        final tempId = comment.acknowledgedTempId;
+        if (tempId != null) _settleOutgoing(tempId, comment);
+      }
       final existing = _messages.map((m) => m.id).toSet();
       final fresh = more.where((c) => !existing.contains(c.id)).toList();
       if (fresh.isEmpty) {
@@ -2326,7 +2329,11 @@ class _ChatScreenState extends State<ChatScreen>
   void _onLiveComment(CommentAddedEvent event) {
     if (!mounted) return;
     final comment = event.comment;
-    if (comment.senderId == _myId) return;
+    if (comment.senderId == _myId) {
+      final tempId = comment.acknowledgedTempId;
+      if (tempId != null) _settleOutgoing(tempId, comment);
+      return;
+    }
     if (_messages.any((m) => m.id == comment.id)) return;
     final nearBottom = _isNearListBottom();
     final anchorId = nearBottom ? null : _viewportAnchorId();
@@ -2778,21 +2785,17 @@ class _ChatScreenState extends State<ChatScreen>
     if (msgs.isEmpty) return;
 
     final serverMsgs = msgs.where((m) => !m.id.startsWith('temp_')).toList();
-    if (serverMsgs.isEmpty) {
-      for (final m in msgs) {
-        _startDeleteAnimation(m.id);
-      }
-      _clearSelection();
-      return;
-    }
-
     final canForEveryone = serverMsgs.every((m) => m.senderId == _myId);
-    final forEveryone = await _showDeleteMessageDialog(canForEveryone);
+    final forEveryone = serverMsgs.isEmpty
+        ? false
+        : await _showDeleteMessageDialog(canForEveryone);
     if (forEveryone == null || !mounted) return;
 
-    final ok = await messagesModule.deleteMessages(
-      widget.chatId,
-      serverMsgs.map((m) => m.id).toList(),
+    final ids = msgs
+        .map((m) => _chatController.resolveOutgoingId(m.id))
+        .toList();
+    final ok = await _chatController.deleteMessages(
+      ids,
       forEveryone: forEveryone,
     );
     if (!mounted) return;
@@ -2801,8 +2804,8 @@ class _ChatScreenState extends State<ChatScreen>
       showCustomNotification(context, 'Не удалось удалить сообщения');
       return;
     }
-    for (final m in msgs) {
-      _startDeleteAnimation(m.id);
+    for (final id in ids) {
+      _startDeleteAnimation(id);
     }
     _clearSelection();
   }
@@ -2925,34 +2928,33 @@ class _ChatScreenState extends State<ChatScreen>
     final wireId = rawWireId is int ? rawWireId : null;
     if (wireId == null) return false;
     try {
-      final realId = await messagesModule.forwardMessage(
+      final response = messagesModule.forwardMessage(
         widget.chatId,
         sourceChatId,
         wireId,
+        tempId: optimistic.id,
       );
-      final sent = MessagesModule.reidentifyMessage(
+      final realId = await chats.waitForOutgoing(
         optimistic,
-        realId.isNotEmpty ? realId : optimistic.id,
-        status: 'sent',
+        response,
+        (message) => message.id,
       );
-      if (mounted) {
-        final index = _messages.indexWhere((m) => m.id == optimistic.id);
-        if (index != -1) {
-          _messages[index] = sent;
-          _bumpMessages();
-        }
-      }
+      if (realId.isEmpty) return true;
+      final sent = optimistic.confirmedAs(realId);
+      _settleOutgoing(optimistic.id, sent);
       await _syncForwardOutgoing(sent, removeId: optimistic.id);
       return true;
     } catch (_) {
-      final index = _messages.indexWhere((m) => m.id == optimistic.id);
-      if (index != -1 && mounted) {
-        _messages.removeAt(index);
-        _bumpMessages();
+      if (_chatController.resolveOutgoingId(optimistic.id) != optimistic.id) {
+        return true;
       }
-      try {
-        await AppDatabase.deleteMessage(_myId, widget.chatId, optimistic.id);
-      } catch (_) {}
+      _settleOutgoing(optimistic.id, optimistic.copyWith(status: 'error'));
+      await AppDatabase.updateOutgoingStatus(
+        optimistic.accountId,
+        optimistic.chatId,
+        optimistic.id,
+        'error',
+      );
       if (mounted) {
         Haptics.error();
         showCustomNotification(context, 'Не удалось переслать');
@@ -3345,19 +3347,13 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _confirmDeleteMessage(String messageId, bool isMe) async {
-    final isLocalOnly = messageId.startsWith('temp_');
-    final canForEveryone = isMe && !isLocalOnly;
-
-    if (isLocalOnly) {
-      _startDeleteAnimation(messageId);
-      return;
-    }
-
-    final forEveryone = await _showDeleteMessageDialog(canForEveryone);
+    final id = _chatController.resolveOutgoingId(messageId);
+    final forEveryone = id.startsWith('temp_')
+        ? false
+        : await _showDeleteMessageDialog(isMe);
     if (forEveryone == null || !mounted) return;
-
-    final ok = await messagesModule.deleteMessages(widget.chatId, [
-      messageId,
+    final ok = await _chatController.deleteMessages([
+      id,
     ], forEveryone: forEveryone);
     if (!mounted) return;
     if (!ok) {
@@ -3365,7 +3361,7 @@ class _ChatScreenState extends State<ChatScreen>
       showCustomNotification(context, 'Не удалось удалить сообщение');
       return;
     }
-    _startDeleteAnimation(messageId);
+    _startDeleteAnimation(id);
   }
 
   void _startDeleteAnimation(String messageId) {
@@ -3459,6 +3455,20 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
+  void _settleOutgoing(String tempId, CachedMessage message) {
+    if (!mounted || !_chatController.settleOutgoing(tempId, message)) return;
+    if (message.id != tempId) {
+      MessageDecryptionCache.instance.adopt(tempId, message.id);
+      if (_lastSentId == tempId) _lastSentId = message.id;
+      if (_selectedIds.value.contains(tempId)) {
+        _selectedIds.value = {..._selectedIds.value}
+          ..remove(tempId)
+          ..add(message.id);
+      }
+    }
+    _bumpMessages();
+  }
+
   void _onMessageEvent(MessageEvent event) {
     if (!mounted) return;
     if (_commentsMode) return;
@@ -3498,15 +3508,7 @@ class _ChatScreenState extends State<ChatScreen>
         _messages[idx] = message;
         _bumpMessages();
       case MessageSentEvent(:final tempId, :final message):
-        final idx = _messages.indexWhere((m) => m.id == tempId);
-        if (idx == -1) return;
-        _lastSentId = message.id;
-        if (_chatController.hasNewerHistory) {
-          _messages.removeAt(idx);
-        } else {
-          _messages[idx] = message;
-        }
-        _bumpMessages();
+        _settleOutgoing(tempId, message);
       case MessageRemovedEvent(:final messageId):
         final idx = _messages.indexWhere((m) => m.id == messageId);
         if (idx == -1) return;
@@ -4430,8 +4432,8 @@ class _ChatScreenState extends State<ChatScreen>
       unawaited(DraftStore.instance.clear(_myId, widget.chatId));
     }
     _bumpMessages();
+    final saved = _commentsMode ? null : _persistOutgoing(composed);
     if (!_commentsMode) {
-      unawaited(_persistOutgoing(composed));
       unawaited(
         chats.applyOutgoing(
           _myId,
@@ -4454,115 +4456,37 @@ class _ChatScreenState extends State<ChatScreen>
 
     if (!online) return;
 
-    try {
-      final actualId = _commentsMode
-          ? await commentsModule.sendComment(
-              _myId,
-              widget.chatId,
-              widget.commentPostId!,
-              wireText,
-              replyToMessageId: replyId,
-              elements: elements,
-            )
-          : await messagesModule.sendMessage(
-              _myId,
-              widget.chatId,
-              wireText,
-              replyToMessageId: replyId,
-              replySourceChatId: replySourceChatId,
-              elements: elements,
-            );
-
-      final index = _messages.indexWhere((m) => m.id == tempId);
-      if (index != -1 && mounted) {
-        final sent = CachedMessage(
-          id: actualId.isNotEmpty ? actualId : tempId,
-          accountId: _myId,
-          chatId: widget.chatId,
-          senderId: _myId,
-          text: wireText,
-          time: now,
-          status: 'sent',
-          payload: composedPayload,
+    if (_commentsMode) {
+      try {
+        final id = await commentsModule.sendComment(
+          _myId,
+          widget.chatId,
+          widget.commentPostId!,
+          wireText,
+          tempId: tempId,
+          replyToMessageId: replyId,
+          elements: elements,
         );
-        if (encrypted) {
-          MessageDecryptionCache.instance.adopt(tempId, sent.id);
+        if (id.isNotEmpty) {
+          _settleOutgoing(tempId, composed.confirmedAs(id));
         }
-        _messages[index] = sent;
-        _bumpMessages();
-        if (!_commentsMode) {
-          unawaited(_persistOutgoing(sent, removeId: tempId));
-          unawaited(
-            chats.applyOutgoing(
-              _myId,
-              widget.chatId,
-              messageId: sent.id,
-              time: now,
-              text: wireText,
-              status: 'sent',
-              elements: elements,
-            ),
-          );
-        }
+      } catch (e) {
+        _settleOutgoing(tempId, composed.copyWith(status: 'error'));
       }
+      return;
+    }
 
-      if (!_commentsMode && chat == null) {
-        unawaited(
-          chats.refreshChats(api, [widget.chatId]).then((list) {
-            if (!mounted || list.isEmpty) return;
-            setState(() => chat = list.first);
-            _bumpMessages();
-            _syncOtherReadTime();
-          }),
-        );
-      }
-    } catch (e) {
-      if (replySourceChatId != null) {
-        logger.w('Cross-chat reply rejected: $e');
-        final index = _messages.indexWhere((m) => m.id == tempId);
-        if (index != -1 && mounted) {
-          _messages.removeAt(index);
+    await saved;
+    await OutboxService.send(messagesModule, composed);
+    if (mounted && chat == null) {
+      unawaited(
+        chats.refreshChats(api, [widget.chatId]).then((list) {
+          if (!mounted || list.isEmpty) return;
+          setState(() => chat = list.first);
           _bumpMessages();
-        }
-        unawaited(AppDatabase.deleteMessage(_myId, widget.chatId, tempId));
-        if (mounted) {
-          Haptics.error();
-          showCustomNotification(context, e.toString());
-        }
-        return;
-      }
-      final failed = isPermanentSendFailure(e);
-      final status = failed ? 'error' : 'pending';
-      if (failed) logger.w('Отправка отклонена сервером: $e');
-      final index = _messages.indexWhere((m) => m.id == tempId);
-      if (index != -1 && mounted) {
-        final queued = CachedMessage(
-          id: tempId,
-          accountId: _myId,
-          chatId: widget.chatId,
-          senderId: _myId,
-          text: text,
-          time: now,
-          status: status,
-          payload: composedPayload,
-        );
-        _messages[index] = queued;
-        _bumpMessages();
-        if (!_commentsMode) {
-          unawaited(_persistOutgoing(queued));
-          unawaited(
-            chats.applyOutgoing(
-              _myId,
-              widget.chatId,
-              messageId: tempId,
-              time: now,
-              text: text,
-              status: status,
-              elements: elements,
-            ),
-          );
-        }
-      }
+          _syncOtherReadTime();
+        }),
+      );
     }
   }
 
@@ -4658,7 +4582,7 @@ class _ChatScreenState extends State<ChatScreen>
     _messages.add(composed);
     _bumpMessages();
     _scrollToBottom();
-    unawaited(_persistOutgoing(composed));
+    final saved = _persistOutgoing(composed);
     unawaited(
       chats.applyOutgoing(
         _myId,
@@ -4670,32 +4594,8 @@ class _ChatScreenState extends State<ChatScreen>
       ),
     );
     if (!online) return tempId;
-    try {
-      final actualId = await messagesModule.sendMessage(
-        _myId,
-        widget.chatId,
-        text,
-      );
-      final realId = actualId.isNotEmpty ? actualId : tempId;
-      final i = _messages.indexWhere((m) => m.id == tempId);
-      if (i != -1) {
-        final sent = _replaceMessage(i, id: realId, status: 'sent');
-        unawaited(_persistOutgoing(sent, removeId: tempId));
-        unawaited(
-          chats.applyOutgoing(
-            _myId,
-            widget.chatId,
-            messageId: realId,
-            time: now,
-            text: text,
-            status: 'sent',
-          ),
-        );
-      }
-      return realId;
-    } catch (_) {
-      return tempId;
-    }
+    await saved;
+    return OutboxService.send(messagesModule, composed);
   }
 
   Future<void> _updateCommandMessage(String id, String text) async {
@@ -4783,9 +4683,10 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _persistOutgoing(CachedMessage msg, {String? removeId}) async {
     try {
       if (removeId != null && removeId != msg.id) {
-        await AppDatabase.deleteMessage(_myId, widget.chatId, removeId);
+        await AppDatabase.settleOutgoing(removeId, msg.toDbRow());
+      } else {
+        await AppDatabase.saveMessages([msg.toDbRow()]);
       }
-      await AppDatabase.saveMessages([msg.toDbRow()]);
     } catch (_) {}
   }
 
@@ -6750,25 +6651,15 @@ class _ChatScreenState extends State<ChatScreen>
   void _updateFileMessageStatus(
     String tempId,
     String status, {
-    FileAttachment? attachment,
     String? realId,
   }) {
     if (!mounted) return;
-    final idx = _messages.indexWhere((m) => m.id == tempId);
-    if (idx == -1) return;
-    final old = _messages[idx];
-    _messages[idx] = CachedMessage(
-      id: realId != null && realId.isNotEmpty ? realId : tempId,
-      accountId: old.accountId,
-      chatId: old.chatId,
-      senderId: old.senderId,
-      text: old.text,
-      time: old.time,
-      status: status,
-      payload: old.payload,
-      attachments: attachment != null ? [attachment] : old.attachments,
+    final old = _messages.where((m) => m.id == tempId).firstOrNull;
+    if (old == null) return;
+    _settleOutgoing(
+      tempId,
+      realId == null ? old.copyWith(status: status) : old.confirmedAs(realId),
     );
-    _bumpMessages();
   }
 
   Future<void> _sendHistoryFile(FileHistoryEntry entry) async {
@@ -6785,6 +6676,7 @@ class _ChatScreenState extends State<ChatScreen>
       final realId = await messagesModule.sendFileMessage(
         widget.chatId,
         entry.fileId,
+        tempId: tempId,
         token: entry.token,
       );
       _updateFileMessageStatus(
@@ -6805,6 +6697,7 @@ class _ChatScreenState extends State<ChatScreen>
       final realId = await messagesModule.sendFileMessage(
         widget.chatId,
         fileId,
+        tempId: tempId,
       );
       final ok = realId != null;
       if (!mounted) return ok;
@@ -7276,15 +7169,14 @@ class _ChatScreenState extends State<ChatScreen>
       }
       final real = event.message;
       if (real == null) return;
-      final idx = _messages.indexWhere((m) => m.id == event.tempId);
-      if (idx != -1) {
-        _messages[idx] = real;
-        _bumpMessages();
-      }
+      _settleOutgoing(event.tempId, real);
     } else if (event is UploadJobFailed) {
       if (event.scheduled) {
         Haptics.error();
         showCustomNotification(context, 'Не удалось запланировать');
+        return;
+      }
+      if (_chatController.resolveOutgoingId(event.tempId) != event.tempId) {
         return;
       }
       _failPhotoMessage(event.tempId);
@@ -7363,7 +7255,11 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     for (final msg in service.pendingFor(widget.chatId)) {
-      if (_messages.any((m) => m.id == msg.id)) continue;
+      if (_messages.any(
+        (m) => m.id == msg.id || m.acknowledgedTempId == msg.id,
+      )) {
+        continue;
+      }
       _messages.add(msg);
       changed = true;
     }
@@ -7413,7 +7309,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _sendAttachMessage(
     List<MessageAttachment> optimistic,
-    Future<Map<String, dynamic>?> Function() send,
+    Future<Map<String, dynamic>?> Function(String tempId) send,
   ) async {
     if (_myId == 0) return;
     final tempId = _nextTempId();
@@ -7435,7 +7331,7 @@ class _ChatScreenState extends State<ChatScreen>
     _scrollToBottom();
 
     try {
-      final serverMsg = await send();
+      final serverMsg = await send(tempId);
       if (!mounted) return;
       final idx = _messages.indexWhere((m) => m.id == tempId);
       if (idx == -1) return;
@@ -7444,16 +7340,15 @@ class _ChatScreenState extends State<ChatScreen>
         showCustomNotification(context, 'Ошибка отправки');
         return;
       }
-      final real = CachedMessage.fromPushPayload(
-        _myId,
-        widget.chatId,
-        serverMsg,
-      );
-      _messages[idx] = real;
-      _bumpMessages();
-      unawaited(_persistOutgoing(real, removeId: tempId));
+      final real = CachedMessage.fromPushPayload(_myId, widget.chatId, {
+        'sender': _myId,
+        'cid': OutgoingId.cid(tempId),
+        ...serverMsg,
+      });
+      _settleOutgoing(tempId, real);
+      unawaited(_persistOutgoing(real));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !_messages.any((m) => m.id == tempId)) return;
       _updateFileMessageStatus(tempId, 'error');
       showCustomNotification(context, 'Ошибка: $e');
     }
@@ -7473,15 +7368,22 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _sendSticker(StickerItem sticker) async {
-    await _sendAttachMessage([
-      StickerAttachment(
-        stickerId: sticker.id.toString(),
-        baseUrl: sticker.url,
-        lottieUrl: sticker.lottieUrl,
-        width: sticker.width,
-        height: sticker.height,
+    await _sendAttachMessage(
+      [
+        StickerAttachment(
+          stickerId: sticker.id.toString(),
+          baseUrl: sticker.url,
+          lottieUrl: sticker.lottieUrl,
+          width: sticker.width,
+          height: sticker.height,
+        ),
+      ],
+      (tempId) => messagesModule.sendStickerMessage(
+        widget.chatId,
+        sticker.id,
+        tempId: tempId,
       ),
-    ], () => messagesModule.sendStickerMessage(widget.chatId, sticker.id));
+    );
   }
 
   void _insertAnimoji(Animoji animoji) {
@@ -7495,9 +7397,15 @@ class _ChatScreenState extends State<ChatScreen>
     if (position == null || !mounted) return;
     final lat = position.latitude;
     final lon = position.longitude;
-    await _sendAttachMessage([
-      LocationAttachment(latitude: lat, longitude: lon, zoom: 15),
-    ], () => messagesModule.sendLocationMessage(widget.chatId, lat, lon));
+    await _sendAttachMessage(
+      [LocationAttachment(latitude: lat, longitude: lon, zoom: 15)],
+      (tempId) => messagesModule.sendLocationMessage(
+        widget.chatId,
+        lat,
+        lon,
+        tempId: tempId,
+      ),
+    );
   }
 
   Future<Position?> _resolveCurrentPosition() async {
@@ -7533,15 +7441,22 @@ class _ChatScreenState extends State<ChatScreen>
     final fullName = (last != null && last.isNotEmpty)
         ? '${contact.firstName} $last'
         : contact.firstName;
-    await _sendAttachMessage([
-      ContactAttachment(
-        contactId: contact.id,
-        firstName: contact.firstName,
-        lastName: last,
-        name: fullName,
-        photoUrl: contact.baseUrl,
+    await _sendAttachMessage(
+      [
+        ContactAttachment(
+          contactId: contact.id,
+          firstName: contact.firstName,
+          lastName: last,
+          name: fullName,
+          photoUrl: contact.baseUrl,
+        ),
+      ],
+      (tempId) => messagesModule.sendContactMessage(
+        widget.chatId,
+        contact.id,
+        tempId: tempId,
       ),
-    ], () => messagesModule.sendContactMessage(widget.chatId, contact.id));
+    );
   }
 
   Future<void> _createPoll() async {
@@ -7549,10 +7464,11 @@ class _ChatScreenState extends State<ChatScreen>
     if (draft == null || !mounted) return;
     await _sendAttachMessage(
       [PollAttachment(pollId: 0, title: draft.title)],
-      () => messagesModule.sendPollMessage(
+      (tempId) => messagesModule.sendPollMessage(
         widget.chatId,
         draft.title,
         draft.answers,
+        tempId: tempId,
         multiple: draft.multiple,
         anonymous: draft.anonymous,
       ),
