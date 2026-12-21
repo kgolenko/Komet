@@ -100,6 +100,7 @@ class ChatInfoScreen extends StatefulWidget {
 
   final void Function(String messageId, int time)? onJumpToMessage;
   final VoidCallback? onChatRemoved;
+  final VoidCallback? onSearch;
 
   const ChatInfoScreen({
     super.key,
@@ -115,6 +116,7 @@ class ChatInfoScreen extends StatefulWidget {
     this.fromSplitView = false,
     this.onJumpToMessage,
     this.onChatRemoved,
+    this.onSearch,
   });
 
   @override
@@ -1439,11 +1441,13 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       onTap: _muteBusy ? null : _toggleMute,
     );
     final chatBtn = (
-      icon: Symbols.chat_bubble,
+      icon: widget.onSearch == null ? Symbols.chat_bubble : Symbols.search,
       slashedIcon: null,
       slashed: false,
-      label: l10n.contactProfileActionChat,
-      onTap: _openChat,
+      label: widget.onSearch == null
+          ? l10n.contactProfileActionChat
+          : l10n.chatPanelSearch,
+      onTap: widget.onSearch ?? _openChat,
     );
     final leaveBtn = (
       icon: Symbols.exit_to_app,
@@ -1477,7 +1481,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
           ),
       ];
     } else if (widget.chatType == 'CHANNEL') {
-      btns = [muteBtn, leaveBtn];
+      btns = [if (widget.onSearch != null) chatBtn, muteBtn, leaveBtn];
     } else {
       btns = [chatBtn, muteBtn, leaveBtn];
     }

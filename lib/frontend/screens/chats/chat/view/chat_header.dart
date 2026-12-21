@@ -14,6 +14,8 @@ import 'package:komet/frontend/widgets/encryption_lock_badge.dart';
 import 'package:komet/frontend/widgets/glossy_pill.dart';
 import 'package:komet/frontend/widgets/online_dot.dart';
 import 'package:komet/frontend/widgets/profile_hero.dart';
+import 'package:komet/frontend/widgets/desktop_chat_details.dart';
+import 'package:komet/l10n/app_localizations.dart';
 import 'package:komet/main.dart' show storiesModule;
 import 'package:komet/models/story.dart';
 import '../../../../../core/config/app_fonts.dart';
@@ -80,6 +82,12 @@ class ChatHeaderRow extends StatelessWidget {
 
   double? get _pillBlur =>
       frosted && !liquid && backdropVisible ? AppFrost.sigma : null;
+
+  Widget _infoButton(BuildContext context) => IconButton(
+    tooltip: AppLocalizations.of(context)!.chatInfoTitle,
+    icon: Icon(Symbols.info, color: cs.onSurface),
+    onPressed: onOpenInfo,
+  );
 
   Widget _glossyRow(BuildContext context) {
     final nameStyle = TextStyle(
@@ -238,6 +246,8 @@ class ChatHeaderRow extends StatelessWidget {
                           )
                         : const SizedBox.shrink(),
                   ),
+                  if (DesktopChatPanel.of(context) != null)
+                    _infoButton(context),
                   if (showCall)
                     IconButton(
                       icon: Icon(
@@ -391,6 +401,7 @@ class ChatHeaderRow extends StatelessWidget {
                 )
               : const SizedBox.shrink(),
         ),
+        if (DesktopChatPanel.of(context) != null) _infoButton(context),
         if (showCall)
           IconButton(
             icon: Icon(Symbols.call, weight: 400, color: cs.onSurface),
@@ -434,7 +445,9 @@ class ChatHeaderRow extends StatelessWidget {
           behavior: hasStory
               ? HitTestBehavior.opaque
               : HitTestBehavior.deferToChild,
-          onTap: hasStory ? () => _openStories(context, preview) : null,
+          onTap: hasStory && DesktopChatPanel.of(context) == null
+              ? () => _openStories(context, preview)
+              : null,
           child: StoryAvatarRing(
             diameter: inner,
             total: preview?.totalCount ?? 0,

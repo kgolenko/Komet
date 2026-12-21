@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/utils/debouncer.dart';
 import '../../core/utils/emoji_keyword_index.dart';
+import '../../l10n/app_localizations.dart';
 import '../../main.dart' show stickersModule;
 import '../../models/animoji.dart';
 import '../../models/sticker.dart';
@@ -186,7 +187,7 @@ class _StickerPanelState extends State<StickerPanel>
     if (recents.isNotEmpty) {
       sections.add(
         _Section(
-          title: 'Недавние',
+          title: AppLocalizations.of(context)!.chatPanelRecent,
           stickerIds: recents,
           icon: Symbols.schedule,
         ),
@@ -299,7 +300,9 @@ class _StickerPanelState extends State<StickerPanel>
     if (_error != null || _sections.isEmpty) {
       return Center(
         child: Text(
-          _error != null ? 'Не удалось загрузить стикеры' : 'Нет стикеров',
+          _error != null
+              ? AppLocalizations.of(context)!.chatPanelStickersError
+              : AppLocalizations.of(context)!.chatPanelStickersEmpty,
           style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
         ),
       );
@@ -383,7 +386,10 @@ class _StickerPanelState extends State<StickerPanel>
           height: _toggleBarHeight,
           child: Center(
             child: SegmentedPillToggle(
-              labels: const ['Эмодзи', 'Стикеры'],
+              labels: [
+                AppLocalizations.of(context)!.chatPanelEmoji,
+                AppLocalizations.of(context)!.chatPanelStickers,
+              ],
               selected: _mode,
               onChanged: _setMode,
             ),
@@ -484,7 +490,7 @@ class _StickerPanelState extends State<StickerPanel>
                   hasScrollBody: false,
                   child: Center(
                     child: Text(
-                      'Ничего не найдено',
+                      AppLocalizations.of(context)!.chatPanelNoResults,
                       style: TextStyle(
                         color: cs.onSurfaceVariant,
                         fontSize: 14,
@@ -537,7 +543,7 @@ class _StickerPanelState extends State<StickerPanel>
                 decoration: InputDecoration(
                   isCollapsed: true,
                   border: InputBorder.none,
-                  hintText: 'Поиск',
+                  hintText: AppLocalizations.of(context)!.chatPanelSearch,
                   hintStyle: TextStyle(
                     color: cs.onSurfaceVariant,
                     fontSize: 15,

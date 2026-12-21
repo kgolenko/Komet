@@ -52,6 +52,7 @@ Future<void> openCachedChat(
   int chatId = testChatId,
   Map<int, List<CachedMessage>> otherChats = const {},
   List<NavigatorObserver> observers = const [],
+  Widget Function(ChatScreen)? wrapChat,
 }) async {
   SharedPreferences.setMockInitialValues({});
   MacOSFlutterLocalNotificationsPlugin.registerWith();
@@ -110,21 +111,22 @@ Future<void> openCachedChat(
     }
   });
 
+  final chat = ChatScreen(
+    chatId: chatId,
+    name: 'Synthetic chat',
+    imageUrl: '',
+    chatType: type,
+    embedded: true,
+    commentPostId: comments ? messages.first.id : null,
+    postMessage: comments ? messages.first : null,
+  );
   await tester.pumpWidget(
     MaterialApp(
       locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       navigatorObservers: observers,
-      home: ChatScreen(
-        chatId: chatId,
-        name: 'Synthetic chat',
-        imageUrl: '',
-        chatType: type,
-        embedded: true,
-        commentPostId: comments ? messages.first.id : null,
-        postMessage: comments ? messages.first : null,
-      ),
+      home: wrapChat?.call(chat) ?? chat,
     ),
   );
 

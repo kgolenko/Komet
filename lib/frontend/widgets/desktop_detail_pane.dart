@@ -38,6 +38,8 @@ class DesktopDetailPaneState extends State<DesktopDetailPane> {
   final _navigator = GlobalKey<NavigatorState>();
   Route<dynamic>? _section;
 
+  Route<dynamic>? get section => _section;
+
   bool get isOpen => widget.active && _section != null;
 
   Future<T?> open<T>(MaterialPageRoute<T> route) async {
@@ -49,6 +51,9 @@ class DesktopDetailPaneState extends State<DesktopDetailPane> {
     try {
       return await result;
     } finally {
+      if (mounted && widget.kind == DesktopDetailKind.chatInfo) {
+        await route.completed;
+      }
       if (mounted && identical(_section, route)) {
         setState(() => _section = null);
       }
@@ -98,7 +103,9 @@ class DesktopDetailPaneState extends State<DesktopDetailPane> {
     );
     return DesktopShortcuts(
       onEscape: dismiss,
-      child: widget.builder(context, pane, isOpen),
+      child: Builder(
+        builder: (context) => widget.builder(context, pane, isOpen),
+      ),
     );
   }
 }

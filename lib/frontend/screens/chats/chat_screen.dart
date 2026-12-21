@@ -108,7 +108,9 @@ import '../../commands/command_registry.dart';
 import '../../commands/slash_command.dart';
 import '../../widgets/rich_message_controller.dart';
 import '../../widgets/desktop_shortcuts.dart';
+import '../../widgets/desktop_chat_details.dart';
 import '../../widgets/desktop_detail_pane.dart';
+import '../../widgets/desktop_insert_panel.dart';
 import '../../../core/utils/text_format.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/connection_status.dart';
@@ -1023,6 +1025,7 @@ class _ChatScreenState extends State<ChatScreen>
     final p = await AppDatabase.loadActiveProfile();
     if (!mounted) return;
     _myId = p?.id ?? 0;
+    _restoreDesktopPanel();
     _mentionPanel.update();
     await _chatController.loadEditTimeout();
     if (!mounted) return;
@@ -1370,16 +1373,31 @@ class _ChatScreenState extends State<ChatScreen>
     });
   }
 
+  void _restoreDesktopPanel() {
+    final panel = DesktopChatPanel.of(context);
+    if (panel == null || panel.current != null || _commentsMode) return;
+    switch (panel.remembered(_myId)) {
+      case ChatPanelKind.info:
+        _openChatInfo();
+      case ChatPanelKind.insert:
+        if (widget.chatType != 'CHANNEL') _toggleStickerPanel();
+      case null:
+        break;
+    }
+  }
+
   void _openChatInfo({ChatInfoTab? initialTab}) {
+    final panel = DesktopChatPanel.of(context);
     final pane = DesktopDetailPane.maybeOf(context, DesktopDetailKind.chatInfo);
-    if (pane != null && pane.isOpen && initialTab == null) {
+    if (panel == null && pane != null && pane.isOpen && initialTab == null) {
       pane.close();
       return;
     }
+    if (panel != null) _stickers.hide();
     final navigator = Navigator.of(context);
     final chatRoute = ModalRoute.of(context);
-    final route = MaterialPageRoute<void>(
-      builder: (_) => ChatInfoScreen(
+    Widget buildInfo(BuildContext context) {
+      return ChatInfoScreen(
         chatId: widget.chatId,
         name: _headerName(),
         imageUrl: _headerAvatarUrl(),
@@ -1388,6 +1406,12 @@ class _ChatScreenState extends State<ChatScreen>
         initialTab: initialTab,
         openedFromChat: true,
         inDesktopPane: pane != null,
+        onSearch: panel == null
+            ? null
+            : () {
+                panel.pane.close();
+                _openSearch();
+              },
         onChatRemoved: pane == null
             ? null
             : () {
@@ -1404,8 +1428,19 @@ class _ChatScreenState extends State<ChatScreen>
                 }
                 if (mounted) _requestGoToMessage(messageId, time);
               },
-      ),
-    );
+      );
+    }
+
+    if (panel != null) {
+      panel.toggle(
+        _myId,
+        ChatPanelKind.info,
+        buildInfo,
+        replace: initialTab != null,
+      );
+      return;
+    }
+    final route = MaterialPageRoute<void>(builder: buildInfo);
     if (pane == null) {
       navigator.push(route);
     } else {
@@ -3256,6 +3291,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
     _showAttachmentPanel.value = false;
     _stickers.hide();
+    _closeDesktopInsertPanel();
     _messageFocusNode.requestFocus();
     return true;
   }
@@ -5091,6 +5127,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _openSearch() {
     if (_search.searchMode.value || _selectionMode) return;
+    _closeDesktopInsertPanel();
     _search.searchMode.value = true;
     _searchAnim.duration = AppVisualStyle.motion(280);
     _searchAnim.forward();
@@ -7317,7 +7354,28 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
+  void _closeDesktopInsertPanel() {
+    final panel = DesktopChatPanel.of(context);
+    if (panel?.current == ChatPanelKind.insert) panel!.pane.close();
+  }
+
   void _toggleStickerPanel() {
+    final panel = DesktopChatPanel.of(context);
+    if (panel != null) {
+      _stickers.hide();
+      panel.toggle(
+        _myId,
+        ChatPanelKind.insert,
+        (_) => DesktopInsertPanel(
+          onEmojiTap: (emoji) {
+            _insertAnimoji(emoji);
+            _messageFocusNode.requestFocus();
+          },
+          onStickerTap: _sendSticker,
+        ),
+      );
+      return;
+    }
     if (_stickers.showPanel.value) {
       _stickers.hide();
       if (_keyboardBeforeStickers) _messageFocusNode.requestFocus();

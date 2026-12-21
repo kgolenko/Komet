@@ -1214,6 +1214,66 @@ abstract class AppLocalizations {
   /// **'created:'**
   String get chatInfoCreated;
 
+  /// No description provided for @chatPanelEmoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Emoji'**
+  String get chatPanelEmoji;
+
+  /// No description provided for @chatPanelStickers.
+  ///
+  /// In en, this message translates to:
+  /// **'Stickers'**
+  String get chatPanelStickers;
+
+  /// No description provided for @chatPanelRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent'**
+  String get chatPanelRecent;
+
+  /// No description provided for @chatPanelAnimated.
+  ///
+  /// In en, this message translates to:
+  /// **'Animated'**
+  String get chatPanelAnimated;
+
+  /// No description provided for @chatPanelEmojiError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load emoji'**
+  String get chatPanelEmojiError;
+
+  /// No description provided for @chatPanelEmojiEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No emoji'**
+  String get chatPanelEmojiEmpty;
+
+  /// No description provided for @chatPanelStickersError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load stickers'**
+  String get chatPanelStickersError;
+
+  /// No description provided for @chatPanelStickersEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No stickers'**
+  String get chatPanelStickersEmpty;
+
+  /// No description provided for @chatPanelNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No results'**
+  String get chatPanelNoResults;
+
+  /// No description provided for @chatPanelSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get chatPanelSearch;
+
   /// No description provided for @chatInfoTitle.
   ///
   /// In en, this message translates to:

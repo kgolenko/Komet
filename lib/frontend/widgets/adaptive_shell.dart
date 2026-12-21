@@ -108,7 +108,6 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
   }
 
   void _onChatSelected(DesktopChatSelection chat) {
-    _chatDetailsKey.currentState?.close();
     if (_settingsTabActive) ChatListScreen.selectTab(0);
     if (chat.imageUrl.isNotEmpty) {
       unawaited(
@@ -230,6 +229,7 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
                         enabled: !_settingsTabActive,
                         child: DesktopChatDetails(
                           paneKey: _chatDetailsKey,
+                          wide: split,
                           active: _selected != null,
                           chat: chat,
                         ),
