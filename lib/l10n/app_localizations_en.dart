@@ -594,6 +594,36 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatInfoCreated => 'created:';
 
   @override
+  String get chatPanelEmoji => 'Emoji';
+
+  @override
+  String get chatPanelStickers => 'Stickers';
+
+  @override
+  String get chatPanelRecent => 'Recent';
+
+  @override
+  String get chatPanelAnimated => 'Animated';
+
+  @override
+  String get chatPanelEmojiError => 'Could not load emoji';
+
+  @override
+  String get chatPanelEmojiEmpty => 'No emoji';
+
+  @override
+  String get chatPanelStickersError => 'Could not load stickers';
+
+  @override
+  String get chatPanelStickersEmpty => 'No stickers';
+
+  @override
+  String get chatPanelNoResults => 'No results';
+
+  @override
+  String get chatPanelSearch => 'Search';
+
+  @override
   String get chatInfoTitle => 'Info';
 
   @override

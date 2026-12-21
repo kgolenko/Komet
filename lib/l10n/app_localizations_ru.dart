@@ -598,6 +598,36 @@ class AppLocalizationsRu extends AppLocalizations {
   String get chatInfoCreated => 'канал создан:';
 
   @override
+  String get chatPanelEmoji => 'Эмодзи';
+
+  @override
+  String get chatPanelStickers => 'Стикеры';
+
+  @override
+  String get chatPanelRecent => 'Недавние';
+
+  @override
+  String get chatPanelAnimated => 'Анимированные';
+
+  @override
+  String get chatPanelEmojiError => 'Не удалось загрузить эмодзи';
+
+  @override
+  String get chatPanelEmojiEmpty => 'Нет эмодзи';
+
+  @override
+  String get chatPanelStickersError => 'Не удалось загрузить стикеры';
+
+  @override
+  String get chatPanelStickersEmpty => 'Нет стикеров';
+
+  @override
+  String get chatPanelNoResults => 'Ничего не найдено';
+
+  @override
+  String get chatPanelSearch => 'Поиск';
+
+  @override
   String get chatInfoTitle => 'Информация';
 
   @override
