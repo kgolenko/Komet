@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,18 +8,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/backend/api.dart';
 import 'package:komet/core/config/app_appearance.dart';
 import 'package:komet/core/config/app_visual_style.dart';
+import 'package:komet/core/protocol/opcode_map.dart';
+import 'package:komet/core/protocol/packet.dart';
 import 'package:komet/core/storage/app_database.dart';
+import 'package:komet/core/storage/draft_store.dart';
 import 'package:komet/frontend/screens/chats/chat_list_screen.dart';
 import 'package:komet/frontend/screens/chats/search_screen.dart';
+import 'package:komet/frontend/widgets/max_link_nav.dart';
 import 'package:komet/frontend/widgets/adaptive_panes.dart';
 import 'package:komet/frontend/widgets/adaptive_shell.dart';
 import 'package:komet/frontend/widgets/chat_menu_overlay.dart';
 import 'package:komet/frontend/widgets/desktop_shortcuts.dart';
 import 'package:komet/l10n/app_localizations.dart';
 import 'package:komet/main.dart' as app show api;
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _SearchApi extends Fake implements Api {
+  @override
+  Future<Packet> sendRequest(
+    int opcode,
+    Map<dynamic, dynamic> payload, {
+    bool silent = false,
+  }) async => Packet(
+    cmd: CmdType.ok,
+    payload: {
+      'result': [
+        if (opcode == Opcode.chatSearch)
+          {
+            'chatId': 41,
+            'message': {'id': 42, 'time': 43, 'text': 'Synthetic hit'},
+          },
+      ],
+    },
+  );
+}
 
 class _NavigationPathProvider extends PathProviderPlatform
     with MockPlatformInterfaceMixin {
@@ -236,6 +262,234 @@ void main() {
       expect(opened?.chatId, 12);
     },
     variant: macOS,
+  );
+
+  testWidgets('embedded message and contact results select a conversation', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _useLocalDatabase(tester, [
+      {
+        'id': 41,
+        'account_id': 1,
+        'type': 'CHAT',
+        'title': 'Synthetic group',
+        'last_event_time': 1,
+        'cached_at': 1,
+      },
+    ]);
+    await tester.runAsync(
+      () => AppDatabase.saveContacts([
+        {
+          'id': 51,
+          'account_id': 1,
+          'first_name': 'Synthetic contact',
+          'phone': 123,
+        },
+      ]),
+    );
+    final query = TextEditingController(text: 'Synthetic');
+    final focus = FocusNode();
+    addTearDown(query.dispose);
+    addTearDown(focus.dispose);
+    final selected = <DesktopChatSelection>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SearchPanel(
+            embedded: true,
+            searchApi: _SearchApi(),
+            controller: query,
+            focusNode: focus,
+            onChatSelected: selected.add,
+            onClose: null,
+            builder: (results) => results,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final message = find.text('Synthetic hit');
+    for (
+      var attempt = 0;
+      attempt < 12 && message.evaluate().isEmpty;
+      attempt++
+    ) {
+      await tester.runAsync(() => AppDatabase.loadChats(1));
+      await tester.pump();
+    }
+    await tester.tap(message);
+    expect(selected.single.chatId, 41);
+    expect(selected.single.initialMessageId, '42');
+    expect(selected.single.initialMessageTime, 43);
+    await tester.tap(find.text('Synthetic contact'));
+    await tester.runAsync(() => AppDatabase.loadChats(1));
+    await tester.pump();
+    expect(selected.last.chatId, 1 ^ 51);
+    expect(selected.last.chatType, 'DIALOG');
+    expect(message, findsOneWidget);
+    expect(
+      tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
+      isFalse,
+    );
+  }, variant: macOS);
+
+  testWidgets(
+    'wide search stays beside the chat and narrow search uses a route',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final compact = defaultTargetPlatform == TargetPlatform.linux;
+      final command = compact
+          ? LogicalKeyboardKey.controlLeft
+          : LogicalKeyboardKey.metaLeft;
+      if (compact) {
+        AppVisualStyle.current.value = VisualStyle.telegram;
+        addTearDown(
+          () => AppVisualStyle.current.value = VisualStyle.materialYou,
+        );
+      }
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(
+        AdaptivePanes.desktopBreakpoint,
+        720,
+      );
+      addTearDown(tester.view.reset);
+      await _useLocalDatabase(tester, [
+        for (var id = 31; id <= 32; id++)
+          {
+            'id': id,
+            'account_id': 1,
+            'type': 'CHAT',
+            'title': 'Synthetic chat $id',
+            'last_event_time': id,
+            'cached_at': 1,
+            'last_msg_id': id,
+            'last_msg_time': id,
+            'participants': '{}',
+          },
+      ]);
+      final selected = <DesktopChatSelection>[];
+      final detailFocus = FocusNode();
+      addTearDown(detailFocus.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => DesktopShortcuts(
+            onCommandK: ChatListScreen.openSearch,
+            onEscape: ChatListScreen.closeSearch,
+            child: child!,
+          ),
+          home: Row(
+            children: [
+              SizedBox(
+                width: compact ? AdaptivePanes.minPrimaryWidth : 380,
+                child: ChatListScreen(onChatSelected: selected.add),
+              ),
+              Expanded(
+                child: Focus(
+                  focusNode: detailFocus,
+                  child: const Text('Synthetic detail'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      final row = find.text('Synthetic chat 31');
+      final other = find.text('Synthetic chat 32');
+      for (var attempt = 0; attempt < 12 && row.evaluate().isEmpty; attempt++) {
+        await tester.runAsync(() => AppDatabase.loadChats(1));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(row).dy,
+        greaterThan(tester.getTopLeft(other).dy),
+      );
+      await DraftStore.instance.set(1, 31, 'Synthetic draft');
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(row).dy, lessThan(tester.getTopLeft(other).dy));
+      await DraftStore.instance.clear(1, 31);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(row).dy,
+        greaterThan(tester.getTopLeft(other).dy),
+      );
+
+      final field = find.byType(TextField);
+      final detail = find.text('Synthetic detail');
+      final detailRect = tester.getRect(detail);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      expect(find.text('Начните вводить запрос'), findsOneWidget);
+      expect(row, findsNothing);
+      expect(navigator.canPop(), isFalse);
+      await tester.enterText(field, 'chat 31');
+      await tester.pump(const Duration(milliseconds: 300));
+      for (var attempt = 0; attempt < 12 && row.evaluate().isEmpty; attempt++) {
+        await tester.runAsync(() => AppDatabase.loadChats(1));
+        await tester.pump();
+      }
+      expect(tester.getRect(row).right, lessThan(380));
+      expect(other, findsNothing);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(selected.single.chatId, 31);
+      expect(navigator.canPop(), isFalse);
+      expect(tester.getRect(detail), detailRect);
+      expect(row, findsOneWidget);
+      expect(other, findsNothing);
+      detailFocus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(other, findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+
+      await tester.sendKeyDownEvent(command);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(command);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      expect(other, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(other, findsOneWidget);
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Symbols.close));
+      await tester.pumpAndSettle();
+      expect(other, findsOneWidget);
+
+      final context = tester.element(detail);
+      await tester.runAsync(
+        () => openChatAtMessage(context, 32, messageId: '33', messageTime: 34),
+      );
+      await tester.pumpAndSettle();
+      expect(selected.last.chatId, 32);
+      expect(selected.last.initialMessageId, '33');
+      expect(navigator.canPop(), isFalse);
+
+      tester.view.physicalSize = const Size(
+        AdaptivePanes.desktopBreakpoint - 1,
+        720,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Symbols.search));
+      await tester.pumpAndSettle();
+      expect(find.byType(SearchScreen), findsOneWidget);
+      expect(navigator.canPop(), isTrue);
+      await tester.runAsync(() => AppDatabase.loadActiveProfile());
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
   );
 
   testWidgets(

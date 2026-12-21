@@ -28,6 +28,7 @@ import '../../../l10n/app_localizations.dart';
 import '../../../models/chat_info.dart';
 import '../../../models/contact_info.dart';
 import '../../../models/story.dart';
+import '../../widgets/adaptive_shell.dart';
 import '../../widgets/animated_slash_icon.dart';
 import '../../widgets/animated_text_swap.dart';
 import '../../widgets/avatar_history_screen.dart';
@@ -40,7 +41,6 @@ import '../../widgets/glossy_pill.dart';
 import '../../widgets/komet_avatar.dart';
 import '../../widgets/profile_header_scroll.dart';
 import '../../widgets/profile_hero.dart';
-import '../../widgets/swipe_route.dart';
 import '../../../backend/modules/chats.dart';
 import '../calls/call_screen.dart';
 import '../contacts/open_contact_profile.dart';
@@ -48,7 +48,7 @@ import '../stories/story_owner_info.dart';
 import '../stories/story_peanut.dart';
 import '../stories/story_ring.dart';
 import '../stories/story_viewer_screen.dart';
-import 'chat_screen.dart';
+import 'chat_navigation.dart';
 import 'group_invite_sheets.dart';
 import 'profile_action_sheets.dart';
 import '../../../core/config/app_fonts.dart';
@@ -96,6 +96,7 @@ class ChatInfoScreen extends StatefulWidget {
   final Object? heroTag;
   final bool openedFromChat;
   final bool inDesktopPane;
+  final bool fromSplitView;
 
   final void Function(String messageId, int time)? onJumpToMessage;
   final VoidCallback? onChatRemoved;
@@ -111,6 +112,7 @@ class ChatInfoScreen extends StatefulWidget {
     this.heroTag,
     this.openedFromChat = false,
     this.inDesktopPane = false,
+    this.fromSplitView = false,
     this.onJumpToMessage,
     this.onChatRemoved,
   });
@@ -1548,15 +1550,29 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       Navigator.of(context).pop();
       return;
     }
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
+    _openProfileChat();
+  }
+
+  void _openProfileChat({String? messageId, int? time}) {
+    _selectChat(
+      DesktopChatSelection(
         chatId: _mediaChatId,
         name: widget.name,
         imageUrl: widget.imageUrl,
         chatType: widget.chatType,
+        initialMessageId: messageId,
+        initialMessageTime: time,
       ),
     );
+  }
+
+  void _selectChat(DesktopChatSelection chat) {
+    final navigator = Navigator.of(
+      context,
+      rootNavigator: widget.inDesktopPane,
+    );
+    if (widget.fromSplitView) navigator.pop();
+    openChatSelection(navigator, chat);
   }
 
   Future<void> _toggleMute() async {
@@ -2148,6 +2164,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       return CommonChatsTab(
         key: const ValueKey('tab-common-chats'),
         userId: peerId,
+        onChatSelected: _selectChat,
         emptyLabel: l10n.chatInfoEmptyGeneralChats,
       );
     }
@@ -2214,18 +2231,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       jumpInParent(messageId, time);
       return;
     }
-    Navigator.of(context, rootNavigator: widget.inDesktopPane).push(
-      SwipeRoute<void>(
-        builder: (_) => ChatScreen(
-          chatId: _mediaChatId,
-          name: widget.name,
-          imageUrl: widget.imageUrl,
-          chatType: widget.chatType,
-          initialMessageId: messageId,
-          initialMessageTime: time,
-        ),
-      ),
-    );
+    _openProfileChat(messageId: messageId, time: time);
   }
 
   Widget _buildPlaceholder(ColorScheme cs, String label, IconData icon) {

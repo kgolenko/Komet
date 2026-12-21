@@ -30,6 +30,7 @@ class DesktopChatSelection {
   final String name;
   final String imageUrl;
   final String chatType;
+  final bool? channelSubscribed;
   final String? initialMessageId;
   final int? initialMessageTime;
 
@@ -38,6 +39,7 @@ class DesktopChatSelection {
     required this.name,
     required this.imageUrl,
     required this.chatType,
+    this.channelSubscribed,
     this.initialMessageId,
     this.initialMessageTime,
   });
@@ -167,6 +169,7 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
             name: selected.name,
             imageUrl: selected.imageUrl,
             chatType: selected.chatType,
+            channelSubscribed: selected.channelSubscribed,
             initialMessageId: selected.initialMessageId,
             initialMessageTime: selected.initialMessageTime,
             embedded: true,

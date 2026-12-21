@@ -10,6 +10,7 @@ import '../../core/utils/webview_support.dart';
 import '../../main.dart';
 import '../screens/chats/chat_list_screen.dart';
 import '../screens/chats/chat_screen.dart';
+import '../screens/chats/chat_navigation.dart';
 import '../screens/contacts/open_contact_profile.dart';
 import '../screens/webapp/web_app_bridge.dart';
 import '../screens/webapp/web_app_screen.dart';
@@ -90,32 +91,18 @@ Future<bool> openChatAtMessage(
       chat.iconUrl ??
       '';
 
-  if (desktopAccountId != null &&
-      initialText == null &&
-      ChatListScreen.selectDesktopChat(
-        DesktopChatSelection(
-          chatId: chatId,
-          name: name,
-          imageUrl: imageUrl,
-          chatType: chat.type,
-          initialMessageId: messageId,
-          initialMessageTime: messageTime,
-        ),
-      )) {
-    return true;
-  }
-
-  await pushSwipeable(
-    context,
-    (_) => ChatScreen(
+  await openChatSelection(
+    Navigator.of(context),
+    DesktopChatSelection(
       chatId: chatId,
       name: name,
       imageUrl: imageUrl,
       chatType: chat.type,
       initialMessageId: messageId,
       initialMessageTime: messageTime,
-      initialText: initialText,
     ),
+    initialText: initialText,
+    allowCompactSelection: desktopAccountId != null,
   );
   return true;
 }

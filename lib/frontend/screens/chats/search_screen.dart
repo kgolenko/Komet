@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -6,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../main.dart';
+import '../../../backend/api.dart';
 import '../../../backend/modules/chats.dart';
 import '../../../backend/modules/contacts.dart';
 import '../../../backend/modules/messages.dart' show ContactCache;
@@ -16,9 +16,8 @@ import '../../widgets/adaptive_shell.dart';
 import '../../widgets/desktop_shortcuts.dart';
 import '../../widgets/komet_avatar.dart';
 import '../../widgets/small_spinner.dart';
-import '../../widgets/swipe_route.dart';
 import '../contacts/open_contact_profile.dart';
-import 'chat_screen.dart';
+import 'chat_navigation.dart';
 
 typedef _SearchSection = ({String title, List<_SearchResult> results});
 
@@ -34,9 +33,144 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _openChat(DesktopChatSelection chat) {
+    if (widget.returnChatSelection) {
+      Navigator.of(context).pop(chat);
+      return;
+    }
+    openChatSelection(Navigator.of(context), chat);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return SearchPanel(
+      searchApi: api,
+      controller: _controller,
+      focusNode: _focusNode,
+      onChatSelected: _openChat,
+      onClose: () => Navigator.of(context).pop(),
+      builder: (results) => Scaffold(
+        backgroundColor: cs.surface,
+        appBar: AppBar(
+          backgroundColor: cs.surface,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          titleSpacing: 0,
+          leading: IconButton(
+            icon: Icon(Symbols.arrow_back, color: cs.onSurface),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          title: TextField(
+            controller: _controller,
+            focusNode: _focusNode,
+            autofocus: true,
+            style: TextStyle(color: cs.onSurface, fontSize: 16),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Поиск',
+              hintStyle: TextStyle(color: cs.outline, fontSize: 16),
+              border: InputBorder.none,
+              isDense: true,
+            ),
+          ),
+          actions: [
+            if (_controller.text.trim().isNotEmpty)
+              IconButton(
+                icon: Icon(Symbols.close, color: cs.onSurfaceVariant),
+                onPressed: () {
+                  _controller.clear();
+                  _focusNode.requestFocus();
+                },
+              ),
+          ],
+        ),
+        body: results,
+      ),
+    );
+  }
+}
+
+class InlineSearchField extends StatelessWidget {
+  const InlineSearchField({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.hint,
+    required this.onClose,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String hint;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: controller,
+            focusNode: focusNode,
+            textInputAction: TextInputAction.search,
+            style: TextStyle(color: cs.onSurface, fontSize: 15),
+            decoration: InputDecoration.collapsed(
+              hintText: onClose == null ? hint : 'Поиск',
+              hintStyle: TextStyle(color: cs.outline, fontSize: 15),
+            ),
+          ),
+        ),
+        if (onClose != null)
+          IconButton(
+            icon: Icon(Symbols.close, color: cs.outline, size: 20),
+            onPressed: onClose,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+          ),
+      ],
+    );
+  }
+}
+
+class SearchPanel extends StatefulWidget {
+  const SearchPanel({
+    super.key,
+    this.embedded = false,
+    required this.searchApi,
+    required this.controller,
+    required this.focusNode,
+    required this.onChatSelected,
+    required this.onClose,
+    required this.builder,
+  });
+
+  final bool embedded;
+  final Api searchApi;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<DesktopChatSelection> onChatSelected;
+  final VoidCallback? onClose;
+  final Widget Function(Widget results) builder;
+
+  @override
+  State<SearchPanel> createState() => _SearchPanelState();
+}
+
+class _SearchPanelState extends State<SearchPanel> {
   final _scrollController = ScrollController(keepScrollOffset: false);
   final _debounce = Debouncer(const Duration(milliseconds: 300));
   int _seq = 0;
+  late final Future<ProfileData?> _profile;
   int? _accountId;
   String _query = '';
 
@@ -48,25 +182,31 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void initState() {
     super.initState();
-    AppDatabase.loadActiveProfile().then((p) {
-      if (mounted) _accountId = p?.id;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusNode.requestFocus();
-    });
+    _profile = AppDatabase.loadActiveProfile();
+    widget.controller.addListener(_onChanged);
+    _onChanged();
+  }
+
+  @override
+  void didUpdateWidget(SearchPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onChanged);
+      widget.controller.addListener(_onChanged);
+      _onChanged();
+    }
   }
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onChanged);
     _debounce.dispose();
-    _controller.dispose();
-    _focusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _onChanged(String value) {
-    final query = value.trim();
+  void _onChanged() {
+    final query = widget.controller.text.trim();
     if (_query == query) return;
     final token = ++_seq;
     _debounce.cancel();
@@ -81,7 +221,9 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _runSearch(String query, int token) async {
-    final accountId = _accountId;
+    final accountId = (await _profile)?.id;
+    if (!mounted || token != _seq) return;
+    _accountId = accountId;
     final phoneQuery = _phoneCandidate(query);
     final results = await Future.wait([
       accountId == null
@@ -90,11 +232,11 @@ class _SearchScreenState extends State<SearchScreen> {
       accountId == null
           ? Future.value(const <Map<String, dynamic>>[])
           : AppDatabase.searchChatsByTitle(accountId, query),
-      chats.searchMessages(api, query),
-      chats.searchPublic(api, query),
+      chats.searchMessages(widget.searchApi, query),
+      chats.searchPublic(widget.searchApi, query),
       phoneQuery == null
           ? Future<PhoneLookupResult?>.value(null)
-          : ContactsModule.findByPhone(api, phoneQuery),
+          : ContactsModule.findByPhone(widget.searchApi, phoneQuery),
     ]);
 
     if (!mounted || token != _seq) return;
@@ -125,7 +267,11 @@ class _SearchScreenState extends State<SearchScreen> {
               name: _phoneResultName(phoneResult),
               imageUrl: phoneResult.avatarUrl,
               subtitle: query,
-              onTap: () => _openPhoneResult(phoneResult),
+              onTap: () => _openContact(
+                phoneResult.id,
+                _phoneResultName(phoneResult),
+                phoneResult.avatarUrl,
+              ),
             ),
           ],
         ),
@@ -138,7 +284,11 @@ class _SearchScreenState extends State<SearchScreen> {
                 name: _contactName(row),
                 imageUrl: row['base_url'] as String?,
                 subtitle: '+${row['phone']}',
-                onTap: () => _openContact(row),
+                onTap: () => _openContact(
+                  row['id'] as int,
+                  _contactName(row),
+                  row['base_url'] as String?,
+                ),
               ),
           ],
         ),
@@ -162,12 +312,12 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   KeyEventResult _handleNavigation(FocusNode node, KeyEvent event) {
-    if (!_focusNode.hasFocus ||
+    if (!widget.focusNode.hasFocus ||
         (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
       return KeyEventResult.ignored;
     }
     final keyboard = HardwareKeyboard.instance;
-    final composing = _controller.value.composing;
+    final composing = widget.controller.value.composing;
     if (keyboard.isAltPressed ||
         keyboard.isControlPressed ||
         keyboard.isMetaPressed ||
@@ -282,22 +432,8 @@ class _SearchScreenState extends State<SearchScreen> {
     String? messageId,
     int? messageTime,
   }) {
-    if (widget.returnChatSelection) {
-      Navigator.of(context).pop(
-        DesktopChatSelection(
-          chatId: chatId,
-          name: name,
-          imageUrl: avatarUrl ?? '',
-          chatType: type,
-          initialMessageId: messageId,
-          initialMessageTime: messageTime,
-        ),
-      );
-      return;
-    }
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
+    widget.onChatSelected(
+      DesktopChatSelection(
         chatId: chatId,
         name: name,
         imageUrl: avatarUrl ?? '',
@@ -308,15 +444,18 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  void _openContact(Map<String, dynamic> row) {
-    unawaited(
-      openContactDialogProfile(
+  Future<void> _openContact(int id, String name, String? avatarUrl) async {
+    if (!widget.embedded) {
+      return openContactDialogProfile(
         context,
-        contactId: row['id'] as int,
-        name: _contactName(row),
-        avatarUrl: row['base_url'] as String?,
-      ),
-    );
+        contactId: id,
+        name: name,
+        avatarUrl: avatarUrl,
+      );
+    }
+    final token = _seq;
+    final chatId = await resolveContactDialogId(_accountId, id);
+    if (mounted && token == _seq) _openChat(chatId, name, avatarUrl, 'DIALOG');
   }
 
   String? _phoneCandidate(String query) {
@@ -326,61 +465,13 @@ class _SearchScreenState extends State<SearchScreen> {
     return query;
   }
 
-  void _openPhoneResult(PhoneLookupResult result) {
-    unawaited(
-      openContactDialogProfile(
-        context,
-        contactId: result.id,
-        name: _phoneResultName(result),
-        avatarUrl: result.avatarUrl,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final content = Scaffold(
-      backgroundColor: cs.surface,
-      appBar: AppBar(
-        backgroundColor: cs.surface,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: Icon(Symbols.arrow_back, color: cs.onSurface),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: TextField(
-          controller: _controller,
-          focusNode: _focusNode,
-          onChanged: _onChanged,
-          style: TextStyle(color: cs.onSurface, fontSize: 16),
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: 'Поиск',
-            hintStyle: TextStyle(color: cs.outline, fontSize: 16),
-            border: InputBorder.none,
-            isDense: true,
-          ),
-        ),
-        actions: [
-          if (_query.isNotEmpty)
-            IconButton(
-              icon: Icon(Symbols.close, color: cs.onSurfaceVariant),
-              onPressed: () {
-                _controller.clear();
-                _onChanged('');
-                _focusNode.requestFocus();
-              },
-            ),
-        ],
-      ),
-      body: _buildBody(cs),
-    );
+    final content = widget.builder(_buildBody(Theme.of(context).colorScheme));
     return DesktopShortcuts(
       onEscape: () {
-        Navigator.of(context).pop();
+        if (widget.onClose == null) return false;
+        widget.onClose!();
         return true;
       },
       child: isDesktopPlatform
@@ -478,8 +569,8 @@ class _SearchScreenState extends State<SearchScreen> {
         name,
         identity.avatar,
         identity.type,
-        messageId: isDesktopPlatform ? hit.messageId : null,
-        messageTime: isDesktopPlatform ? hit.time : null,
+        messageId: widget.embedded || isDesktopPlatform ? hit.messageId : null,
+        messageTime: widget.embedded || isDesktopPlatform ? hit.time : null,
       ),
     );
   }

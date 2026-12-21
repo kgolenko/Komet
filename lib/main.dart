@@ -1120,7 +1120,9 @@ class KometAppState extends State<KometApp>
                   initialPercent: widget.initialZoomPercent,
                   onOpenSettings: ChatListScreen.openDesktopSettings,
                   child: DesktopShortcuts(
-                    onEscape: ChatScreen.dismissDesktopChat,
+                    onEscape: () =>
+                        ChatListScreen.closeSearch() ||
+                        ChatScreen.dismissDesktopChat(),
                     onCommandK: ChatListScreen.openSearch,
                     onChatSearch: ChatScreen.openDesktopSearch,
                     onNextUnreadChat: ChatListScreen.openNextUnreadChat,

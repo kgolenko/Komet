@@ -20,7 +20,7 @@ import '../../../core/utils/logger.dart';
 import '../../../core/utils/media_saver.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../models/attachment.dart';
-import '../../screens/chats/chat_screen.dart';
+import '../adaptive_shell.dart';
 import '../custom_notification.dart';
 import '../komet_avatar.dart';
 import '../photo_viewer.dart';
@@ -343,11 +343,13 @@ Future<void> _downloadAttachment(
 }
 
 class CommonChatsTab extends StatefulWidget {
+  final ValueChanged<DesktopChatSelection> onChatSelected;
   final int userId;
   final String emptyLabel;
 
   const CommonChatsTab({
     super.key,
+    required this.onChatSelected,
     required this.userId,
     required this.emptyLabel,
   });
@@ -405,9 +407,8 @@ class _CommonChatsTabState extends State<CommonChatsTab>
 
   void _openChat(CommonChatEntry chat) {
     final type = chat.type == 'CHANNEL' ? 'CHANNEL' : 'CHAT';
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
+    widget.onChatSelected(
+      DesktopChatSelection(
         chatId: chat.id,
         name: chat.title,
         imageUrl: chat.iconUrl ?? '',

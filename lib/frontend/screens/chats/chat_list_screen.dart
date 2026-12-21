@@ -7,6 +7,8 @@ import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'chat_screen.dart';
+import 'chat_navigation.dart';
+import 'chat/chat_list_order.dart';
 import 'search_screen.dart';
 import 'create_channel_flow.dart';
 import 'create_group_flow.dart';
@@ -21,6 +23,7 @@ import '../../widgets/decrypted_text.dart';
 import '../../widgets/desktop_app_tabs.dart';
 import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/desktop_shortcuts.dart';
+import '../../widgets/desktop_zoom.dart';
 import '../../widgets/encryption_lock_badge.dart';
 import '../../widgets/online_dot.dart';
 import '../../widgets/custom_notification.dart';
@@ -215,6 +218,19 @@ class ChatListScreen extends StatefulWidget {
     return true;
   }
 
+  static bool closeSearch() {
+    final root = _root;
+    if (root == null ||
+        !root.mounted ||
+        !root._searchActive ||
+        root._currentNavIndex != 0 ||
+        ModalRoute.isCurrentOf(root.context) != true) {
+      return false;
+    }
+    root._closeSearch();
+    return true;
+  }
+
   static bool openNextUnreadChat() {
     final archive = _desktopArchive;
     if (archive != null && archive._isActiveDesktopList) {
@@ -230,6 +246,15 @@ class ChatListScreen extends StatefulWidget {
     final root = _root;
     if (root == null || !root.mounted) return;
     unawaited(root._showDesktopSettings());
+  }
+
+  static bool get hasActiveSplitView {
+    final root = _root;
+    return root != null &&
+        root.mounted &&
+        root._wide &&
+        root.widget.onChatSelected != null &&
+        ModalRoute.isCurrentOf(root.context) == true;
   }
 
   static bool selectDesktopChat(DesktopChatSelection selection) {
@@ -260,6 +285,16 @@ class _ChatListScreenState extends State<ChatListScreen>
   Set<int> _contactIds = <int>{};
 
   int _currentNavIndex = 0;
+  final _searchController = TextEditingController();
+  final _searchFocus = FocusNode();
+  bool _wide = false;
+  bool _searchActive = false;
+  bool get _inlineSearch =>
+      _wide &&
+      widget.onChatSelected != null &&
+      !widget.forwardMode &&
+      !_shareMode &&
+      !widget.archiveMode;
   bool _searchRouteOpen = false;
   bool _settingsRouteOpen = false;
   SwipeRoute<void>? _desktopChatRoute;
@@ -334,7 +369,8 @@ class _ChatListScreenState extends State<ChatListScreen>
   List<CachedChat> _chats = [];
   static const int _chatDetailsPageSize = 40;
   static const int _chatDetailsPageCapacity = 8;
-  final _chatDetailsPages = <(int, int), Future<Map<int, CachedChat>>>{};
+  final _chatDetailsPages =
+      <(int, int), ({Set<int> ids, Future<Map<int, CachedChat>> details})>{};
   int _archivedCount = 0;
   int _archivedUnread = 0;
   bool _archiveHadChats = false;
@@ -357,6 +393,8 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   Widget _getChatsBody() {
     final key = Object.hashAll([
+      _inlineSearch,
+      _searchActive,
       AppVisualStyle.isTelegram,
       if (AppVisualStyle.isTelegram) ...[
         widget.activeChatId,
@@ -863,6 +901,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     if (isDesktopPlatform && widget.archiveMode) {
       ChatListScreen._desktopArchive = this;
     }
+    _searchFocus.addListener(_onSearchFocus);
     _initShare();
     _fabController = AnimationController(
       vsync: this,
@@ -953,7 +992,13 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   void _onDraftsChanged() {
-    if (mounted) _requestReload();
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      setState(() {
+        _pageChatsCache.clear();
+        _cachedChatsBody = null;
+      });
+    });
   }
 
   void _onArchivedChanged() {
@@ -1040,6 +1085,17 @@ class _ChatListScreenState extends State<ChatListScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _wide =
+        (DesktopZoom.windowWidthOf(context) ??
+            MediaQuery.sizeOf(context).width) >=
+        AdaptivePanes.desktopBreakpoint;
+    if (!_wide && _searchActive) {
+      _searchActive = false;
+      _searchFocus.unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_searchActive) _searchController.clear();
+      });
+    }
     final route = ModalRoute.of(context);
     if (route is PageRoute) {
       appRouteObserver.subscribe(this, route);
@@ -1373,10 +1429,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                 )
                 .toList();
     }
-    final pinned = base.where((c) => (c.favIndex ?? 0) > 0).toList()
-      ..sort((a, b) => a.favIndex!.compareTo(b.favIndex!));
-    final regular = base.where((c) => (c.favIndex ?? 0) <= 0).toList();
-    final result = [...pinned, ...regular];
+    final result = orderChatList(base, archive: widget.archiveMode);
     _pageChatsCache[pageIndex] = result;
     return result;
   }
@@ -1700,6 +1753,8 @@ class _ChatListScreenState extends State<ChatListScreen>
     if (ChatListScreen._desktopArchive == this) {
       ChatListScreen._desktopArchive = null;
     }
+    _searchFocus.dispose();
+    _searchController.dispose();
     _shareCaption?.dispose();
     appRouteObserver.unsubscribe(this);
     _settleTimer?.cancel();
@@ -1917,6 +1972,12 @@ class _ChatListScreenState extends State<ChatListScreen>
         ],
       );
 
+  String _searchHint(bool compact) {
+    if (!compact) return widget.forwardMode ? 'Пересылка...' : 'Поиск';
+    return connectionStatusLabel(_sessionState) ??
+        AppLocalizations.of(context)!.chatInfoMembersSearchHint;
+  }
+
   Widget _chatSearch(ColorScheme cs, {required bool compact}) =>
       GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1932,21 +1993,24 @@ class _ChatListScreenState extends State<ChatListScreen>
               children: [
                 Icon(Symbols.search, color: cs.outline, size: 20, weight: 400),
                 const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    compact
-                        ? (connectionStatusLabel(_sessionState) ??
-                              AppLocalizations.of(
-                                context,
-                              )!.chatInfoMembersSearchHint)
-                        : widget.forwardMode
-                        ? 'Пересылка...'
-                        : 'Поиск',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: cs.outline, fontSize: 15),
+                if (_inlineSearch)
+                  Expanded(
+                    child: InlineSearchField(
+                      controller: _searchController,
+                      focusNode: _searchFocus,
+                      onClose: _searchActive ? _closeSearch : null,
+                      hint: _searchHint(compact),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: Text(
+                      _searchHint(compact),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: cs.outline, fontSize: 15),
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -2222,13 +2286,17 @@ class _ChatListScreenState extends State<ChatListScreen>
     final page = index ~/ _chatDetailsPageSize;
     final key = (folderIndex, page);
     final cached = _chatDetailsPages.remove(key);
-    if (cached != null) return _chatDetailsPages[key] = cached;
+    if (cached != null && cached.ids.contains(entries[index].id)) {
+      _chatDetailsPages[key] = cached;
+      return cached.details;
+    }
 
     final start = page * _chatDetailsPageSize;
     final ids = entries
         .skip(start)
         .take(_chatDetailsPageSize)
-        .map((chat) => chat.id);
+        .map((chat) => chat.id)
+        .toSet();
     final accountId = entries[index].accountId;
     final revision = _chatListRevision;
     final future = chats.getChatListDetails(accountId, ids.toList()).then((
@@ -2243,7 +2311,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       }
       return details;
     });
-    _chatDetailsPages[key] = future;
+    _chatDetailsPages[key] = (ids: ids, details: future);
     if (_chatDetailsPages.length > _chatDetailsPageCapacity) {
       _chatDetailsPages.remove(_chatDetailsPages.keys.first);
     }
@@ -2467,6 +2535,7 @@ class _ChatListScreenState extends State<ChatListScreen>
         _storiesLockdownUntil = DateTime.fromMillisecondsSinceEpoch(0);
       },
       onPointerSignal: (pointerSignal) {
+        if (_searchActive) return;
         if (pointerSignal is PointerScrollEvent) {
           if (_shouldBlockPositiveScroll() &&
               pointerSignal.scrollDelta.dy > 0) {
@@ -2486,30 +2555,61 @@ class _ChatListScreenState extends State<ChatListScreen>
           }
         }
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildPinnedChatsHeader(context),
-          Expanded(
-            child: PageView.builder(
-              controller: _folderPageController,
-              physics: _folderPageCount <= 1
-                  ? const NeverScrollableScrollPhysics()
-                  : const BouncingScrollPhysics(),
-              onPageChanged: (i) {
-                if (_folders.isEmpty) return;
-                if (i < 0 || i >= _folders.length) return;
-                setState(() {
-                  _selectedFolderId = _folders[i].id;
-                });
-              },
-              itemCount: _folderPageCount,
-              itemBuilder: (context, pageIndex) {
-                return _buildFolderChatPage(pageIndex);
-              },
+      child: _buildChatListContent(),
+    );
+  }
+
+  Widget _buildChatListContent() {
+    final header = _buildPinnedChatsHeader(context);
+    final pages = PageView.builder(
+      controller: _folderPageController,
+      physics: _folderPageCount <= 1
+          ? const NeverScrollableScrollPhysics()
+          : const BouncingScrollPhysics(),
+      onPageChanged: (i) {
+        if (_folders.isEmpty) return;
+        if (i < 0 || i >= _folders.length) return;
+        setState(() {
+          _selectedFolderId = _folders[i].id;
+        });
+      },
+      itemCount: _folderPageCount,
+      itemBuilder: (context, pageIndex) {
+        return _buildFolderChatPage(pageIndex);
+      },
+    );
+    Widget layout(Widget body) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        Expanded(child: body),
+      ],
+    );
+    if (!_inlineSearch) return layout(pages);
+    return SearchPanel(
+      searchApi: api,
+      embedded: true,
+      controller: _searchController,
+      focusNode: _searchFocus,
+      onChatSelected: (selection) => widget.onChatSelected!(selection),
+      onClose: _searchActive ? _closeSearch : null,
+      builder: (results) => layout(
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: _searchActive,
+              child: ExcludeFocus(excluding: _searchActive, child: pages),
             ),
-          ),
-        ],
+            if (_searchActive)
+              Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewPaddingOf(context).bottom + 86,
+                ),
+                child: results,
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -2756,6 +2856,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                     );
                     final showChatsFab =
                         !_isSelectionMode &&
+                        !_searchActive &&
                         (_navDragging || _navPageAnimController.isAnimating
                             ? pageDisplayT < 1.0
                             : _currentNavIndex == 0);
@@ -3921,7 +4022,28 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
-  void _openSearch() => unawaited(_showSearch());
+  void _onSearchFocus() {
+    if (_searchFocus.hasFocus && !_searchActive && _inlineSearch) {
+      setState(() => _searchActive = true);
+    }
+  }
+
+  void _closeSearch() {
+    _searchFocus.unfocus();
+    _searchController.clear();
+    setState(() => _searchActive = false);
+  }
+
+  void _openSearch() {
+    if (_inlineSearch && ModalRoute.isCurrentOf(context) == true) {
+      if (_isFabOpen) _toggleFab();
+      _onNavTabSelected(0);
+      if (_isSelectionMode) _clearSelection();
+      _searchFocus.requestFocus();
+      return;
+    }
+    unawaited(_showSearch());
+  }
 
   Future<void> _showSearch() async {
     if (_searchRouteOpen) return;
@@ -3999,9 +4121,9 @@ class _ChatListScreenState extends State<ChatListScreen>
         break;
       }
     }
-    pushSwipeable(
-      context,
-      (_) => ChatScreen(
+    openChatSelection(
+      Navigator.of(context),
+      DesktopChatSelection(
         chatId: 0,
         name: 'Избранное',
         imageUrl: self?.iconUrl ?? '',
