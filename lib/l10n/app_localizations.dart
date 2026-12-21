@@ -1322,6 +1322,174 @@ abstract class AppLocalizations {
   /// **'Choose an avatar'**
   String get registrationChooseAvatar;
 
+  /// No description provided for @chatDateToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Today'**
+  String get chatDateToday;
+
+  /// No description provided for @chatDateYesterday.
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday'**
+  String get chatDateYesterday;
+
+  /// No description provided for @chatQuickReaction.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick reaction'**
+  String get chatQuickReaction;
+
+  /// No description provided for @chatMoreActions.
+  ///
+  /// In en, this message translates to:
+  /// **'More actions'**
+  String get chatMoreActions;
+
+  /// No description provided for @wallpaperTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Wallpapers'**
+  String get wallpaperTitle;
+
+  /// No description provided for @wallpaperDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Default'**
+  String get wallpaperDefault;
+
+  /// No description provided for @wallpaperPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Your photo'**
+  String get wallpaperPhoto;
+
+  /// No description provided for @wallpaperGallery.
+  ///
+  /// In en, this message translates to:
+  /// **'Gallery'**
+  String get wallpaperGallery;
+
+  /// No description provided for @wallpaperApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get wallpaperApply;
+
+  /// No description provided for @wallpaperIntensity.
+  ///
+  /// In en, this message translates to:
+  /// **'Pattern intensity'**
+  String get wallpaperIntensity;
+
+  /// No description provided for @wallpaperBlur.
+  ///
+  /// In en, this message translates to:
+  /// **'Blur'**
+  String get wallpaperBlur;
+
+  /// No description provided for @wallpaperSample.
+  ///
+  /// In en, this message translates to:
+  /// **'How about new wallpaper for this chat?'**
+  String get wallpaperSample;
+
+  /// No description provided for @wallpaperSampleReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Looks great 🔥'**
+  String get wallpaperSampleReply;
+
+  /// No description provided for @wallpaperOrbit.
+  ///
+  /// In en, this message translates to:
+  /// **'Orbit'**
+  String get wallpaperOrbit;
+
+  /// No description provided for @wallpaperTide.
+  ///
+  /// In en, this message translates to:
+  /// **'Tide'**
+  String get wallpaperTide;
+
+  /// No description provided for @wallpaperFacet.
+  ///
+  /// In en, this message translates to:
+  /// **'Facets'**
+  String get wallpaperFacet;
+
+  /// No description provided for @wallpaperOcean.
+  ///
+  /// In en, this message translates to:
+  /// **'Ocean'**
+  String get wallpaperOcean;
+
+  /// No description provided for @wallpaperSunset.
+  ///
+  /// In en, this message translates to:
+  /// **'Sunset'**
+  String get wallpaperSunset;
+
+  /// No description provided for @wallpaperLavender.
+  ///
+  /// In en, this message translates to:
+  /// **'Lavender'**
+  String get wallpaperLavender;
+
+  /// No description provided for @wallpaperMint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mint'**
+  String get wallpaperMint;
+
+  /// No description provided for @wallpaperGraphite.
+  ///
+  /// In en, this message translates to:
+  /// **'Graphite'**
+  String get wallpaperGraphite;
+
+  /// No description provided for @wallpaperSky.
+  ///
+  /// In en, this message translates to:
+  /// **'Sky'**
+  String get wallpaperSky;
+
+  /// No description provided for @wallpaperPeach.
+  ///
+  /// In en, this message translates to:
+  /// **'Peach'**
+  String get wallpaperPeach;
+
+  /// No description provided for @wallpaperForest.
+  ///
+  /// In en, this message translates to:
+  /// **'Forest'**
+  String get wallpaperForest;
+
+  /// No description provided for @wallpaperGrape.
+  ///
+  /// In en, this message translates to:
+  /// **'Grape'**
+  String get wallpaperGrape;
+
+  /// No description provided for @wallpaperNight.
+  ///
+  /// In en, this message translates to:
+  /// **'Night'**
+  String get wallpaperNight;
+
+  /// No description provided for @wallpaperRose.
+  ///
+  /// In en, this message translates to:
+  /// **'Rose'**
+  String get wallpaperRose;
+
+  /// No description provided for @wallpaperAmber.
+  ///
+  /// In en, this message translates to:
+  /// **'Amber'**
+  String get wallpaperAmber;
+
   /// No description provided for @msgActionsMoreReactions.
   ///
   /// In en, this message translates to:

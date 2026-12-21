@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/config/app_visual_style.dart';
 import '../../../core/config/app_wallpaper_tint.dart';
 import '../../../core/storage/app_database.dart';
 import '../../../core/storage/chat_wallpaper_store.dart';
@@ -64,9 +65,15 @@ class _ChatBackgroundScreenState extends State<ChatBackgroundScreen> {
         _refresh();
         break;
       case WallpaperPickType.theme:
-        final theme = pick.theme;
+        final theme = pick.wallpaper;
         if (theme == null) break;
-        await store.setTheme(_accountId, kGlobalWallpaperChatId, theme.id);
+        await store.setTheme(
+          _accountId,
+          kGlobalWallpaperChatId,
+          theme.themeId!,
+          intensity: theme.intensity,
+          patternBlur: theme.patternBlur,
+        );
         _refresh();
         break;
       case WallpaperPickType.gallery:
@@ -146,6 +153,8 @@ class _ChatBackgroundScreenState extends State<ChatBackgroundScreen> {
           children: [
             if (_wallpaper != null)
               ChatWallpaperView(wallpaper: _wallpaper!)
+            else if (AppVisualStyle.isTelegram)
+              const DefaultChatWallpaper()
             else
               ColoredBox(color: cs.surfaceContainerHighest),
             _SampleBubbles(cs: cs),

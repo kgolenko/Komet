@@ -258,8 +258,17 @@ class ComposerInputBar extends StatelessWidget {
           if (editing != null)
             _editPreview(context, editing)
           else ...[
-            _messagePreview(cs, forwards),
-            ?attachmentPreview,
+            AnimatedSize(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.bottomCenter,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [_messagePreview(cs, forwards), ?attachmentPreview],
+              ),
+            ),
           ],
           Padding(
             key: const ValueKey('composer-controls'),

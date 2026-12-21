@@ -1,5 +1,7 @@
 library;
 
+import 'package:intl/intl.dart';
+
 import '../../l10n/app_localizations.dart';
 import '../../l10n/app_localizations_ru.dart';
 
@@ -87,6 +89,21 @@ String formatFileStamp(DateTime t) =>
 String formatClock(DateTime dt, {bool withSeconds = false}) => withSeconds
     ? '${pad2(dt.hour)}:${pad2(dt.minute)}:${pad2(dt.second)}'
     : '${pad2(dt.hour)}:${pad2(dt.minute)}';
+
+String formatChatDate(DateTime date, AppLocalizations l10n, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  final day = DateTime(date.year, date.month, date.day);
+  if (day == DateTime(current.year, current.month, current.day)) {
+    return l10n.chatDateToday;
+  }
+  if (day == DateTime(current.year, current.month, current.day - 1)) {
+    return l10n.chatDateYesterday;
+  }
+  final format = date.year == current.year
+      ? DateFormat.MMMMd(l10n.localeName)
+      : DateFormat.yMMMMd(l10n.localeName);
+  return format.format(day);
+}
 
 String formatDateWords(DateTime dt) =>
     '${dt.day} ${kRuMonthsShort[dt.month - 1]} ${dt.year}';

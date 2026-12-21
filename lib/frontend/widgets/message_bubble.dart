@@ -46,6 +46,7 @@ import 'attachment/bubbles/video_bubble.dart';
 import 'attachment/bubbles/file_bubble.dart';
 import 'attachment/bubbles/forwarded_bubble.dart';
 import 'lottie_image.dart';
+import 'message_hover_actions.dart';
 
 final Expando<MessageType> _contentTypeCache = Expando<MessageType>();
 
@@ -1313,6 +1314,7 @@ class MessageBubble extends StatelessWidget {
       ],
     );
 
+    final content = MessageActionScope.wrap(context, isMe, messageColumn);
     return Padding(
       padding: EdgeInsets.only(
         left: telegram ? 12 : 8,
@@ -1332,7 +1334,10 @@ class MessageBubble extends StatelessWidget {
               _buildLeadingAvatar(cs)
             else if (showAvatarSlot && chatType == "CHAT")
               const SizedBox(width: 30),
-            if (telegram) Flexible(child: messageColumn) else messageColumn,
+            if (telegram || content != messageColumn)
+              Flexible(child: content)
+            else
+              content,
           ],
         ),
       ),

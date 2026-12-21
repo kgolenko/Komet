@@ -648,6 +648,90 @@ class AppLocalizationsEn extends AppLocalizations {
   String get registrationChooseAvatar => 'Choose an avatar';
 
   @override
+  String get chatDateToday => 'Today';
+
+  @override
+  String get chatDateYesterday => 'Yesterday';
+
+  @override
+  String get chatQuickReaction => 'Quick reaction';
+
+  @override
+  String get chatMoreActions => 'More actions';
+
+  @override
+  String get wallpaperTitle => 'Wallpapers';
+
+  @override
+  String get wallpaperDefault => 'Default';
+
+  @override
+  String get wallpaperPhoto => 'Your photo';
+
+  @override
+  String get wallpaperGallery => 'Gallery';
+
+  @override
+  String get wallpaperApply => 'Apply';
+
+  @override
+  String get wallpaperIntensity => 'Pattern intensity';
+
+  @override
+  String get wallpaperBlur => 'Blur';
+
+  @override
+  String get wallpaperSample => 'How about new wallpaper for this chat?';
+
+  @override
+  String get wallpaperSampleReply => 'Looks great 🔥';
+
+  @override
+  String get wallpaperOrbit => 'Orbit';
+
+  @override
+  String get wallpaperTide => 'Tide';
+
+  @override
+  String get wallpaperFacet => 'Facets';
+
+  @override
+  String get wallpaperOcean => 'Ocean';
+
+  @override
+  String get wallpaperSunset => 'Sunset';
+
+  @override
+  String get wallpaperLavender => 'Lavender';
+
+  @override
+  String get wallpaperMint => 'Mint';
+
+  @override
+  String get wallpaperGraphite => 'Graphite';
+
+  @override
+  String get wallpaperSky => 'Sky';
+
+  @override
+  String get wallpaperPeach => 'Peach';
+
+  @override
+  String get wallpaperForest => 'Forest';
+
+  @override
+  String get wallpaperGrape => 'Grape';
+
+  @override
+  String get wallpaperNight => 'Night';
+
+  @override
+  String get wallpaperRose => 'Rose';
+
+  @override
+  String get wallpaperAmber => 'Amber';
+
+  @override
   String get msgActionsMoreReactions => 'More reactions';
 
   @override
