@@ -320,20 +320,23 @@ class FileBubble extends StatelessWidget {
     if (fileId == null) return;
     Haptics.tap();
 
-    final wasCached = (await MediaCache.existing(cacheName)) != null;
-    if (!wasCached) MediaDownloadProgress.set(cacheName, 0);
-    File? local;
-    try {
-      final url = await _fileUrl();
-      if (url != null && url.isNotEmpty) {
-        local = await MediaCache.getOrDownload(
-          cacheName,
-          url,
-          onProgress: (p) => MediaDownloadProgress.set(cacheName, p),
-        );
+    File? local = await MediaCache.existing(cacheName);
+    if (local == null) {
+      MediaDownloadProgress.set(cacheName, 0);
+      try {
+        final url = await _fileUrl();
+        if (url != null && url.isNotEmpty) {
+          local = await MediaCache.getOrDownload(
+            cacheName,
+            url,
+            onProgress: (p) => MediaDownloadProgress.set(cacheName, p),
+          );
+        }
+      } catch (_) {
+        local = null;
+      } finally {
+        MediaDownloadProgress.set(cacheName, null);
       }
-    } finally {
-      if (!wasCached) MediaDownloadProgress.set(cacheName, null);
     }
 
     if (!context.mounted) return;
@@ -367,16 +370,21 @@ class FileBubble extends StatelessWidget {
     final shown = await _decryptIfNeeded(context, local, cacheName);
     if (!context.mounted || shown == null) return;
 
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PhotoViewerScreen(
-          photos: [PhotoAttachment(localPath: shown.path)],
-          chatId: ctx.message.chatId,
-          message: ctx.message,
-          isFile: true,
+    final release = MediaCache.retain(shown);
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PhotoViewerScreen(
+            photos: [PhotoAttachment(localPath: shown.path)],
+            chatId: ctx.message.chatId,
+            message: ctx.message,
+            isFile: true,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      release();
+    }
   }
 
   Future<File?> _decryptIfNeeded(

@@ -41,11 +41,13 @@ class VoiceAudioController {
   ValueListenable<double?> get downloadProgress =>
       MediaDownloadProgress.notifier(cacheName);
 
-  ValueListenable<bool> get downloaded => MediaCache.presence(cacheName);
+  ValueListenable<bool> get downloaded =>
+      MediaCache.presence(cacheName, category: MediaCategory.voice);
 
   bool get scrubbing => _scrubbing;
 
   File? _file;
+  VoidCallback? _release;
   OpusOggIndex? _index;
   OggOpusPlayer? _player;
   File? _slice;
@@ -85,6 +87,7 @@ class VoiceAudioController {
 
     final player = _player;
     if (player != null) {
+      _release ??= MediaCache.retain(_file!);
       player.play();
       _applySpeed();
       playing.value = true;
@@ -163,11 +166,20 @@ class VoiceAudioController {
     }
 
     _disposePlayer();
-    if (resume) await _startAt(position.value);
+    if (resume) await play();
   }
 
   Future<bool> _ensureLoaded() async {
-    if (_file != null) return true;
+    if (_file != null) {
+      if (await MediaCache.existing(cacheName, category: MediaCategory.voice) !=
+          null) {
+        return true;
+      }
+      if (_disposed) return false;
+      _disposePlayer();
+      _file = null;
+      _index = null;
+    }
     final running = _loading;
     if (running != null) {
       await running;
@@ -186,7 +198,10 @@ class VoiceAudioController {
   Future<void> _load() async {
     failure.value = VoiceAudioFailure.none;
     try {
-      var file = await MediaCache.existing(cacheName);
+      var file = await MediaCache.existing(
+        cacheName,
+        category: MediaCategory.voice,
+      );
       if (file == null) {
         MediaDownloadProgress.set(cacheName, 0);
         try {
@@ -195,6 +210,7 @@ class VoiceAudioController {
             file = await MediaCache.getOrDownload(
               cacheName,
               url,
+              category: MediaCategory.voice,
               onProgress: (value) =>
                   MediaDownloadProgress.set(cacheName, value),
             );
@@ -265,6 +281,7 @@ class VoiceAudioController {
       final player = OggOpusPlayer(path);
       _player = player;
       player.state.addListener(_onPlayerState);
+      _release ??= MediaCache.retain(_file!);
       player.play();
       _applySpeed();
       playing.value = true;
@@ -273,6 +290,7 @@ class VoiceAudioController {
       logger.w('VoiceAudioController._startAt($cacheName): $e');
       failure.value = VoiceAudioFailure.playback;
       playing.value = false;
+      _stopTicker();
     }
   }
 
@@ -316,6 +334,8 @@ class VoiceAudioController {
   }
 
   void _stopTicker() {
+    _release?.call();
+    _release = null;
     _ticker?.cancel();
     _ticker = null;
   }

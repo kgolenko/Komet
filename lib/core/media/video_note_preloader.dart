@@ -73,7 +73,10 @@ class VideoNotePreloader {
     }
     File? file;
     try {
-      file = await MediaCache.existing(job.cacheName);
+      file = await MediaCache.existing(
+        job.cacheName,
+        category: MediaCategory.videoNotes,
+      );
       final url = file == null && !(job.cancelled?.call() ?? false)
           ? await job.resolveUrl()
           : null;
@@ -81,6 +84,7 @@ class VideoNotePreloader {
         file = await MediaCache.getOrDownload(
           job.cacheName,
           url,
+          category: MediaCategory.videoNotes,
           onProgress: job.onProgress,
         );
       }

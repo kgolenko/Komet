@@ -2,13 +2,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../utils/logger.dart';
+import '../../utils/media_cache.dart';
 
 class DiskClip {
   DiskClip({
     required RandomAccessFile file,
+    required this.release,
     required this.px,
     required this.frameCount,
     required this.frameRate,
@@ -16,6 +17,7 @@ class DiskClip {
   }) : _file = file;
 
   final RandomAccessFile _file;
+  final void Function() release;
   final int px;
   final int frameCount;
   final double frameRate;
@@ -29,16 +31,15 @@ class DiskClip {
     return frame;
   }
 
-  Future<void> close() => _file.close();
+  Future<void> close() => _file.close().whenComplete(release);
 }
 
 class DiskClipWriter {
-  DiskClipWriter(this._file, this._temp, this._destination, this._evict);
+  DiskClipWriter(this._file, this._temp, this._destination);
 
   final RandomAccessFile _file;
   final File _temp;
   final File _destination;
-  final Future<void> Function() _evict;
 
   Future<void> writeFrame(Uint8List frame) => _file.writeFrom(frame);
 
@@ -46,8 +47,7 @@ class DiskClipWriter {
     try {
       await _file.close();
       if (complete) {
-        await _temp.rename(_destination.path);
-        await _evict();
+        await MediaCache.publish(_temp, _destination);
       }
     } finally {
       if (await _temp.exists()) await _temp.delete();
@@ -62,31 +62,23 @@ class RlottieDiskCache {
   static const _magic = 0x4b524c46;
   static const _version = 3;
   static const _headerBytes = 28;
-  static const _maxBytes = 256 * 1024 * 1024;
-
-  Future<Directory>? _dirFuture;
   int _temporaryId = 0;
 
-  Future<Directory> _directory() {
-    return _dirFuture ??= () async {
-      final base = await getApplicationSupportDirectory();
-      final dir = Directory('${base.path}/rlottie_frames');
-      await dir.create(recursive: true);
-      return dir;
-    }();
-  }
-
-  Future<File> _file(String url, int px) async {
-    final dir = await _directory();
+  Future<File> _file(String url, int px) {
     final digest = sha1.convert(url.codeUnits).toString().substring(0, 20);
-    return File('${dir.path}/${digest}_$px.krlf');
+    return MediaCache.fileFor(
+      '${digest}_$px.krlf',
+      category: MediaCategory.stickersAnimations,
+    );
   }
 
   Future<DiskClip?> open(String url, int px) async {
     RandomAccessFile? handle;
+    void Function()? release;
     try {
       final file = await _file(url, px);
       if (!await file.exists()) return null;
+      release = MediaCache.retain(file);
       handle = await file.open();
       final bytes = await handle.read(_headerBytes);
       if (bytes.length != _headerBytes) return null;
@@ -109,17 +101,20 @@ class RlottieDiskCache {
       await file.setLastModified(DateTime.now());
       final clip = DiskClip(
         file: handle,
+        release: release,
         px: px,
         frameCount: frameCount,
         frameRate: frameRate,
         durationMs: durationMs,
       );
       handle = null;
+      release = null;
       return clip;
     } catch (e) {
       logger.w('RlottieDiskCache.open failed: $e');
       return null;
     } finally {
+      release?.call();
       await handle?.close();
     }
   }
@@ -145,7 +140,7 @@ class RlottieDiskCache {
         ..setFloat64(16, frameRate)
         ..setUint32(24, durationMs);
       await handle.writeFrom(header.buffer.asUint8List());
-      return DiskClipWriter(handle, temp, file, _evict);
+      return DiskClipWriter(handle, temp, file);
     } catch (e) {
       await handle?.close();
       if (temp != null && await temp.exists()) await temp.delete();
@@ -154,34 +149,7 @@ class RlottieDiskCache {
     }
   }
 
-  Future<void> _evict() async {
-    try {
-      final dir = await _directory();
-      var total = 0;
-      final stats = <(File, FileStat)>[];
-      await for (final entity in dir.list()) {
-        if (entity is! File || !entity.path.endsWith('.krlf')) continue;
-        final stat = await entity.stat();
-        total += stat.size;
-        stats.add((entity, stat));
-      }
-      stats.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
-      for (final (file, stat) in stats) {
-        if (total <= _maxBytes) break;
-        if (await file.exists()) await file.delete();
-        total -= stat.size;
-      }
-    } catch (e) {
-      logger.w('RlottieDiskCache.evict failed: $e');
-    }
-  }
-
   Future<void> clear() async {
-    try {
-      final dir = await _directory();
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } finally {
-      _dirFuture = null;
-    }
+    await MediaCache.clear(categories: {MediaCategory.stickersAnimations});
   }
 }

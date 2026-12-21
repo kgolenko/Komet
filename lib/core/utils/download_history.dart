@@ -229,7 +229,10 @@ class DownloadHistory {
   }) async {
     if (touch) return MediaCache.existing(record.cacheName);
     final file = await MediaCache.fileFor(record.cacheName);
-    return await file.exists() && await file.length() > 0 ? file : null;
+    final stat = await file.stat();
+    return stat.type == FileSystemEntityType.file && stat.size > 0
+        ? file
+        : null;
   }
 
   static Future<void> _load() async {
@@ -271,9 +274,10 @@ class DownloadHistory {
   ) async {
     final available = <DownloadRecord>[];
     for (final record in source) {
-      final file = await fileFor(record, touch: false);
-      if (file == null) continue;
-      final size = await file.length();
+      final file = await MediaCache.fileFor(record.cacheName);
+      final stat = await file.stat();
+      if (stat.type != FileSystemEntityType.file || stat.size <= 0) continue;
+      final size = stat.size;
       available.add(size == record.size ? record : record.withSize(size));
     }
     return available;
@@ -284,7 +288,9 @@ class DownloadHistory {
     final migrated = <DownloadRecord>[];
     for (final file in files) {
       final cacheName = p.basename(file.path);
-      if (cacheName.startsWith('avatar_') ||
+      if (cacheName.startsWith('legacy_') ||
+          cacheName.endsWith('.krlf') ||
+          cacheName.startsWith('avatar_') ||
           cacheName.startsWith('decrypted_') ||
           cacheName.startsWith('download_thumb_')) {
         continue;

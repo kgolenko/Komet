@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -6,245 +7,304 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config/app_media_cache.dart';
 import '../storage/app_instance.dart';
+import 'media_cache_storage.dart';
 
-/// Постоянный дисковый кэш скачанных медиа (файлы, видео).
-///
-/// Хранит файлы в `<appSupport>/media_cache/` под детерминированным именем
-/// (обычно по id вложения), чтобы повторные открытия не качали заново.
+export 'media_cache_storage.dart' show MediaCategory;
+
 class MediaCache {
-  /// Максимальный размер кэша (настраивается в дев-меню); при превышении
-  /// вытесняются старые файлы (LRU).
   static int get maxBytes => AppMediaCacheLimit.current.value;
-
-  static Directory? _dir;
-  static int? _cachedSize;
+  static const _frameLimit = 256 * 1024 * 1024;
+  static Future<MediaCacheStorage>? _storage;
+  static Future<void> _mutations = Future.value();
+  static Timer? _timer;
+  static Map<MediaCategory, int>? _sizes;
   static final Map<String, Future<File?>> _inFlight = {};
+  static final Map<String, int> _readers = {};
   static final Set<String> _present = {};
   static final Map<String, ValueNotifier<bool>> _presence = {};
+  static final _removed = StreamController<String>.broadcast();
+  static Stream<String> get removed => _removed.stream;
 
-  static Future<Directory> _cacheDir() async {
-    final cached = _dir;
-    if (cached != null) return cached;
-    final base = await getApplicationSupportDirectory();
-    final dir = Directory(
-      p.join(base.path, 'media_cache${AppInstance.suffix}'),
-    );
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    _dir = dir;
-    return dir;
+  @visibleForTesting
+  static void resetForTesting() {
+    _storage = null;
+    _sizes = null;
+    _timer?.cancel();
+    _timer = null;
+    _present.clear();
+    _presence.clear();
   }
 
-  /// Путь к кэш-файлу с именем [name] (файл может ещё не существовать).
-  static Future<File> fileFor(String name) async {
-    final dir = await _cacheDir();
-    return File(p.join(dir.path, _sanitize(name)));
+  static Future<MediaCacheStorage> _open() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      return await MediaCacheStorage.prepare(support.path, AppInstance.suffix);
+    } catch (_) {
+      _storage = null;
+      rethrow;
+    }
+  }
+
+  static Future<MediaCacheStorage> get _store => _storage ??= _open();
+
+  static Future<T> _enqueue<T>(Future<T> Function() task) {
+    final result = _mutations.then((_) => task());
+    _mutations = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  static void startMaintenance() {
+    if (_timer != null) return;
+    maintain().ignore();
+    _timer = Timer.periodic(
+      const Duration(days: 1),
+      (_) => maintain().ignore(),
+    );
+  }
+
+  static String _key(String name, MediaCategory? category) {
+    final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    final safe = cleaned.isEmpty || cleaned == '.' || cleaned == '..'
+        ? 'file'
+        : cleaned;
+    return p.join((category ?? MediaCategory.forName(safe)).folder, safe);
+  }
+
+  static Future<File> fileFor(String name, {MediaCategory? category}) async {
+    final storage = await _store;
+    return File(p.join(storage.root, _key(name, category)));
   }
 
   static Future<List<File>> files() async {
-    final dir = await _cacheDir();
-    final files = <File>[];
-    await for (final entity in dir.list()) {
-      if (entity is File && !entity.path.endsWith('.part')) files.add(entity);
-    }
-    return files;
+    final scan = await (await _store).scan();
+    return [for (final entry in scan.entries) File(entry.path)];
   }
 
-  /// Существует ли непустой кэш-файл [name].
-  ///
-  /// При попадании обновляет mtime файла — это делает вытеснение LRU
-  /// (часто используемые файлы переживают очистку).
-  static Future<File?> existing(String name) async {
-    final file = await fileFor(name);
-    if (await file.exists() && await file.length() > 0) {
-      try {
-        await file.setLastModified(DateTime.now());
-      } catch (_) {}
-      _markPresent(name, true);
-      return file;
+  static VoidCallback retain(File file) {
+    final path = file.path;
+    _readers.update(path, (count) => count + 1, ifAbsent: () => 1);
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      final remaining = _readers[path]! - 1;
+      if (remaining == 0) {
+        _readers.remove(path);
+      } else {
+        _readers[path] = remaining;
+      }
+    };
+  }
+
+  static Future<File?> existing(String name, {MediaCategory? category}) =>
+      _lookup(name, category, touch: true);
+
+  static Future<File?> _lookup(
+    String name,
+    MediaCategory? category, {
+    required bool touch,
+  }) async {
+    final file = await fileFor(name, category: category);
+    final release = retain(file);
+    try {
+      final stat = await file.stat();
+      if (stat.type == FileSystemEntityType.file && stat.size > 0) {
+        if (touch) await file.setLastModified(DateTime.now());
+        _mark(file, true);
+        return file;
+      }
+    } on FileSystemException {
+      if (await file.exists()) {
+        _mark(file, true);
+        return file;
+      }
+    } finally {
+      release();
     }
-    _markPresent(name, false);
+    _mark(file, false);
     return null;
   }
 
-  /// Возвращает кэш-файл [name], скачивая [url] при отсутствии.
-  ///
-  /// Загрузка идёт во временный `.part` и переименовывается атомарно —
-  /// прерванная закачка не считается валидным кэшем.
   static Future<File?> getOrDownload(
     String name,
     String url, {
+    MediaCategory? category,
     void Function(double progress)? onProgress,
   }) async {
-    final existingFile = await existing(name);
-    if (existingFile != null) return existingFile;
-
-    final running = _inFlight[name];
+    final cached = await existing(name, category: category);
+    if (cached != null) return cached;
+    final file = await fileFor(name, category: category);
+    final running = _inFlight[file.path];
     if (running != null) return running;
-
-    final future = _download(name, url, onProgress);
-    _inFlight[name] = future;
+    final future = _download(file, url, onProgress);
+    _inFlight[file.path] = future;
     try {
       return await future;
     } finally {
-      _inFlight.remove(name);
+      _inFlight.remove(file.path);
     }
   }
 
   static Future<File?> _download(
-    String name,
+    File file,
     String url,
     void Function(double progress)? onProgress,
   ) async {
-    final file = await fileFor(name);
     final part = File('${file.path}.part');
     final client = HttpClient();
     try {
       final request = await client.getUrl(Uri.parse(url));
       final response = await request.close();
       if (response.statusCode != 200) return null;
-
       final total = response.contentLength;
       var received = 0;
-      final sink = part.openWrite();
-      await for (final chunk in response) {
-        received += chunk.length;
-        sink.add(chunk);
-        if (onProgress != null && total > 0) {
-          onProgress(received / total);
-        }
-      }
-      await sink.close();
-      await part.rename(file.path);
-      _markPresent(name, true);
-      final known = _cachedSize;
-      if (known != null) {
-        try {
-          _cachedSize = known + await file.length();
-        } catch (_) {}
-      }
-      await _enforceLimit();
+      await response
+          .map((chunk) {
+            received += chunk.length;
+            if (total > 0) onProgress?.call(received / total);
+            return chunk;
+          })
+          .pipe(part.openWrite());
+      if (received == 0) return null;
+      await publish(part, file);
       return file;
     } catch (_) {
-      if (await part.exists()) {
-        try {
-          await part.delete();
-        } catch (_) {}
-      }
       return null;
     } finally {
       client.close();
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
     }
   }
 
-  /// Суммарный размер кэша в байтах.
-  ///
-  /// Результат держится в памяти и поддерживается инкрементально при
-  /// загрузке/очистке/вытеснении — повторные вызовы не пересканируют каталог.
-  static Future<int> currentSize() async {
-    final cached = _cachedSize;
-    if (cached != null) return cached;
-    final total = await _scanSize();
-    _cachedSize = total;
-    return total;
-  }
-
-  static Future<int> _scanSize() async {
-    final dir = await _cacheDir();
-    var total = 0;
-    await for (final entity in dir.list()) {
-      if (entity is File) {
-        try {
-          total += await entity.length();
-        } catch (_) {}
-      }
+  static Future<void> publish(File part, File file) => _enqueue(() async {
+    final storage = await _store;
+    final category = MediaCategory.values.singleWhere(
+      (c) => storage.folder(c) == file.parent.path,
+    );
+    final previous = await file.stat();
+    final size = await part.length();
+    await part.rename(file.path);
+    _mark(file, true);
+    final sizes = _sizes;
+    if (sizes != null) {
+      sizes[category] =
+          sizes[category]! +
+          size -
+          (previous.type == FileSystemEntityType.file ? previous.size : 0);
+      if (!_overLimit(sizes)) return;
     }
-    return total;
+    await _clean(keep: file.path);
+  });
+
+  static Future<Map<MediaCategory, int>> sizes({bool refresh = false}) =>
+      _enqueue(() async {
+        if (refresh || _sizes == null) {
+          _sizes = (await (await _store).scan()).sizes;
+        }
+        return Map.unmodifiable(_sizes!);
+      });
+
+  static Future<int> currentSize() async => _total(await sizes());
+
+  static int _total(Map<MediaCategory, int> sizes) =>
+      sizes.values.fold(0, (sum, value) => sum + value);
+
+  static bool _overLimit(Map<MediaCategory, int> sizes) =>
+      (maxBytes > 0 && _total(sizes) > maxBytes) ||
+      sizes[MediaCategory.stickersAnimations]! > _frameLimit;
+
+  static Future<int> clear({Set<MediaCategory>? categories}) {
+    final selected = categories?.toSet() ?? MediaCategory.values.toSet();
+    return _enqueue(() => _clean(selected: selected));
   }
 
-  /// Полностью очищает кэш. Возвращает число удалённых байт.
-  static Future<int> clear() async {
-    final dir = await _cacheDir();
+  static Future<int> maintain({DateTime? now}) =>
+      _enqueue(() => _clean(now: now ?? DateTime.now()));
+
+  static Future<int> enforceLimit() => _enqueue(() => _clean());
+
+  static Future<int> _clean({
+    Set<MediaCategory>? selected,
+    DateTime? now,
+    String? keep,
+  }) async {
+    final storage = await _store;
+    final scan = await storage.scan(
+      selected: selected,
+      cutoffs: {
+        if (now != null)
+          for (final category in MediaCategory.values)
+            if (category.group?.setting.current.value.days case final int days)
+              category: now.subtract(Duration(days: days)),
+      },
+    );
+    final sizes = _sizes = scan.sizes;
     var freed = 0;
-    await for (final entity in dir.list()) {
-      if (entity is File) {
-        try {
-          freed += await entity.length();
-          await entity.delete();
-        } catch (_) {}
+
+    Future<void> remove(CacheEntry entry) async {
+      final path = entry.path;
+      if (path == keep ||
+          _readers.containsKey(path) ||
+          _inFlight.containsKey(path)) {
+        return;
+      }
+      final file = File(path);
+      try {
+        final stat = await file.stat();
+        if (stat.modified != entry.modified ||
+            stat.size != entry.size ||
+            _readers.containsKey(path) ||
+            _inFlight.containsKey(path)) {
+          return;
+        }
+        await file.delete();
+        sizes[entry.category] = sizes[entry.category]! - entry.size;
+        freed += entry.size;
+        _mark(file, false);
+        if (_removed.hasListener) _removed.add(path);
+      } on FileSystemException {
+        return;
       }
     }
-    _cachedSize = 0;
-    _present.clear();
-    for (final notifier in _presence.values) {
-      notifier.value = false;
+
+    for (final entry in scan.expired) {
+      await remove(entry);
+    }
+    if (selected == null && _overLimit(sizes)) {
+      for (final entry in scan.entries) {
+        if (!_overLimit(sizes)) break;
+        if (entry.category == MediaCategory.stickersAnimations ||
+            (maxBytes > 0 && _total(sizes) > maxBytes)) {
+          await remove(entry);
+        }
+      }
     }
     return freed;
   }
 
-  /// Вытесняет старые файлы (по mtime), пока размер превышает [maxBytes].
-  ///
-  /// Под лимитом — ранний выход без сканирования каталога (частый случай).
-  /// Каталог обходится только когда лимит реально превышен.
-  static Future<void> _enforceLimit() async {
-    final limit = maxBytes;
-    if (limit <= 0) return;
-
-    var total = _cachedSize ?? await _scanSize();
-    if (total <= limit) {
-      _cachedSize = total;
-      return;
-    }
-
-    final dir = await _cacheDir();
-    final files = <File>[];
-    await for (final entity in dir.list()) {
-      if (entity is File && !entity.path.endsWith('.part')) {
-        files.add(entity);
-      }
-    }
-
-    files.sort(
-      (a, b) => a.statSync().modified.compareTo(b.statSync().modified),
-    );
-
-    for (final file in files) {
-      if (total <= limit) break;
-      try {
-        total -= await file.length();
-        await file.delete();
-        _markAbsentByBasename(p.basename(file.path));
-      } catch (_) {}
-    }
-    _cachedSize = total;
-  }
-
-  /// Реактивный флаг наличия файла [name] в кэше (для UI-иконки «скачано»).
-  static ValueListenable<bool> presence(String name) {
-    final key = _sanitize(name);
+  static ValueListenable<bool> presence(
+    String name, {
+    MediaCategory? category,
+  }) {
+    final key = _key(name, category);
     return _presence.putIfAbsent(key, () {
       final notifier = ValueNotifier(_present.contains(key));
-      if (!notifier.value) existing(name).ignore();
+      if (!notifier.value) {
+        _lookup(name, category, touch: false).ignore();
+      }
       return notifier;
     });
   }
 
-  static void _markPresent(String name, bool present) {
-    final key = _sanitize(name);
-    final changed = present ? _present.add(key) : _present.remove(key);
-    if (!changed) return;
-    _presence[key]?.value = present;
-  }
-
-  static void _markAbsentByBasename(String basename) {
-    if (_present.remove(basename)) {
-      _presence[basename]?.value = false;
+  static void _mark(File file, bool present) {
+    final key = p.join(p.basename(file.parent.path), p.basename(file.path));
+    if (present) {
+      _present.add(key);
+    } else {
+      _present.remove(key);
     }
-  }
-
-  static String _sanitize(String name) {
-    final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    return cleaned.isEmpty ? 'file' : cleaned;
+    _presence[key]?.value = present;
   }
 }

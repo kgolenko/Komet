@@ -1,5 +1,8 @@
 library;
 
+import '../../l10n/app_localizations.dart';
+import '../../l10n/app_localizations_ru.dart';
+
 const List<String> kRuMonthsShort = [
   'янв',
   'фев',
@@ -42,13 +45,23 @@ String formatVoiceElapsed(int ms) {
 
 final RegExp _phoneNonDigits = RegExp(r'[^0-9]');
 
-String formatBytes(int bytes) {
-  if (bytes < 1024) return '$bytes Б';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} КБ';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} МБ';
+final _defaultUnits = AppLocalizationsRu();
+
+String formatBytes(int bytes, {AppLocalizations? l10n}) {
+  final labels = l10n ?? _defaultUnits;
+  final units = [
+    labels.storageBytes,
+    labels.storageKilobytes,
+    labels.storageMegabytes,
+    labels.storageGigabytes,
+  ];
+  var value = bytes.toDouble();
+  var index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index++;
   }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} ГБ';
+  return '${value.toStringAsFixed(index == 0 ? 0 : 1)} ${units[index]}';
 }
 
 String formatDurationMmSs(Duration d, {bool padMinutes = false}) {

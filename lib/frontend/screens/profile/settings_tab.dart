@@ -47,6 +47,7 @@ import 'komet_settings_screen.dart';
 import 'notifications_screen.dart';
 import 'security_screen.dart';
 import 'spoof_screen.dart';
+import 'storage_usage_screen.dart';
 import '../../widgets/media_playback_pill.dart';
 import '../../../core/config/app_fonts.dart';
 import '../../../core/config/app_shape.dart';
@@ -472,6 +473,14 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                               (_) => const NotificationsScreen(),
                             );
                           },
+                        ),
+                        _SettingsItem(
+                          icon: Symbols.data_usage,
+                          label: l10n.storageUsage,
+                          onTap: () => openSettingsSection<void>(
+                            context,
+                            (_) => const StorageUsageScreen(),
+                          ),
                         ),
                         _SettingsItem(
                           icon: Symbols.cloud,

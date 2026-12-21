@@ -57,6 +57,12 @@ class _AutoRequest {
 class EncryptedPhotoCache {
   EncryptedPhotoCache._() {
     ChatEncryptionStore.instance.revision.addListener(clear);
+    MediaCache.removed.listen((path) {
+      if (!path.contains('decrypted_')) return;
+      for (final entry in _entries.values) {
+        if (entry.value?.file?.path == path) entry.value = null;
+      }
+    });
   }
 
   static final EncryptedPhotoCache instance = EncryptedPhotoCache._();
@@ -115,10 +121,10 @@ class EncryptedPhotoCache {
     required int chatId,
     required String cacheName,
     required EncryptedPhotoUrlLoader urlLoader,
-  }) {
+  }) async {
     final known = _entryFor(cacheName).value;
     if (known != null && known.status != EncryptedPhotoStatus.locked) {
-      return Future.value(known);
+      if (known.file == null || await known.file!.exists()) return known;
     }
     _dequeue(cacheName);
     return _start(accountId, chatId, cacheName, urlLoader, null);

@@ -3005,4 +3005,104 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get trafficMonitorWaiting => 'Waiting for traffic…';
+
+  @override
+  String get storageUsage => 'Storage usage';
+
+  @override
+  String get storageCache => 'Media cache';
+
+  @override
+  String get storageAppData => 'App data';
+
+  @override
+  String get storageAppHint =>
+      'Database, wallpapers, fonts and logs. Clearing the cache keeps this data and your saved downloads.';
+
+  @override
+  String get storagePhotos => 'Photos';
+
+  @override
+  String get storageVideos => 'Videos';
+
+  @override
+  String get storageVideoNotes => 'Video messages';
+
+  @override
+  String get storageVoice => 'Voice messages';
+
+  @override
+  String get storageFiles => 'Files';
+
+  @override
+  String get storageAnimations => 'Stickers and animations';
+
+  @override
+  String get storageOther => 'Other';
+
+  @override
+  String get storageClear => 'Clear cache';
+
+  @override
+  String get storageClearAll => 'Clear all cache';
+
+  @override
+  String storageConfirm(String size) {
+    return 'Remove cached media ($size) from this device? Media still available in chats will download again when opened. Files in use will be kept.';
+  }
+
+  @override
+  String storageFreed(String size) {
+    return 'Freed $size';
+  }
+
+  @override
+  String get storageKeep => 'Keep media';
+
+  @override
+  String get storageKeepHint =>
+      'Unused media is removed from the cache after the selected time. The size limit applies even if you select Forever.';
+
+  @override
+  String get storageVoiceAndNotes => 'Voice and video messages';
+
+  @override
+  String get storageThreeDays => '3 days';
+
+  @override
+  String get storageWeek => '1 week';
+
+  @override
+  String get storageMonth => '1 month';
+
+  @override
+  String get storageForever => 'Forever';
+
+  @override
+  String get storageLimit => 'Maximum cache size';
+
+  @override
+  String get storageLimitHint =>
+      'When the cache exceeds this limit, the least recently used media is removed first.';
+
+  @override
+  String get storageUnlimited => 'No limit';
+
+  @override
+  String get storageError => 'Could not update storage usage';
+
+  @override
+  String get storageRetry => 'Try again';
+
+  @override
+  String get storageBytes => 'B';
+
+  @override
+  String get storageKilobytes => 'KB';
+
+  @override
+  String get storageMegabytes => 'MB';
+
+  @override
+  String get storageGigabytes => 'GB';
 }

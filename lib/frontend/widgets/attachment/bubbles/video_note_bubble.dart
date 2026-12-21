@@ -276,11 +276,12 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     }
     final running = _initializing;
     if (running != null) {
-      await running;
+      await running.catchError((Object _) {});
       return _controller;
     }
 
     final controller = VideoPlayerController.file(file);
+    MediaPlayback.instance.retainVideoFile(controller, file);
     final future = controller.initialize();
     _initializing = future;
     try {
@@ -289,14 +290,14 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       if (_position != Duration.zero) await controller.seekTo(_position);
     } catch (e) {
       logger.w('VideoNoteBubble: инициализация не удалась: $e');
-      await controller.dispose();
+      await MediaPlayback.instance.disposeVideoNote(controller);
       _initializing = null;
       return null;
     }
     _initializing = null;
 
     if (!mounted) {
-      await controller.dispose();
+      await MediaPlayback.instance.disposeVideoNote(controller);
       return null;
     }
 

@@ -27,7 +27,11 @@ Future<MediaSaveResult> saveImageFromUrl(String url) async {
   }
   try {
     final cacheName = 'avatar_${url.hashCode & 0x7fffffff}.jpg';
-    final file = await MediaCache.getOrDownload(cacheName, url);
+    final file = await MediaCache.getOrDownload(
+      cacheName,
+      url,
+      category: MediaCategory.photos,
+    );
     if (file == null) {
       return const MediaSaveResult(ok: false, error: 'не удалось загрузить');
     }
@@ -51,18 +55,31 @@ Future<MediaSaveResult> saveMediaFile({
   DownloadMetadata? download,
 }) async {
   try {
-    var file = await MediaCache.existing(cacheName);
+    final category = switch (kind) {
+      SaveMediaKind.image => MediaCategory.photos,
+      SaveMediaKind.video =>
+        cacheName.startsWith('videonote_')
+            ? MediaCategory.videoNotes
+            : MediaCategory.videos,
+      SaveMediaKind.file => MediaCategory.forName(cacheName),
+    };
+    var file = await MediaCache.existing(cacheName, category: category);
     if (file == null) {
       final url = await resolveUrl();
       if (url == null || url.isEmpty) {
         return const MediaSaveResult(ok: false, error: 'нет ссылки');
       }
-      file = await MediaCache.getOrDownload(cacheName, url);
+      file = await MediaCache.getOrDownload(cacheName, url, category: category);
     }
     if (file == null) {
       return const MediaSaveResult(ok: false, error: 'не удалось загрузить');
     }
-    final result = await _persist(file, saveName: saveName, kind: kind);
+    final release = MediaCache.retain(file);
+    final result = await _persist(
+      file,
+      saveName: saveName,
+      kind: kind,
+    ).whenComplete(release);
     if (result.ok && download != null) {
       try {
         await DownloadHistory.record(download, file);

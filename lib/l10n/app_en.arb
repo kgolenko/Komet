@@ -1293,5 +1293,50 @@
         "type": "int"
       }
     }
+  },
+  "storageUsage": "Storage usage",
+  "storageCache": "Media cache",
+  "storageAppData": "App data",
+  "storageAppHint": "Database, wallpapers, fonts and logs. Clearing the cache keeps this data and your saved downloads.",
+  "storagePhotos": "Photos",
+  "storageVideos": "Videos",
+  "storageVideoNotes": "Video messages",
+  "storageVoice": "Voice messages",
+  "storageFiles": "Files",
+  "storageAnimations": "Stickers and animations",
+  "storageOther": "Other",
+  "storageClear": "Clear cache",
+  "storageClearAll": "Clear all cache",
+  "storageConfirm": "Remove cached media ({size}) from this device? Media still available in chats will download again when opened. Files in use will be kept.",
+  "storageFreed": "Freed {size}",
+  "storageKeep": "Keep media",
+  "storageKeepHint": "Unused media is removed from the cache after the selected time. The size limit applies even if you select Forever.",
+  "storageVoiceAndNotes": "Voice and video messages",
+  "storageThreeDays": "3 days",
+  "storageWeek": "1 week",
+  "storageMonth": "1 month",
+  "storageForever": "Forever",
+  "storageLimit": "Maximum cache size",
+  "storageLimitHint": "When the cache exceeds this limit, the least recently used media is removed first.",
+  "storageUnlimited": "No limit",
+  "storageError": "Could not update storage usage",
+  "storageRetry": "Try again",
+  "storageBytes": "B",
+  "storageKilobytes": "KB",
+  "storageMegabytes": "MB",
+  "storageGigabytes": "GB",
+  "@storageFreed": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "@storageConfirm": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
   }
 }
