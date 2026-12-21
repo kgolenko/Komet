@@ -5689,6 +5689,192 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Waiting for traffic…'**
   String get trafficMonitorWaiting;
+
+  /// No description provided for @storageUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage usage'**
+  String get storageUsage;
+
+  /// No description provided for @storageCache.
+  ///
+  /// In en, this message translates to:
+  /// **'Media cache'**
+  String get storageCache;
+
+  /// No description provided for @storageAppData.
+  ///
+  /// In en, this message translates to:
+  /// **'App data'**
+  String get storageAppData;
+
+  /// No description provided for @storageAppHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Database, wallpapers, fonts and logs. Clearing the cache keeps this data and your saved downloads.'**
+  String get storageAppHint;
+
+  /// No description provided for @storagePhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos'**
+  String get storagePhotos;
+
+  /// No description provided for @storageVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos'**
+  String get storageVideos;
+
+  /// No description provided for @storageVideoNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Video messages'**
+  String get storageVideoNotes;
+
+  /// No description provided for @storageVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice messages'**
+  String get storageVoice;
+
+  /// No description provided for @storageFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get storageFiles;
+
+  /// No description provided for @storageAnimations.
+  ///
+  /// In en, this message translates to:
+  /// **'Stickers and animations'**
+  String get storageAnimations;
+
+  /// No description provided for @storageOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get storageOther;
+
+  /// No description provided for @storageClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear cache'**
+  String get storageClear;
+
+  /// No description provided for @storageClearAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear all cache'**
+  String get storageClearAll;
+
+  /// No description provided for @storageConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove cached media ({size}) from this device? Media still available in chats will download again when opened. Files in use will be kept.'**
+  String storageConfirm(String size);
+
+  /// No description provided for @storageFreed.
+  ///
+  /// In en, this message translates to:
+  /// **'Freed {size}'**
+  String storageFreed(String size);
+
+  /// No description provided for @storageKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep media'**
+  String get storageKeep;
+
+  /// No description provided for @storageKeepHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Unused media is removed from the cache after the selected time. The size limit applies even if you select Forever.'**
+  String get storageKeepHint;
+
+  /// No description provided for @storageVoiceAndNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice and video messages'**
+  String get storageVoiceAndNotes;
+
+  /// No description provided for @storageThreeDays.
+  ///
+  /// In en, this message translates to:
+  /// **'3 days'**
+  String get storageThreeDays;
+
+  /// No description provided for @storageWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'1 week'**
+  String get storageWeek;
+
+  /// No description provided for @storageMonth.
+  ///
+  /// In en, this message translates to:
+  /// **'1 month'**
+  String get storageMonth;
+
+  /// No description provided for @storageForever.
+  ///
+  /// In en, this message translates to:
+  /// **'Forever'**
+  String get storageForever;
+
+  /// No description provided for @storageLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Maximum cache size'**
+  String get storageLimit;
+
+  /// No description provided for @storageLimitHint.
+  ///
+  /// In en, this message translates to:
+  /// **'When the cache exceeds this limit, the least recently used media is removed first.'**
+  String get storageLimitHint;
+
+  /// No description provided for @storageUnlimited.
+  ///
+  /// In en, this message translates to:
+  /// **'No limit'**
+  String get storageUnlimited;
+
+  /// No description provided for @storageError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update storage usage'**
+  String get storageError;
+
+  /// No description provided for @storageRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get storageRetry;
+
+  /// No description provided for @storageBytes.
+  ///
+  /// In en, this message translates to:
+  /// **'B'**
+  String get storageBytes;
+
+  /// No description provided for @storageKilobytes.
+  ///
+  /// In en, this message translates to:
+  /// **'KB'**
+  String get storageKilobytes;
+
+  /// No description provided for @storageMegabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'MB'**
+  String get storageMegabytes;
+
+  /// No description provided for @storageGigabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'GB'**
+  String get storageGigabytes;
 }
 
 class _AppLocalizationsDelegate

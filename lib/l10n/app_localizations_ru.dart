@@ -3020,4 +3020,104 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get trafficMonitorWaiting => 'Ожидание трафика…';
+
+  @override
+  String get storageUsage => 'Использование памяти';
+
+  @override
+  String get storageCache => 'Кэш медиа';
+
+  @override
+  String get storageAppData => 'Данные приложения';
+
+  @override
+  String get storageAppHint =>
+      'База данных, обои, шрифты и журналы. При очистке кэша эти данные и сохранённые вами файлы останутся.';
+
+  @override
+  String get storagePhotos => 'Фото';
+
+  @override
+  String get storageVideos => 'Видео';
+
+  @override
+  String get storageVideoNotes => 'Кружки';
+
+  @override
+  String get storageVoice => 'Голосовые сообщения';
+
+  @override
+  String get storageFiles => 'Файлы';
+
+  @override
+  String get storageAnimations => 'Стикеры и анимации';
+
+  @override
+  String get storageOther => 'Другое';
+
+  @override
+  String get storageClear => 'Очистить кэш';
+
+  @override
+  String get storageClearAll => 'Очистить весь кэш';
+
+  @override
+  String storageConfirm(String size) {
+    return 'Удалить кэш медиа ($size) с устройства? Доступные в чатах медиа загрузятся заново при открытии. Файлы, которые сейчас используются, останутся.';
+  }
+
+  @override
+  String storageFreed(String size) {
+    return 'Освобождено $size';
+  }
+
+  @override
+  String get storageKeep => 'Хранить медиа';
+
+  @override
+  String get storageKeepHint =>
+      'Срок отсчитывается с последнего открытия медиа. Ограничение размера действует и при выборе «Всегда».';
+
+  @override
+  String get storageVoiceAndNotes => 'Голосовые и кружки';
+
+  @override
+  String get storageThreeDays => '3 дня';
+
+  @override
+  String get storageWeek => '1 неделя';
+
+  @override
+  String get storageMonth => '1 месяц';
+
+  @override
+  String get storageForever => 'Всегда';
+
+  @override
+  String get storageLimit => 'Максимальный размер кэша';
+
+  @override
+  String get storageLimitHint =>
+      'Если кэш превысит лимит, в первую очередь удалятся медиа, которые дольше всего не открывали.';
+
+  @override
+  String get storageUnlimited => 'Без лимита';
+
+  @override
+  String get storageError => 'Не удалось обновить данные о памяти';
+
+  @override
+  String get storageRetry => 'Повторить';
+
+  @override
+  String get storageBytes => 'Б';
+
+  @override
+  String get storageKilobytes => 'КБ';
+
+  @override
+  String get storageMegabytes => 'МБ';
+
+  @override
+  String get storageGigabytes => 'ГБ';
 }

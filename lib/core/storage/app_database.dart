@@ -189,6 +189,9 @@ class AppDatabase {
     return _db!;
   }
 
+  static Future<String> databasePath() async =>
+      join(await _databasesDir(), 'komet${AppInstance.suffix}.db');
+
   static Future<String> _databasesDir() async {
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       final dir = await getApplicationSupportDirectory();
@@ -215,9 +218,8 @@ class AppDatabase {
   }
 
   static Future<Database> _open() async {
-    final dbPath = await _databasesDir();
-    await Directory(dbPath).create(recursive: true);
-    final target = join(dbPath, 'komet${AppInstance.suffix}.db');
+    final target = await databasePath();
+    await File(target).parent.create(recursive: true);
     await _migrateLegacyDb(target);
     return openDatabase(
       target,

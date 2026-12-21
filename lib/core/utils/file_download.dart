@@ -34,7 +34,10 @@ Future<FileDownloadResult> openCachedFile(
   }
 
   try {
-    var file = await MediaCache.existing(cacheName);
+    var file = await MediaCache.existing(
+      cacheName,
+      category: MediaCategory.files,
+    );
 
     if (file == null) {
       final url = await resolveUrl();
@@ -45,6 +48,7 @@ Future<FileDownloadResult> openCachedFile(
       file = await MediaCache.getOrDownload(
         cacheName,
         url,
+        category: MediaCategory.files,
         onProgress: onProgress,
       );
       if (file == null) {

@@ -85,17 +85,22 @@ Future<EncryptedPhotoResult> openEncryptedPhoto({
   if (await target.exists() && await target.length() > 0) {
     return EncryptedPhotoResult.ok(target);
   }
-  final failure = await ChatCryptoService.instance.decryptImageFile(
-    accountId,
-    chatId,
-    encrypted.path,
-    target.path,
-  );
-  if (failure != null) {
-    await _quietDelete(target);
-    return EncryptedPhotoResult.failed(failure);
+  final part = File('${target.path}.part');
+  final release = MediaCache.retain(encrypted);
+  try {
+    final failure = await ChatCryptoService.instance.decryptImageFile(
+      accountId,
+      chatId,
+      encrypted.path,
+      part.path,
+    );
+    if (failure != null) return EncryptedPhotoResult.failed(failure);
+    await MediaCache.publish(part, target);
+    return EncryptedPhotoResult.ok(target);
+  } finally {
+    release();
+    await _quietDelete(part);
   }
-  return EncryptedPhotoResult.ok(target);
 }
 
 Future<void> _quietDelete(File file) async {

@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:video_player/video_player.dart';
 
+import '../utils/media_cache.dart';
 import 'voice_audio_controller.dart';
 
 enum PlaybackKind { voice, videoNote }
@@ -136,6 +139,19 @@ class MediaPlayback {
   final ValueNotifier<double> videoNoteSpeed = ValueNotifier(speeds.first);
 
   final Map<VideoPlayerController, int> _heldNotes = {};
+  final Map<VideoPlayerController, VoidCallback> _releases = {};
+
+  void retainVideoFile(VideoPlayerController controller, File file) {
+    _releases.putIfAbsent(controller, () => MediaCache.retain(file));
+  }
+
+  Future<void> disposeVideoNote(VideoPlayerController controller) async {
+    try {
+      await controller.dispose();
+    } finally {
+      _releases.remove(controller)?.call();
+    }
+  }
 
   VideoPlayerController? liveVideoNote(String cacheName) {
     final active = videoNote.value;
@@ -199,6 +215,6 @@ class MediaPlayback {
   void _disposeNoteIfIdle(VideoPlayerController controller) {
     if (_heldNotes.containsKey(controller)) return;
     if (videoNote.value?.controller == controller) return;
-    controller.dispose();
+    disposeVideoNote(controller);
   }
 }

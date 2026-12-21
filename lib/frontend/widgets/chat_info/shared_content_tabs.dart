@@ -258,8 +258,11 @@ Future<void> _downloadAttachment(
   }
 
   if (att is VideoAttachment) {
+    final cacheName = att.isNote
+        ? 'videonote_${att.videoId ?? item.messageId}.mp4'
+        : 'video_${att.videoId ?? item.messageId}.mp4';
     final result = await saveMediaFile(
-      cacheName: 'video_${att.videoId ?? item.messageId}.mp4',
+      cacheName: cacheName,
       resolveUrl: () async {
         final sources = await messagesModule.getVideoSources(
           messageId: item.messageId,
@@ -272,7 +275,7 @@ Future<void> _downloadAttachment(
       saveName: 'VID_$now.mp4',
       kind: SaveMediaKind.video,
       download: DownloadMetadata(
-        cacheName: 'video_${att.videoId ?? item.messageId}.mp4',
+        cacheName: cacheName,
         kind: DownloadKind.video,
         sourceName: sourceName,
         thumbnailUrl: att.thumbnail ?? att.baseUrl ?? att.previewData,

@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'backend/api.dart';
 import 'core/cache/info_cache.dart';
 import 'core/utils/logger.dart';
+import 'core/utils/media_cache.dart';
 import 'core/cache/self_presence.dart';
 import 'core/storage/app_instance.dart';
 import 'core/storage/draft_store.dart';
@@ -316,6 +317,7 @@ void main(List<String> args) async {
     phonebookNamesFuture,
     linkPreviewFuture,
     cacheLimitFuture,
+    MediaRetentionGroup.load(),
     videoNoteResolutionFuture,
     videoNoteFpsFuture,
     videoNoteRearCameraFuture,
@@ -326,6 +328,7 @@ void main(List<String> args) async {
   await DeviceContactsService.loadFromStartup();
   await trafficCaptureFuture;
   await debugLogFuture;
+  if (!kIsWeb) MediaCache.startMaintenance();
   runApp(
     KometApp(
       initialLocale: initialLocale,

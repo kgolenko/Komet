@@ -492,7 +492,9 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
   );
 
   String _videoCacheName(_ViewerMedia item, VideoAttachment video) =>
-      'video_${video.videoId ?? item.messageId}.mp4';
+      video.isNote
+      ? 'videonote_${video.videoId ?? item.messageId}.mp4'
+      : 'video_${video.videoId ?? item.messageId}.mp4';
 
   DownloadMetadata _videoDownload(
     _ViewerMedia item,
@@ -517,7 +519,11 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
     }
     final url = photo.baseUrl ?? '';
     if (url.isEmpty) return null;
-    return MediaCache.getOrDownload(_cacheNameFor(photo, url), url);
+    return MediaCache.getOrDownload(
+      _cacheNameFor(photo, url),
+      url,
+      category: MediaCategory.photos,
+    );
   }
 
   Future<File?> _videoFileFor(_ViewerMedia item) async {
@@ -529,7 +535,11 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
     final url = sessionQuality != null
         ? sources[sessionQuality] ?? sources.values.first
         : sources.values.first;
-    return MediaCache.getOrDownload(_videoCacheName(item, video), url);
+    return MediaCache.getOrDownload(
+      _videoCacheName(item, video),
+      url,
+      category: video.isNote ? MediaCategory.videoNotes : MediaCategory.videos,
+    );
   }
 
   Future<bool> _isCopyDisabled() async {
