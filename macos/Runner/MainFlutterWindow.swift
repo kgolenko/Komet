@@ -2,7 +2,7 @@ import Cocoa
 import FlutterMacOS
 import ImageIO
 
-class MainFlutterWindow: NSWindow, NSDraggingDestination {
+class MainFlutterWindow: NSWindow {
   private var desktopMenuChannel: FlutterMethodChannel?
   private var desktopAttachmentsChannel: FlutterMethodChannel?
 
@@ -46,43 +46,6 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     }
 
     super.awakeFromNib()
-    registerForDraggedTypes([.fileURL])
-  }
-
-  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    guard sender.draggingSourceOperationMask.contains(.copy),
-          let view = contentView,
-          view.bounds.contains(view.convert(sender.draggingLocation, from: nil)) else {
-      return []
-    }
-    return .copy
-  }
-
-  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    draggingEntered(sender)
-  }
-
-  func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    draggingEntered(sender).contains(.copy)
-  }
-
-  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    guard let view = contentView,
-          let channel = desktopAttachmentsChannel,
-          let urls = sender.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-          ) as? [URL], !urls.isEmpty else {
-      return false
-    }
-    let point = view.convert(sender.draggingLocation, from: nil)
-    guard view.bounds.contains(point) else { return false }
-    channel.invokeMethod("dropFiles", arguments: [
-      "x": point.x - view.bounds.minX,
-      "y": view.isFlipped ? point.y - view.bounds.minY : view.bounds.maxY - point.y,
-      "paths": urls.map(\.path),
-    ])
-    return true
   }
 
   private static func clipboardImage(from pasteboard: NSPasteboard) -> Any? {

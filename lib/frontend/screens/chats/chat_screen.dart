@@ -80,6 +80,7 @@ import 'chat/upload_status.dart';
 import 'chat/view/search_view.dart';
 import 'chat/view/composer_input.dart';
 import 'chat/view/desktop_attachment_preview.dart';
+import 'chat/view/desktop_file_drop.dart';
 import 'chat/view/sticker_panel_view.dart';
 import 'chat/view/command_panel_view.dart';
 import 'chat/view/mention_panel_view.dart';
@@ -311,27 +312,6 @@ class ChatScreen extends StatefulWidget {
     return null;
   }
 
-  static Future<bool> _handleDesktopFileDrop(
-    Offset position,
-    List<String> paths,
-  ) async {
-    final screen = _visibleDesktopChat;
-    if (screen == null || !screen._canStageDesktopAttachments) return false;
-    final target = screen._desktopAttachmentDropKey.currentContext;
-    if (target == null) return false;
-    final hit = HitTestResult();
-    RendererBinding.instance.hitTestInView(
-      hit,
-      position,
-      View.of(target).viewId,
-    );
-    final renderObject = target.findRenderObject();
-    if (!hit.path.any((entry) => identical(entry.target, renderObject))) {
-      return false;
-    }
-    return screen._stageDesktopFiles(paths);
-  }
-
   static int? get visibleDesktopChatId {
     final screen = _visibleDesktopChat;
     return screen == null || screen._commentsMode ? null : screen.widget.chatId;
@@ -412,7 +392,6 @@ class _ChatScreenState extends State<ChatScreen>
   bool _isLoading = true;
   bool _encryptionEnabled = false;
   final ValueNotifier<bool> _showAttachmentPanel = ValueNotifier(false);
-  final GlobalKey _desktopAttachmentDropKey = GlobalKey();
   final List<DesktopAttachment> _desktopAttachments = [];
   bool _preparingDesktopAttachments = false;
   late final StickerPanelController _stickers;
@@ -806,9 +785,6 @@ class _ChatScreenState extends State<ChatScreen>
     final post = widget.postMessage;
     if (_commentsMode && post != null) _messages = [post];
     ChatScreen._open.add(this);
-    if (supportsDesktopAttachments) {
-      setDesktopFileDropHandler(ChatScreen._handleDesktopFileDrop);
-    }
     unawaited(PushService.clearChatNotification(widget.chatId));
     if (!_commentsMode) {
       unawaited(NotificationBridge.instance.setActiveChat(widget.chatId));
@@ -3078,6 +3054,7 @@ class _ChatScreenState extends State<ChatScreen>
                             _messageFocusNode.requestFocus();
                           },
                         ),
+                  onClipboardFiles: _stageDesktopFiles,
                   onClipboardImage: _canComposeDesktopAttachments
                       ? _stageDesktopClipboardImage
                       : null,
@@ -5774,10 +5751,11 @@ class _ChatScreenState extends State<ChatScreen>
                     appBar: _buildAppBar(cs),
                     body: body,
                   );
-                  if (!supportsDesktopAttachments) return chat;
-                  return Listener(
-                    key: _desktopAttachmentDropKey,
-                    behavior: HitTestBehavior.opaque,
+                  if (!isDesktopPlatform) return chat;
+                  return DesktopFileDrop(
+                    canDrop: () => _canStageDesktopAttachments &&
+                        identical(ChatScreen._visibleDesktopChat, this),
+                    onFiles: _stageDesktopFiles,
                     child: chat,
                   );
                 },
@@ -6726,7 +6704,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   bool get _canComposeDesktopAttachments =>
-      supportsDesktopAttachments &&
+      isDesktopPlatform &&
       _myId != 0 &&
       !_commentsMode &&
       !_previewChat &&
@@ -6744,15 +6722,15 @@ class _ChatScreenState extends State<ChatScreen>
   bool _desktopAttachmentAllowed(DesktopAttachment attachment) =>
       !_encryptionEnabled || attachment.kind == DesktopAttachmentKind.photo;
 
-  Future<bool> _stageDesktopFiles(List<String> paths) async {
-    if (paths.isEmpty) return false;
+  Future<void> _stageDesktopFiles(List<String> paths) async {
+    if (paths.isEmpty) return;
     final knownPaths = _desktopAttachments
         .map((item) => item.file?.path)
         .toSet();
     final freshPaths = paths.toSet().difference(
       knownPaths.whereType<String>().toSet(),
     );
-    if (freshPaths.isEmpty) return true;
+    if (freshPaths.isEmpty) return;
     final candidates = await DesktopAttachment.fromPaths(
       freshPaths,
       maxItems: DesktopAttachment.limit + 1,
@@ -6760,7 +6738,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted ||
         !_canStageDesktopAttachments ||
         !identical(ChatScreen._visibleDesktopChat, this)) {
-      return false;
+      return;
     }
     final currentPaths = _desktopAttachments
         .map((item) => item.file?.path)
@@ -6787,7 +6765,6 @@ class _ChatScreenState extends State<ChatScreen>
     } else if (freshPaths.length != candidates.length) {
       showCustomNotification(context, l10n.chatDesktopAttachmentReadFailed);
     }
-    return true;
   }
 
   void _stageDesktopClipboardImage(Uint8List bytes) {

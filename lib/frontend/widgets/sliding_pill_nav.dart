@@ -159,6 +159,7 @@ class SlidingPillNav extends StatelessWidget {
               ],
       ),
       child: Stack(
+        key: ValueKey(geometry.navInnerW),
         clipBehavior: Clip.hardEdge,
         children: [
           if (liquid)

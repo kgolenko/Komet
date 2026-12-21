@@ -756,6 +756,7 @@
   "chatInfoShowMoreExtra": "Details",
   "chatSendConfirmMessage": "Send this message to the chat?",
   "chatSendConfirmAction": "Send",
+  "chatDesktopAttachmentDrop": "Drop files to send",
   "chatDesktopAttachmentCaption": "Add a caption",
   "chatDesktopAttachmentScreenshot": "Screenshot.png",
   "chatDesktopAttachmentRemove": "Remove {name}",

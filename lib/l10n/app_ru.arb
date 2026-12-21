@@ -598,6 +598,7 @@
   "chatInfoShowMoreExtra": "Подробнее",
   "chatSendConfirmMessage": "Отправить это сообщение в чат?",
   "chatSendConfirmAction": "Отправить",
+  "chatDesktopAttachmentDrop": "Отпустите файлы, чтобы отправить",
   "chatDesktopAttachmentCaption": "Добавить подпись",
   "chatDesktopAttachmentScreenshot": "Снимок экрана.png",
   "chatDesktopAttachmentRemove": "Удалить {name}",

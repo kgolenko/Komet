@@ -363,6 +363,7 @@ void main() {
           MaterialApp(
             home: Scaffold(
               body: DesktopImagePaste(
+                readClipboard: () async => null,
                 onImage: received.add,
                 onError: (_) => fail('reading clipboard failed'),
                 child: TextField(controller: field),
