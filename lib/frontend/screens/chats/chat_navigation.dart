@@ -20,6 +20,7 @@ Future<void> openChatSelection(
   await navigator.push(
     SwipeRoute<void>(
       builder: (_) => ChatScreen(
+        accountId: chat.accountId,
         chatId: chat.chatId,
         name: chat.name,
         imageUrl: chat.imageUrl,

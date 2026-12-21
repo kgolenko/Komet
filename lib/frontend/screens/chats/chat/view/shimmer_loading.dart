@@ -10,6 +10,7 @@ class ShimmerLoading extends StatelessWidget {
     return AnimatedBuilder(
       animation: shimmer,
       builder: (context, child) {
+        if (shimmer.isDismissed) return const SizedBox.shrink();
         final cs = Theme.of(context).colorScheme;
         final placeholder = cs.surfaceContainerHighest;
         final opacity = 0.3 + (0.4 * shimmer.value);

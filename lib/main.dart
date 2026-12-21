@@ -301,6 +301,7 @@ void main(List<String> args) async {
   }
   final initialAccentSeed = await accentFuture;
   await Future.wait<dynamic>([
+    ChatWallpaperStore.instance.load(),
     TelegramAccent.setting.load(),
     bubbleShapeFuture,
     bubbleBehaviorFuture,

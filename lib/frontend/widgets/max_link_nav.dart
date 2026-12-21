@@ -94,6 +94,7 @@ Future<bool> openChatAtMessage(
   await openChatSelection(
     Navigator.of(context),
     DesktopChatSelection(
+      accountId: myId,
       chatId: chatId,
       name: name,
       imageUrl: imageUrl,

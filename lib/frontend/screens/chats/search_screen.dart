@@ -435,6 +435,7 @@ class _SearchPanelState extends State<SearchPanel> {
   }) {
     widget.onChatSelected(
       DesktopChatSelection(
+        accountId: _accountId,
         chatId: chatId,
         name: name,
         imageUrl: avatarUrl ?? '',

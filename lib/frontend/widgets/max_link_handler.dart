@@ -273,6 +273,7 @@ Future<void> _openResolvedChat(
   openChatSelection(
     Navigator.of(context),
     DesktopChatSelection(
+      accountId: myId,
       chatId: id,
       name: title,
       imageUrl: icon,

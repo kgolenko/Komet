@@ -347,15 +347,12 @@ void main() {
             key: ValueKey(id),
             boundaryKey: key,
             chatId: id,
-            child: RepaintBoundary(
-              key: key,
-              child: ListView.builder(
-                key: PageStorageKey(id),
-                reverse: true,
-                itemExtent: 50,
-                itemCount: 40,
-                itemBuilder: (_, i) => Text('Sample $i'),
-              ),
+            child: ListView.builder(
+              key: PageStorageKey(id),
+              reverse: true,
+              itemExtent: 50,
+              itemCount: 40,
+              itemBuilder: (_, i) => Text('Sample $i'),
             ),
           ),
         );

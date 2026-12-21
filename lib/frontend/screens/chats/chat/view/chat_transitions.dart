@@ -3,6 +3,22 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+class _ChatFrameBoundary extends RepaintBoundary {
+  const _ChatFrameBoundary({super.key, required super.child});
+
+  @override
+  RenderRepaintBoundary createRenderObject(BuildContext context) =>
+      _ChatFrame();
+}
+
+class _ChatFrame extends RenderRepaintBoundary {
+  ui.Image? captureLastPaint() {
+    final painted = layer;
+    if (painted is! OffsetLayer || !hasSize || size.isEmpty) return null;
+    return painted.toImageSync(Offset.zero & size);
+  }
+}
+
 class ChatPaneTransition extends StatefulWidget {
   const ChatPaneTransition({
     super.key,
@@ -22,7 +38,7 @@ class ChatPaneTransition extends StatefulWidget {
 class _ChatPaneTransitionState extends State<ChatPaneTransition> {
   static final _outgoing = Expando<_ChatPaneTransitionState>();
   PageStorageBucket? _bucket;
-  RenderRepaintBoundary? _boundary;
+  _ChatFrame? _boundary;
   ui.Image? _previous;
 
   @override
@@ -39,9 +55,9 @@ class _ChatPaneTransitionState extends State<ChatPaneTransition> {
       return;
     }
     final boundary = old._boundary;
-    if (boundary == null || !boundary.hasSize || boundary.size.isEmpty) return;
+    if (boundary == null) return;
     try {
-      _previous = boundary.toImageSync();
+      _previous = boundary.captureLastPaint();
     } catch (_) {
       _previous = null;
     }
@@ -51,7 +67,7 @@ class _ChatPaneTransitionState extends State<ChatPaneTransition> {
   void deactivate() {
     final bucket = _bucket;
     final boundary = widget.boundaryKey.currentContext?.findRenderObject();
-    if (bucket != null && boundary is RenderRepaintBoundary) {
+    if (bucket != null && boundary is _ChatFrame) {
       _boundary = boundary;
       _outgoing[bucket] = this;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -70,27 +86,30 @@ class _ChatPaneTransitionState extends State<ChatPaneTransition> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        widget.child,
-        if (_previous case final image?)
-          IgnorePointer(
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 1, end: 0),
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 150),
-              onEnd: () {
-                setState(() => _previous = null);
-                image.dispose();
-              },
-              builder: (_, opacity, child) =>
-                  Opacity(opacity: opacity, child: child),
-              child: RawImage(image: image, fit: BoxFit.fill),
+    return _ChatFrameBoundary(
+      key: widget.boundaryKey,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          if (_previous case final image?)
+            IgnorePointer(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 1, end: 0),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 150),
+                onEnd: () {
+                  setState(() => _previous = null);
+                  image.dispose();
+                },
+                builder: (_, opacity, child) =>
+                    Opacity(opacity: opacity, child: child),
+                child: RawImage(image: image, fit: BoxFit.fill),
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
