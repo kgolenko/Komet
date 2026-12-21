@@ -50,6 +50,16 @@ class RlottieMemoryBudget {
     _frames[key] = reservation..active = active;
   }
 
+  void trimIdle(int limit) {
+    if (_readyBytes <= limit) return;
+    for (final entry in _frames.entries.toList()) {
+      if (entry.value.active) continue;
+      discard(entry.key);
+      entry.value.onEvict();
+      if (_readyBytes <= limit) break;
+    }
+  }
+
   void discard(Object key) {
     _readyBytes -= _frames.remove(key)?.bytes ?? 0;
   }

@@ -1,8 +1,20 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/config/app_colors.dart';
 import '../../core/config/app_spectrum_background.dart';
 import 'spectrum_tint.dart';
+
+CachedNetworkImageProvider chatAvatarProvider(
+  BuildContext context,
+  String url,
+) {
+  final pixels = (48 * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
+    48,
+    kAvatarThumbSize,
+  );
+  return CachedNetworkImageProvider(url, maxWidth: pixels, maxHeight: pixels);
+}
 
 /// Circular avatar: shows [imageUrl] when available, otherwise the first letter
 /// of [name] on a colored background. Falls back to the letter on image error.
@@ -95,7 +107,7 @@ class _KometAvatarState extends State<KometAvatar>
     final url = widget.imageUrl;
     final cache = (widget.size * MediaQuery.devicePixelRatioOf(context))
         .round()
-        .clamp(96, 160);
+        .clamp(32, 160);
     return Container(
       width: widget.size,
       height: widget.size,

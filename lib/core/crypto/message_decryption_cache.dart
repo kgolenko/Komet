@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import '../cache/notifier_cache.dart';
 import '../storage/chat_encryption_store.dart';
 import 'chat_crypto_service.dart';
 
@@ -32,23 +32,16 @@ class MessageDecryptionCache {
 
   static const int _maxEntries = 1000;
 
-  final LinkedHashMap<String, ValueNotifier<MessageDecryption?>> _entries =
-      LinkedHashMap();
+  final _entries = NotifierCache<String, MessageDecryption?>(_maxEntries);
+  int _generation = 0;
+  int get size => _entries.length;
   final Set<String> _inFlight = {};
 
   ValueListenable<MessageDecryption?> listenableFor(String messageId) =>
       _entryFor(messageId);
 
   ValueNotifier<MessageDecryption?> _entryFor(String messageId) =>
-      _entries[messageId] ??= ValueNotifier<MessageDecryption?>(null);
-
-  void _evictStale(String keep) {
-    while (_entries.length > _maxEntries) {
-      final oldest = _entries.keys.first;
-      if (oldest == keep) break;
-      _entries.remove(oldest);
-    }
-  }
+      _entries.obtain(messageId, () => null);
 
   void seed(String messageId, String plaintext) {
     _entryFor(messageId).value = MessageDecryption.decrypted(plaintext);
@@ -69,7 +62,6 @@ class MessageDecryptionCache {
     if (!ChatCryptoService.instance.isEnabled(accountId, chatId)) return;
     if (_entryFor(messageId).value != null) return;
     if (!_inFlight.add(messageId)) return;
-    _evictStale(messageId);
     unawaited(_resolve(accountId, chatId, messageId, cipherText));
   }
 
@@ -79,9 +71,11 @@ class MessageDecryptionCache {
     String messageId,
     String cipherText,
   ) async {
+    final generation = _generation;
     try {
       final crypto = ChatCryptoService.instance;
       final result = await crypto.decrypt(accountId, chatId, cipherText);
+      if (generation != _generation) return;
       if (result.isOk) {
         _entryFor(messageId).value = MessageDecryption.decrypted(result.text!);
         return;
@@ -90,7 +84,8 @@ class MessageDecryptionCache {
         case CryptoFailure.wrongKey:
           _entryFor(messageId).value = const MessageDecryption.wrongKey();
         case CryptoFailure.noKey:
-          if (await crypto.looksEncrypted(cipherText)) {
+          if (await crypto.looksEncrypted(cipherText) &&
+              generation == _generation) {
             _entryFor(messageId).value = const MessageDecryption.wrongKey();
           }
         case CryptoFailure.notEncrypted:
@@ -100,12 +95,16 @@ class MessageDecryptionCache {
           break;
       }
     } finally {
-      _inFlight.remove(messageId);
+      if (generation == _generation) _inFlight.remove(messageId);
     }
   }
 
   void clear() {
-    _entries.clear();
+    _generation++;
+    _entries.removeIdle();
+    for (final entry in _entries.values) {
+      entry.value = null;
+    }
     _inFlight.clear();
   }
 }

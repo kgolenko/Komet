@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:komet/backend/modules/messages.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -75,6 +74,7 @@ import '../../../core/config/telegram_typography.dart';
 import '../../../core/config/app_stories.dart';
 import '../../../core/config/app_colors.dart';
 import '../../../core/config/komet_settings.dart';
+import '../../../core/cache/message_session_cache.dart';
 import '../../../backend/models/chat_folder.dart';
 import '../../../backend/modules/account.dart';
 import '../../../backend/modules/chats.dart';
@@ -110,6 +110,7 @@ import '../../widgets/attachment/bubbles/bubble_context.dart';
 import '../../widgets/sending_clock_icon.dart';
 import '../stories/story_viewer_screen.dart';
 import '../downloads_screen.dart';
+import '../../widgets/komet_avatar.dart';
 import '../../widgets/media_playback_pill.dart';
 import '../../../core/config/app_fonts.dart';
 
@@ -1425,10 +1426,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       }
       var folders = await FoldersModule.loadFolders(p.id);
       final foldersKnown = await FoldersModule.hasReceivedFoldersList(p.id);
-      final contactIds = (await ContactsModule.getContacts(
-        p.id,
-        includeDeleted: true,
-      )).map((c) => c.id).toSet();
+      final contactIds = (await AppDatabase.loadContactIds(p.id)).toSet();
 
       if (!mounted) return;
       final allChatsFolder = ChatFolder(
@@ -1644,6 +1642,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   int? _pageChatsBaseKey;
   final Map<int, List<CachedChat>> _pageChatsCache = {};
+  final _pageIndices = Expando<ChatListIndex>();
   final Map<int, int> _folderUnread = {};
 
   int _unreadForFolder(int index) {
@@ -1694,6 +1693,27 @@ class _ChatListScreenState extends State<ChatListScreen>
     return result;
   }
 
+  Future<void> _warmSelection(CachedChat chat) async {
+    final revision = _chatListRevision;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    bool selected() =>
+        mounted &&
+        _keyboardChatId == chat.id &&
+        _profile?.id == chat.accountId &&
+        _chatListRevision == revision;
+    if (!selected()) return;
+    await MessageSessionCache.warm(chat.accountId, chat.id, () async {
+      final rows = await AppDatabase.loadMessages(
+        chat.accountId,
+        chat.id,
+        limit: 12,
+        onlyVisible: true,
+      );
+      if (!selected()) return [];
+      return rows.reversed.map(CachedMessage.fromDbRow).toList();
+    });
+  }
+
   bool _moveChat(int direction, {required bool open}) {
     if (_currentNavIndex != 0 || _searchActive || _isFabOpen) return false;
     final page = _selectedFolderIndex;
@@ -1711,6 +1731,9 @@ class _ChatListScreenState extends State<ChatListScreen>
       _openChat(_chatSelection(chat));
     } else {
       setState(() => _keyboardChatId = chat.id);
+      if (const bool.fromEnvironment('KOMET_PREFETCH_SELECTED_CHAT')) {
+        _warmSelection(chat).ignore();
+      }
     }
     final scroll = _folderChatScrollControllers[page];
     if (scroll.hasClients) {
@@ -1780,11 +1803,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     if (selection.imageUrl.isNotEmpty) {
       unawaited(
         precacheImage(
-          CachedNetworkImageProvider(
-            selection.imageUrl,
-            maxWidth: kAvatarThumbSize,
-            maxHeight: kAvatarThumbSize,
-          ),
+          chatAvatarProvider(context, selection.imageUrl),
           context,
         ),
       );
@@ -2674,16 +2693,12 @@ class _ChatListScreenState extends State<ChatListScreen>
     final chats = _chatsForPageIndex(pageIndex);
     final sc = _folderChatScrollControllers[pageIndex];
     final cs = Theme.of(context).colorScheme;
-    final pinnedCount = _isInitialLoading
-        ? 0
-        : chats.where((c) => (c.favIndex ?? 0) > 0).length;
+    final indices = _pageIndices[chats] ??= ChatListIndex(chats);
+    final pinnedCount = _isInitialLoading ? 0 : indices.pinnedCount;
     final hasSeparator = pinnedCount > 0 && pinnedCount < chats.length;
     final totalItems = _isInitialLoading
         ? 10
         : chats.length + (hasSeparator ? 1 : 0);
-    final idToIndex = <String, int>{
-      for (var i = 0; i < chats.length; i++) chats[i].id.toString(): i,
-    };
     return NotificationListener<ScrollNotification>(
       onNotification: (ScrollNotification n) {
         if (_currentNavIndex != 0) return false;
@@ -2756,11 +2771,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                 childCount: totalItems,
                 findChildIndexCallback: (Key key) {
                   if (key is! ValueKey<String>) return null;
-                  final v = key.value;
-                  if (!v.startsWith('chat_')) return null;
-                  final idx = idToIndex[v.substring(5)];
-                  if (idx == null) return null;
-                  return hasSeparator && idx >= pinnedCount ? idx + 1 : idx;
+                  return indices.indexOf(key.value);
                 },
               ),
             ),
@@ -3942,11 +3953,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       radius: avatarRadius,
       backgroundColor: cs.surfaceContainerHighest,
       backgroundImage: imageUrl.isNotEmpty
-          ? CachedNetworkImageProvider(
-              imageUrl,
-              maxWidth: kAvatarThumbSize,
-              maxHeight: kAvatarThumbSize,
-            )
+          ? chatAvatarProvider(context, imageUrl)
           : null,
       child: imageUrl.isEmpty
           ? Text(

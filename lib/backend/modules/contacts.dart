@@ -195,7 +195,12 @@ class ContactsModule {
       row['phone'] = phone;
     }
     await AppDatabase.saveContacts([row]);
-    if (contact != null) primeContactCache(contact);
+    if (contact != null) {
+      primeContactCache(contact);
+      ContactInfoFetch.putContact(id, contact);
+    } else {
+      ContactInfoFetch.invalidate(id);
+    }
     revision.value++;
     return CachedContact.fromDbRow(row);
   }
@@ -250,6 +255,7 @@ class ContactsModule {
 
     await AppDatabase.saveContacts([row]);
     primeContactCache(contact);
+    ContactInfoFetch.putContact(row['id'] as int, contact);
     revision.value++;
     return AddContactResult(
       AddContactStatus.added,
@@ -336,7 +342,10 @@ class ContactsModule {
   static final Set<int> _blockedIds = <int>{};
   static bool _blockedLoaded = false;
 
-  static void clearBlockedCache() {
+  static void clearSessionCaches() {
+    _photoGeneration++;
+    _photoRequests.clear();
+    _photosHead.clear();
     _blockedIds.clear();
     _blockedLoaded = false;
   }
@@ -437,18 +446,13 @@ class ContactsModule {
   }
 
   static Future<ProfileData?> fetchSelfProfile(Api api, int accountId) async {
-    final map = await api.sendRequestMap(Opcode.contactInfo, {
-      'contactIds': [accountId],
-    });
-    final contacts = map?['contacts'];
-    if (contacts is! List) return null;
-    for (final raw in contacts.whereType<Map>()) {
-      if (raw['id'] != accountId) continue;
-      final contact = raw.cast<dynamic, dynamic>();
-      primeContactCache(contact);
-      return ProfileData.fromServerMap(contact);
-    }
-    return null;
+    final contacts = await ContactInfoFetch.forApi(api, [
+      accountId,
+    ], forceRefresh: true);
+    final contact = contacts[accountId]?.raw;
+    if (contact == null) return null;
+    primeContactCache(contact);
+    return ProfileData.fromServerMap(contact);
   }
 
   static void primeContactCache(Map<dynamic, dynamic> contact) {
@@ -477,30 +481,64 @@ class ContactsModule {
     }
   }
 
+  static int _photoGeneration = 0;
+  static int get photoCount => _photosHead.length;
   static final Map<int, ContactPhotos> _photosHead = {};
+  static final _photoRequests =
+      <(Api, int, int, int, int), Future<ContactPhotos>>{};
 
-  static ContactPhotos? cachedPhotos(int contactId) => _photosHead[contactId];
+  static ContactPhotos? cachedPhotos(int contactId) {
+    final value = _photosHead.remove(contactId);
+    if (value != null) _photosHead[contactId] = value;
+    return value;
+  }
 
   static Future<ContactPhotos> fetchPhotos(
     Api api,
     int contactId, {
     int from = 0,
     int count = 25,
-  }) async {
+  }) {
+    final generation = _photoGeneration;
+    final key = (api, api.sessionEpoch, contactId, from, count);
+    return _photoRequests.putIfAbsent(
+      key,
+      () => _loadPhotos(api, contactId, from, count).whenComplete(() {
+        if (generation == _photoGeneration) _photoRequests.remove(key);
+      }),
+    );
+  }
+
+  static Future<ContactPhotos> _loadPhotos(
+    Api api,
+    int contactId,
+    int from,
+    int count,
+  ) async {
+    final generation = _photoGeneration;
+    final epoch = api.sessionEpoch;
     if (contactId <= 0) return ContactPhotos.empty;
     final map = await api.sendRequestMap(Opcode.contactPhotos, {
       'contactId': contactId,
       'from': from,
       'count': count,
     });
-    if (map == null) return ContactPhotos.empty;
+    if (generation != _photoGeneration ||
+        api.sessionEpoch != epoch ||
+        map == null) {
+      return ContactPhotos.empty;
+    }
     final rawUrls = map['urls'];
     final urls = rawUrls is List
         ? rawUrls.whereType<String>().toList()
         : <String>[];
     final total = map['total'] is int ? map['total'] as int : urls.length;
     final photos = ContactPhotos(urls: urls, total: total);
-    if (from == 0) _photosHead[contactId] = photos;
+    if (from == 0) {
+      _photosHead.remove(contactId);
+      _photosHead[contactId] = photos;
+      if (_photosHead.length > 128) _photosHead.remove(_photosHead.keys.first);
+    }
     return photos;
   }
 

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -8,6 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
+import 'package:komet/core/media/tracked_video_controller.dart';
+import 'package:komet/core/media/image_decode_size.dart';
+import 'package:komet/core/media/preview_image.dart';
 
 import '../../../core/utils/haptics.dart';
 import '../../../main.dart' show storiesModule;
@@ -230,7 +232,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
   }
 
   Future<void> _startVideo(String url) async {
-    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+    final controller = TrackedVideoController.networkUrl(Uri.parse(url));
     _video = controller;
     try {
       await controller.initialize();
@@ -736,17 +738,6 @@ String _timeAgo(int epochTime) {
   return '${diff ~/ 86400} дн';
 }
 
-ImageProvider? _previewProvider(String? previewData) {
-  if (previewData == null) return null;
-  final comma = previewData.indexOf(',');
-  if (comma < 0) return null;
-  try {
-    return MemoryImage(base64Decode(previewData.substring(comma + 1)));
-  } catch (_) {
-    return null;
-  }
-}
-
 class _StoryMediaView extends StatelessWidget {
   final StoryMedia media;
   final VideoPlayerController? video;
@@ -755,7 +746,7 @@ class _StoryMediaView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final preview = _previewProvider(media.previewData);
+    final preview = dataUriImage(media, media.previewData);
     final Widget blurBg = preview != null
         ? Positioned.fill(
             child: ImageFiltered(
@@ -779,8 +770,11 @@ class _StoryMediaView extends StatelessWidget {
           ),
         );
       } else if (media.thumbnailUrl?.isNotEmpty ?? false) {
-        fg = CachedNetworkImage(
-          imageUrl: media.thumbnailUrl!,
+        fg = Image(
+          image: fitImageDecode(
+            CachedNetworkImageProvider(media.thumbnailUrl!),
+            viewportImageDecodeSize(context),
+          ),
           fit: BoxFit.contain,
         );
       } else if (preview != null) {
@@ -802,16 +796,19 @@ class _StoryMediaView extends StatelessWidget {
             )
           : const SizedBox.shrink();
     } else {
-      fg = CachedNetworkImage(
-        imageUrl: url,
+      fg = Image(
+        image: fitImageDecode(
+          CachedNetworkImageProvider(url),
+          viewportImageDecodeSize(context),
+        ),
         fit: BoxFit.contain,
-        fadeInDuration: const Duration(milliseconds: 200),
-        placeholder: preview != null
-            ? (context, _) => Center(
+        frameBuilder: (context, child, frame, _) =>
+            frame == null && preview != null
+            ? Center(
                 child: Image(image: preview, fit: BoxFit.contain),
               )
-            : null,
-        errorWidget: (context, _, _) => preview != null
+            : child,
+        errorBuilder: (context, _, _) => preview != null
             ? Center(
                 child: Image(image: preview, fit: BoxFit.contain),
               )

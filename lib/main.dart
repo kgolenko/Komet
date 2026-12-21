@@ -14,6 +14,7 @@ import 'package:m3e_collection/m3e_collection.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'backend/api.dart';
+import 'core/cache/desktop_memory.dart';
 import 'core/cache/info_cache.dart';
 import 'core/utils/logger.dart';
 import 'core/utils/media_cache.dart';
@@ -112,7 +113,10 @@ import 'frontend/widgets/floating_call_badge.dart';
 import 'frontend/widgets/floating_video_note.dart';
 
 final api = Api();
-final accountModule = AccountModule(api);
+final accountModule = AccountModule(api, onAccountReset: () {
+  stickersModule.clear();
+  releaseIdleGraphics();
+});
 final messagesModule = MessagesModule(api);
 final commentsModule = CommentsModule(api);
 final sharedContentModule = SharedContentModule(api);
@@ -195,14 +199,10 @@ void _installLogCapture() {
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.linux)) {
-    PaintingBinding.instance.imageCache
-      ..maximumSize = 400
-      ..maximumSizeBytes = 64 * 1024 * 1024;
-  }
+  configureDesktopImages(
+    PaintingBinding.instance.imageCache,
+    defaultTargetPlatform,
+  );
   await initKolibri();
   DebugTest.parse(args);
   CallNoMute.parse(args);
@@ -460,6 +460,7 @@ class KometAppState extends State<KometApp>
     }
 
     WidgetsBinding.instance.addObserver(this);
+    didChangeMetrics();
     AppThemeModeConfig.current.addListener(_onThemeModeChanged);
     AppAmoled.current.addListener(_onAmoledChanged);
     AppThemeSchedule.current.addListener(_onScheduleChanged);
@@ -702,6 +703,15 @@ class KometAppState extends State<KometApp>
           if (identical(_pendingIncoming, call)) _pendingIncoming = null;
         });
   }
+
+  @override
+  void didChangeMetrics() {
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view != null) unawaited(MacGraphicsBudget.update(view.physicalSize));
+  }
+
+  @override
+  void didHaveMemoryPressure() => releaseIdleGraphics();
 
   @override
   void dispose() {

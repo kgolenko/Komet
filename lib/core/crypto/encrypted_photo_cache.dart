@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../cache/notifier_cache.dart';
 import '../storage/chat_encryption_store.dart';
 import '../utils/download_progress.dart';
 import '../utils/logger.dart';
@@ -71,8 +72,9 @@ class EncryptedPhotoCache {
   static const int _maxAutoBytes = 32 * 1024 * 1024;
   static const int _maxConcurrentAuto = 3;
 
-  final LinkedHashMap<String, ValueNotifier<EncryptedPhotoView?>> _entries =
-      LinkedHashMap();
+  final _entries = NotifierCache<String, EncryptedPhotoView?>(_maxEntries);
+  int _generation = 0;
+  int get size => _entries.length;
   final Map<String, Future<EncryptedPhotoView>> _inFlight = {};
   final Queue<_AutoRequest> _queue = Queue();
   final Set<String> _queued = {};
@@ -82,15 +84,7 @@ class EncryptedPhotoCache {
       _entryFor(cacheName);
 
   ValueNotifier<EncryptedPhotoView?> _entryFor(String cacheName) =>
-      _entries[cacheName] ??= ValueNotifier<EncryptedPhotoView?>(null);
-
-  void _evictStale(String keep) {
-    while (_entries.length > _maxEntries) {
-      final oldest = _entries.keys.first;
-      if (oldest == keep) break;
-      _entries.remove(oldest);
-    }
-  }
+      _entries.obtain(cacheName, () => null);
 
   void request({
     required int accountId,
@@ -103,7 +97,6 @@ class EncryptedPhotoCache {
     if (_entryFor(cacheName).value != null) return;
     if (_inFlight.containsKey(cacheName)) return;
     if (!_queued.add(cacheName)) return;
-    _evictStale(cacheName);
     _queue.add(
       _AutoRequest(
         accountId: accountId,
@@ -131,6 +124,9 @@ class EncryptedPhotoCache {
   }
 
   void clear() {
+    _generation++;
+    _inFlight.clear();
+    _entries.removeIdle();
     _queue.clear();
     _queued.clear();
     for (final entry in _entries.values) {
@@ -175,7 +171,13 @@ class EncryptedPhotoCache {
     if (running != null) return running;
     final future = _resolve(accountId, chatId, cacheName, urlLoader, autoSize);
     _inFlight[cacheName] = future;
-    unawaited(future.whenComplete(() => _inFlight.remove(cacheName)));
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_inFlight[cacheName], future)) {
+          _inFlight.remove(cacheName);
+        }
+      }),
+    );
     return future;
   }
 
@@ -186,6 +188,7 @@ class EncryptedPhotoCache {
     EncryptedPhotoUrlLoader urlLoader,
     int? autoSize,
   ) async {
+    final generation = _generation;
     EncryptedPhotoView view;
     try {
       view = await _decrypt(accountId, chatId, cacheName, urlLoader, autoSize);
@@ -193,6 +196,7 @@ class EncryptedPhotoCache {
       logger.w('encrypted preview $cacheName: $e');
       view = const EncryptedPhotoView.locked();
     }
+    if (generation != _generation) return const EncryptedPhotoView.locked();
     _entryFor(cacheName).value = view;
     return view;
   }

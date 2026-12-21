@@ -48,7 +48,9 @@ class AccountModule {
   final _noticeController = StreamController<AccountNotice>.broadcast();
   bool _loggedIn = false;
 
-  AccountModule(this._api) {
+  final void Function()? onAccountReset;
+
+  AccountModule(this._api, {this.onAccountReset}) {
     _api.stateStream.listen((state) {
       if (state != SessionState.online) _loggedIn = false;
     });
@@ -331,13 +333,18 @@ class AccountModule {
 
     await TokenStorage.clearActiveAccount();
 
-    ContactCache.clear();
-    ComplaintsModule.clear();
-    ContactsModule.clearBlockedCache();
-    banners.clear();
-    chats.resetForAccountSwitch();
+    _clearSessionCaches();
 
     logger.i('Добавление аккаунта: сессия сброшена, активный аккаунт очищен');
+  }
+
+  void _clearSessionCaches() {
+    ContactCache.clear();
+    ComplaintsModule.clear();
+    ContactsModule.clearSessionCaches();
+    banners.clear();
+    chats.resetForAccountSwitch();
+    onAccountReset?.call();
   }
 
   Future<LoginResult> loginWithToken(String token) async {
@@ -346,11 +353,7 @@ class AccountModule {
       await _api.disconnect();
     } catch (_) {}
 
-    ContactCache.clear();
-    ComplaintsModule.clear();
-    ContactsModule.clearBlockedCache();
-    banners.clear();
-    chats.resetForAccountSwitch();
+    _clearSessionCaches();
 
     await _api.connect();
     if (_api.state != SessionState.online) {
@@ -378,11 +381,7 @@ class AccountModule {
     await AppDatabase.setActiveAccount(accountId);
     await TokenStorage.setActiveAccount(accountId);
 
-    ContactCache.clear();
-    ComplaintsModule.clear();
-    ContactsModule.clearBlockedCache();
-    banners.clear();
-    chats.resetForAccountSwitch();
+    _clearSessionCaches();
     await ContactsModule.primeCacheFromDb(accountId);
 
     try {
@@ -429,11 +428,7 @@ class AccountModule {
     if (accountId != null) {
       await removeAccount(accountId);
     }
-    ContactCache.clear();
-    ComplaintsModule.clear();
-    ContactsModule.clearBlockedCache();
-    banners.clear();
-    chats.resetForAccountSwitch();
+    _clearSessionCaches();
   }
 
   Future<void> _logoutOnServer(int? accountId) async {

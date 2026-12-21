@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
+import 'package:komet/core/media/tracked_video_controller.dart';
+import 'package:komet/core/media/image_decode_size.dart';
 
 import '../../../core/utils/haptics.dart';
 import '../../../main.dart' show fileUploader, messagesModule, storiesModule;
@@ -41,7 +43,7 @@ class _StoryComposerScreenState extends State<StoryComposerScreen> {
   }
 
   Future<void> _initVideo() async {
-    final controller = VideoPlayerController.file(widget.file);
+    final controller = TrackedVideoController.file(widget.file);
     _video = controller;
     try {
       await controller.initialize();
@@ -170,8 +172,12 @@ class _StoryComposerScreenState extends State<StoryComposerScreen> {
         ),
       );
     } else {
-      foreground = Image.file(widget.file, fit: BoxFit.contain);
-      backdrop = Image.file(widget.file, fit: BoxFit.cover);
+      final image = fitImageDecode(
+        FileImage(widget.file),
+        viewportImageDecodeSize(context),
+      );
+      foreground = Image(image: image, fit: BoxFit.contain);
+      backdrop = Image(image: image, fit: BoxFit.cover);
     }
     return Stack(
       fit: StackFit.expand,

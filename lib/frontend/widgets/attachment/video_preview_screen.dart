@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
+import 'package:komet/core/media/tracked_video_controller.dart';
 
 import 'package:komet/core/media/gallery_source.dart';
 import 'package:komet/core/media/video_transcoder.dart';
@@ -102,7 +103,7 @@ class _VideoPreviewScreenState extends State<VideoPreviewScreen> {
     _sourceBytes = await file.length().catchError((_) => 0);
     _info = await VideoTranscoder.probe(file.path);
     if (!mounted) return;
-    final controller = VideoPlayerController.file(file);
+    final controller = TrackedVideoController.file(file);
     try {
       await controller.initialize();
     } catch (_) {

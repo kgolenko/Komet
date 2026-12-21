@@ -117,6 +117,21 @@ class RlottieEngine {
   final _idleSlots = <int>{0, 1};
   final _workers = <int, _Worker>{};
 
+  int get reservedBytes => _budget.readyBytes;
+  int get activeClips =>
+      _clips.values.where((job) => job.clip._active > 0).length;
+  int get frameCount =>
+      _clips.values.fold(0, (sum, job) => sum + job.clip._images.length);
+  void clearIdle() => _budget.trimIdle(0);
+
+  void _trimReleasedFrames() {
+    if (defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.linux) {
+      _budget.trimIdle(16 * 1024 * 1024);
+    }
+  }
+
   int _nextId = 0;
   bool? _available;
 
@@ -223,6 +238,7 @@ class RlottieEngine {
     if (job == null || !identical(job.clip, clip)) return;
     if (job.finished.isCompleted) {
       _budget.setActive(job.id, false);
+      _trimReleasedFrames();
       return;
     }
     if (job.keep) {
@@ -415,6 +431,7 @@ class RlottieEngine {
     } else {
       clip.frameCount = count;
       _budget.setActive(job.id, clip._active > 0);
+      if (clip._active == 0) _trimReleasedFrames();
     }
     if (!job.ready.isCompleted) job.ready.complete(null);
     job.finished.complete();

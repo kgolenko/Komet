@@ -20,6 +20,11 @@ class RlottieEngine {
 
   static String? debugLibraryPath;
 
+  int get reservedBytes => 0;
+  int get activeClips => 0;
+  int get frameCount => 0;
+  void clearIdle() {}
+
   bool get available => false;
 
   Future<RlottieClip?> acquire(

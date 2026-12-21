@@ -147,6 +147,9 @@ class LottieHoldScope extends InheritedWidget {
 }
 
 class LottiePlayer extends StatefulWidget {
+  static int _mountedCount = 0;
+  static int get mountedCount => _mountedCount;
+
   final String lottieUrl;
   final String? fallbackUrl;
   final Widget? fallback;
@@ -230,6 +233,7 @@ class _LottiePlayerState extends State<LottiePlayer>
   @override
   void initState() {
     super.initState();
+    LottiePlayer._mountedCount++;
     _native = RlottieEngine.instance.available;
     if (!_native) Lottie.cache.maximumSize = 64;
     _ticker = createTicker(_onTick);
@@ -296,6 +300,7 @@ class _LottiePlayerState extends State<LottiePlayer>
   void dispose() {
     _deferTimer?.cancel();
     _fallbackCompletionTimer?.cancel();
+    LottiePlayer._mountedCount--;
     LottieLoadGovernor.instance.throttled.removeListener(_onGateChanged);
     _scrollState?.removeListener(_onGateChanged);
     _holdState?.removeListener(_onGateChanged);

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 enum WallpaperPattern { orbit, tide, facet }
 
-class WallpaperPatternView extends StatelessWidget {
+class WallpaperPatternView extends StatefulWidget {
   const WallpaperPatternView({
     super.key,
     required this.motif,
@@ -23,44 +23,84 @@ class WallpaperPatternView extends StatelessWidget {
   final double scale;
 
   @override
-  Widget build(BuildContext context) {
-    final sigma = blur * 3 * scale;
-    return RepaintBoundary(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: colors,
-          ),
-        ),
-        child: intensity == 0
-            ? null
-            : ImageFiltered(
-                enabled: sigma > 0,
-                imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: CustomPaint(
-                  isComplex: true,
-                  painter: _PatternPainter(
-                    motif,
-                    ink.withValues(alpha: 0.14 * intensity),
-                    scale,
-                  ),
-                ),
-              ),
-      ),
-    );
-  }
+  State<WallpaperPatternView> createState() => _WallpaperPatternViewState();
 }
 
-class _PatternPainter extends CustomPainter {
-  const _PatternPainter(this.motif, this.color, this.scale);
+class _WallpaperPatternViewState extends State<WallpaperPatternView> {
+  ui.Image? _image;
+  (WallpaperPattern, double, double)? _key;
 
-  final WallpaperPattern motif;
-  final Color color;
-  final double scale;
+  @override
+  void dispose() {
+    _image?.dispose();
+    super.dispose();
+  }
 
-  Path _tile() => switch (motif) {
+  @override
+  Widget build(BuildContext context) {
+    final density = (MediaQuery.devicePixelRatioOf(context) * widget.scale)
+        .clamp(0.5, 4.0);
+    final key = (widget.motif, widget.blur, density);
+    if (_key != key) {
+      final next = _rasterize(density);
+      _image?.dispose();
+      _image = next;
+      _key = key;
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: widget.colors,
+        ),
+      ),
+      child: widget.intensity == 0
+          ? null
+          : CustomPaint(
+              willChange: true,
+              painter: _PatternPainter(
+                _image!,
+                widget.ink.withValues(alpha: 0.14 * widget.intensity),
+                widget.scale,
+              ),
+            ),
+    );
+  }
+
+  ui.Image _rasterize(double density) {
+    final width = (100 * density).ceil();
+    final height = (152 * density).ceil();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(width / 100, height / 152);
+    final tile = _tile();
+    final paint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.4;
+    if (widget.blur > 0) {
+      paint.maskFilter = MaskFilter.blur(BlurStyle.normal, widget.blur * 3);
+    }
+    for (final offset in const [
+      Offset.zero,
+      Offset(100, 0),
+      Offset(50, 76),
+      Offset(0, 152),
+      Offset(100, 152),
+    ]) {
+      canvas.drawPath(tile.shift(offset), paint);
+    }
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  Path _tile() => switch (widget.motif) {
     WallpaperPattern.orbit =>
       Path()
         ..addOval(const Rect.fromLTWH(-12, -12, 24, 24))
@@ -98,32 +138,43 @@ class _PatternPainter extends CustomPainter {
         ..moveTo(-33, -7)
         ..lineTo(-29, -15),
   };
+}
+
+class _PatternPainter extends CustomPainter {
+  const _PatternPainter(this.image, this.color, this.scale);
+
+  final ui.Image image;
+  final Color color;
+  final double scale;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final tile = _tile();
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.4;
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.scale(scale);
-    for (var row = 0; row * 76 < size.height / scale + 40; row++) {
-      canvas.save();
-      canvas.translate(row.isEven ? 0 : 50, row * 76.0);
-      for (var x = 0; x < size.width / scale + 40; x += 100) {
-        canvas.drawPath(tile, paint);
-        canvas.translate(100, 0);
-      }
-      canvas.restore();
+    final matrix = Matrix4.identity()
+      ..scaleByDouble(
+        100 * scale / image.width,
+        152 * scale / image.height,
+        1,
+        1,
+      );
+    final shader = ImageShader(
+      image,
+      TileMode.repeated,
+      TileMode.repeated,
+      matrix.storage,
+    );
+    try {
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()
+          ..shader = shader
+          ..colorFilter = ColorFilter.mode(color, BlendMode.srcIn),
+      );
+    } finally {
+      shader.dispose();
     }
-    canvas.restore();
   }
 
   @override
   bool shouldRepaint(_PatternPainter old) =>
-      motif != old.motif || color != old.color || scale != old.scale;
+      image != old.image || color != old.color || scale != old.scale;
 }

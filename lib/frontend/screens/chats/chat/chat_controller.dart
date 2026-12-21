@@ -739,20 +739,28 @@ class ChatController extends ChangeNotifier {
     required void Function() onSenderNames,
   }) async {
     final onlyVisible = !KometSettings.viewDeleted.value;
+    final generation = _historyWindowGeneration;
+    bool current() =>
+        isMounted() &&
+        generation == _historyWindowGeneration &&
+        _cacheGeneration == MessageSessionCache.generation;
+
+    final fullDecoded = await loadInitialFromDb(onlyVisible: onlyVisible);
+    if (!current()) return;
+    onApplyMerged(fullDecoded);
+
     final cachedRows = await AppDatabase.loadChat(myId, chatId);
+    if (!current()) return;
     final preview =
         cachedRows.isEmpty || !AppDatabase.chatRowIsInList(cachedRows.first);
     if (preview) {
       onPreview();
       if (cachedRows.isEmpty) {
         await chats.ensureChatCached(api, myId, chatId);
+        if (!current()) return;
       }
       await chats.subscribeChat(api, chatId);
-    }
-
-    final fullDecoded = await loadInitialFromDb(onlyVisible: onlyVisible);
-    if (isMounted()) {
-      onApplyMerged(fullDecoded);
+      if (!current()) return;
     }
 
     if (fullDecoded.isNotEmpty &&
@@ -767,14 +775,14 @@ class ChatController extends ChangeNotifier {
 
     try {
       final serverMessages = await _messagesApi.fetchHistory(myId, chatId);
+      if (!current()) return;
       chats.markHistoryFetched(chatId);
       if (KometSettings.viewDeleted.value) {
         await chats.reconcileDeletedFromFetch(myId, chatId, serverMessages);
       }
       final updatedDecoded = await loadInitialFromDb(onlyVisible: onlyVisible);
-      if (isMounted()) {
-        onApplyMerged(updatedDecoded, markLoaded: true);
-      }
+      if (!current()) return;
+      onApplyMerged(updatedDecoded, markLoaded: true);
       unawaited(chats.reconcileLastMessageIfPlaceholder(myId, chatId));
       onSenderNames();
     } catch (e) {
@@ -787,6 +795,10 @@ class ChatController extends ChangeNotifier {
 
   @override
   void dispose() {
+    isMounted = () => false;
+    _historyWindowGeneration++;
+    messages = [];
+    gaps.clear();
     messagesRev.dispose();
     super.dispose();
   }

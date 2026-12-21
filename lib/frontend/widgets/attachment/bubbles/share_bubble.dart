@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/utils/haptics.dart';
 import '../../../../core/utils/link_opener.dart';
 import '../../../../models/attachment.dart';
+import '../../../../core/media/image_decode_size.dart';
 import 'bubble_context.dart';
 
 class ShareBubble extends StatelessWidget {
@@ -44,14 +45,19 @@ class ShareBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (imageUrl.isNotEmpty)
-              CachedNetworkImage(
-                imageUrl: imageUrl,
+              Image(
+                image: fitImageDecode(
+                  CachedNetworkImageProvider(imageUrl),
+                  imageDecodeSize(
+                    const Size(280, 140),
+                    MediaQuery.devicePixelRatioOf(context),
+                    maxLongSide: 512,
+                  ),
+                ),
                 width: 280,
                 height: 140,
                 fit: BoxFit.cover,
-                memCacheWidth: 512,
-                fadeInDuration: const Duration(milliseconds: 120),
-                errorWidget: (_, _, _) => const SizedBox.shrink(),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),

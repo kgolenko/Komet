@@ -21,7 +21,32 @@ class MessageSessionCache {
   static final _store = <(int, int), CachedChatMessages>{};
   static int _bytes = 0;
   static int _generation = 0;
+  static (int, int)? _warming;
+  static int _warmGeneration = 0;
 
+  static Future<void> warm(
+    int accountId,
+    int chatId,
+    Future<List<CachedMessage>> Function() read,
+  ) async {
+    final key = (accountId, chatId);
+    if (_warming != null || _store.containsKey(key)) return;
+    final generation = ++_warmGeneration;
+    _warming = key;
+    try {
+      final messages = await read();
+      if (generation == _warmGeneration &&
+          _warming == key &&
+          !_store.containsKey(key)) {
+        save(accountId, chatId, messages, reachedStart: false);
+      }
+    } finally {
+      if (generation == _warmGeneration && _warming == key) _warming = null;
+    }
+  }
+
+  static int get length => _store.length;
+  static int get estimatedBytes => _bytes;
   static int get generation => _generation;
 
   static CachedChatMessages? get(int accountId, int chatId) {
@@ -87,9 +112,13 @@ class MessageSessionCache {
     _bytes -= _store.remove(key)?._estimatedBytes ?? 0;
   }
 
-  static void remove(int accountId, int chatId) => _remove((accountId, chatId));
+  static void remove(int accountId, int chatId) {
+    if (_warming == (accountId, chatId)) _warming = null;
+    _remove((accountId, chatId));
+  }
 
   static void clearAll({bool accountChanged = true}) {
+    _warming = null;
     _store.clear();
     _bytes = 0;
     if (accountChanged) _generation++;

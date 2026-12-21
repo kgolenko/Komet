@@ -58,7 +58,10 @@ Future<StoryOwnerInfo?> fetchStoryOwnerInfo(StoryOwner owner) async {
     return avatar == null ? null : StoryOwnerInfo(name: '', avatarUrl: avatar);
   }
 
-  final chat = await ChatInfoFetch.get(owner.ownerId);
+  final chat = await ChatInfoFetch.get(
+    owner.ownerId,
+    staleWhileRevalidate: true,
+  );
   if (chat == null) return null;
   final title = (chat.raw['title'] as String?)?.trim();
   if (title == null || title.isEmpty) return null;

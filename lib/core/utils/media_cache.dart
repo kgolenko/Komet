@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../cache/notifier_cache.dart';
 import '../config/app_media_cache.dart';
 import '../storage/app_instance.dart';
 import 'media_cache_storage.dart';
@@ -21,7 +22,8 @@ class MediaCache {
   static final Map<String, Future<File?>> _inFlight = {};
   static final Map<String, int> _readers = {};
   static final Set<String> _present = {};
-  static final Map<String, ValueNotifier<bool>> _presence = {};
+  static final _presence = NotifierCache<String, bool>(256);
+  static int get presenceCount => _presence.length;
   static final _removed = StreamController<String>.broadcast();
   static Stream<String> get removed => _removed.stream;
 
@@ -32,7 +34,7 @@ class MediaCache {
     _timer?.cancel();
     _timer = null;
     _present.clear();
-    _presence.clear();
+    _presence.removeIdle();
   }
 
   static Future<MediaCacheStorage> _open() async {
@@ -289,19 +291,21 @@ class MediaCache {
     MediaCategory? category,
   }) {
     final key = _key(name, category);
-    return _presence.putIfAbsent(key, () {
-      final notifier = ValueNotifier(_present.contains(key));
-      if (!notifier.value) {
+    return _presence.obtain(key, () {
+      final present = _present.contains(key);
+      if (!present) {
         _lookup(name, category, touch: false).ignore();
       }
-      return notifier;
+      return present;
     });
   }
 
   static void _mark(File file, bool present) {
     final key = p.join(p.basename(file.parent.path), p.basename(file.path));
     if (present) {
+      _present.remove(key);
       _present.add(key);
+      if (_present.length > 2048) _present.remove(_present.first);
     } else {
       _present.remove(key);
     }
