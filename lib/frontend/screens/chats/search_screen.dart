@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../main.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../../backend/api.dart';
 import '../../../backend/modules/chats.dart';
 import '../../../backend/modules/contacts.dart';
@@ -487,11 +488,19 @@ class _SearchPanelState extends State<SearchPanel> {
 
   Widget _buildBody(ColorScheme cs) {
     if (_query.isEmpty) {
-      return _buildHint(cs, Symbols.search, 'Начните вводить запрос');
+      return _buildHint(
+        cs,
+        Symbols.search,
+        AppLocalizations.of(context)!.desktopSearchPrompt,
+      );
     }
     if (_loading) return const Center(child: SmallSpinner(size: 36));
     if (_results.isEmpty) {
-      return _buildHint(cs, Symbols.search_off, 'Ничего не найдено');
+      return _buildHint(
+        cs,
+        Symbols.search_off,
+        AppLocalizations.of(context)!.desktopSearchEmpty,
+      );
     }
     final desktop = isDesktopPlatform;
     final headerHeight = _headerHeight;
@@ -593,7 +602,11 @@ class _SearchPanelState extends State<SearchPanel> {
       children: [
         Icon(icon, size: 48, color: cs.outline),
         const SizedBox(height: 12),
-        Text(text, style: TextStyle(color: cs.outline, fontSize: 15)),
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: cs.onSurfaceVariant, fontSize: 15),
+        ),
       ],
     ),
   );

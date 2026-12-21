@@ -835,6 +835,141 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationsQuit => 'Quit';
 
   @override
+  String get desktopSavedMessages => 'Saved messages';
+
+  @override
+  String get desktopEmptyList => 'Nothing here yet…';
+
+  @override
+  String get desktopArchiveTitle => 'Archive';
+
+  @override
+  String get desktopFolderRail => 'Folders beside the chat list';
+
+  @override
+  String get desktopAllChats => 'All chats';
+
+  @override
+  String get desktopEditFolders => 'Edit folders';
+
+  @override
+  String get desktopNewFolder => 'New folder';
+
+  @override
+  String desktopDeleteFolder(String name) {
+    return 'Delete “$name”? Your chats will stay where they are.';
+  }
+
+  @override
+  String get desktopDeleteFolderFailed => 'Could not delete folder';
+
+  @override
+  String get desktopFolderEmpty => 'No chats in this folder yet';
+
+  @override
+  String get desktopChatsEmpty => 'No chats yet';
+
+  @override
+  String get desktopArchiveEmpty => 'No archived chats';
+
+  @override
+  String get desktopSelectChat => 'Choose a chat';
+
+  @override
+  String get desktopSearchPrompt => 'Start typing to search';
+
+  @override
+  String get desktopSearchEmpty => 'No results found';
+
+  @override
+  String get desktopArchive => 'Archive';
+
+  @override
+  String get desktopUnarchive => 'Unarchive';
+
+  @override
+  String get desktopArchived => 'Chat archived';
+
+  @override
+  String get desktopUnarchived => 'Chat unarchived';
+
+  @override
+  String desktopArchivedMany(int count) {
+    return 'Chats archived ($count)';
+  }
+
+  @override
+  String desktopUnarchivedMany(int count) {
+    return 'Chats unarchived ($count)';
+  }
+
+  @override
+  String get desktopMute => 'Mute notifications';
+
+  @override
+  String get desktopUnmute => 'Unmute notifications';
+
+  @override
+  String get desktopMuteHour => 'For an hour';
+
+  @override
+  String get desktopMuteDay => 'For a day';
+
+  @override
+  String get desktopMuteForever => 'Indefinitely';
+
+  @override
+  String get desktopMarkRead => 'Mark as read';
+
+  @override
+  String get desktopMarkUnreadFailed => 'Could not mark as unread';
+
+  @override
+  String get desktopReadAll => 'Mark all as read';
+
+  @override
+  String get desktopReadDone => 'All chats marked as read';
+
+  @override
+  String get desktopNoUnread => 'No unread chats';
+
+  @override
+  String get desktopShortcuts => 'Keyboard shortcuts';
+
+  @override
+  String get desktopShortcutMove => 'Highlight a chat';
+
+  @override
+  String get desktopShortcutOpen => 'Open highlighted chat';
+
+  @override
+  String get desktopShortcutFolder => 'Switch folders (1 for all chats)';
+
+  @override
+  String get desktopShortcutNext => 'Next chat';
+
+  @override
+  String get desktopShortcutPrevious => 'Previous chat';
+
+  @override
+  String get desktopShortcutClose => 'Close chat';
+
+  @override
+  String get desktopShortcutSettings => 'Open settings';
+
+  @override
+  String get desktopShortcutEscape => 'Dismiss panel or search';
+
+  @override
+  String get desktopShortcutSearch => 'Search chats';
+
+  @override
+  String get desktopShortcutChatSearch => 'Search in chat';
+
+  @override
+  String get desktopShortcutUnread => 'Next unread chat';
+
+  @override
   String get notificationsRead => 'Mark as read';
 
   @override

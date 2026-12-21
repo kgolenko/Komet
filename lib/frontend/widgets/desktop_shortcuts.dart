@@ -21,6 +21,12 @@ class DesktopShortcuts extends StatelessWidget {
     this.onChatSearch,
     this.onNextUnreadChat,
     this.onCopy,
+    this.onMoveChat,
+    this.onOpenChat,
+    this.onSwitchChat,
+    this.onFolder,
+    this.onCloseChat,
+    this.onSettings,
     required this.child,
   });
 
@@ -31,6 +37,12 @@ class DesktopShortcuts extends StatelessWidget {
   final bool Function()? onChatSearch;
   final bool Function()? onNextUnreadChat;
   final bool Function()? onCopy;
+  final bool Function(int direction)? onMoveChat;
+  final bool Function()? onOpenChat;
+  final bool Function(int direction)? onSwitchChat;
+  final bool Function(int number)? onFolder;
+  final bool Function()? onCloseChat;
+  final bool Function()? onSettings;
   final Widget child;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
@@ -45,7 +57,11 @@ class DesktopShortcuts extends StatelessWidget {
         ? keyboard.isMetaPressed && !keyboard.isControlPressed
         : keyboard.isControlPressed && !keyboard.isMetaPressed;
     final bool? handled;
-    if (keyboard.isShiftPressed) {
+    if (key == LogicalKeyboardKey.tab &&
+        keyboard.isControlPressed &&
+        !keyboard.isMetaPressed) {
+      handled = onSwitchChat?.call(keyboard.isShiftPressed ? -1 : 1);
+    } else if (keyboard.isShiftPressed) {
       handled =
           command &&
           ((key == LogicalKeyboardKey.keyJ &&
@@ -56,10 +72,32 @@ class DesktopShortcuts extends StatelessWidget {
         LogicalKeyboardKey.keyK => onCommandK?.call(),
         LogicalKeyboardKey.keyF => onChatSearch?.call(),
         LogicalKeyboardKey.keyC => onCopy?.call(),
+        LogicalKeyboardKey.comma when onSettings != null => onSettings!(),
+        LogicalKeyboardKey.keyW when onCloseChat != null => onCloseChat!(),
+        _
+            when onFolder != null &&
+                key.keyId >= LogicalKeyboardKey.digit1.keyId &&
+                key.keyId <= LogicalKeyboardKey.digit9.keyId =>
+          onFolder!(key.keyId - LogicalKeyboardKey.digit0.keyId),
         _ => onCommandKey?.call(key),
       };
     } else if (!keyboard.isMetaPressed && !keyboard.isControlPressed) {
-      handled = key == LogicalKeyboardKey.escape && onEscape?.call() == true;
+      if (key == LogicalKeyboardKey.escape) {
+        handled = onEscape?.call();
+      } else {
+        final focus = FocusManager.instance.primaryFocus?.context;
+        if (focus?.widget is EditableText ||
+            focus?.findAncestorWidgetOfExactType<EditableText>() != null) {
+          return KeyEventResult.ignored;
+        }
+        handled = switch (key) {
+          LogicalKeyboardKey.arrowUp => onMoveChat?.call(-1),
+          LogicalKeyboardKey.arrowDown => onMoveChat?.call(1),
+          LogicalKeyboardKey.enter ||
+          LogicalKeyboardKey.numpadEnter => onOpenChat?.call(),
+          _ => false,
+        };
+      }
     } else {
       return KeyEventResult.ignored;
     }

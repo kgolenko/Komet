@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../widgets/connection_status.dart';
+import '../../widgets/desktop_shortcuts.dart';
+import '../../../core/config/desktop_folders.dart';
 
 import '../../../core/config/app_appearance.dart';
 import '../../../core/config/app_bubble_behavior.dart';
@@ -125,6 +127,26 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
               const SizedBox(height: 12),
             ],
             const _VisualStyleCard(),
+            if (isDesktopPlatform) ...[
+              const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: Listenable.merge([
+                  AppVisualStyle.current,
+                  DesktopFolders.standard.current,
+                  DesktopFolders.telegram.current,
+                ]),
+                builder: (context, _) => SettingsCard(
+                  children: [
+                    SettingsToggleTile(
+                      icon: Symbols.folder,
+                      label: l10n.desktopFolderRail,
+                      value: DesktopFolders.setting.current.value,
+                      onChanged: DesktopFolders.setting.save,
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (!AppVisualStyle.isTelegram) ...[
               const SizedBox(height: 12),
               const _ChatChromeCard(),
