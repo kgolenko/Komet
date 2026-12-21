@@ -301,6 +301,7 @@ void main(List<String> args) async {
   }
   final initialAccentSeed = await accentFuture;
   await Future.wait<dynamic>([
+    ChatWallpaperStore.instance.load(),
     TelegramAccent.setting.load(),
     bubbleShapeFuture,
     bubbleBehaviorFuture,
@@ -1178,6 +1179,7 @@ class KometAppState extends State<KometApp>
                   child: DesktopShortcuts(
                     onEscape: () =>
                         ChatListScreen.closeSearch() ||
+                        ChatListScreen.closeSettingsTab() ||
                         ChatScreen.dismissDesktopChat(),
                     onCommandK: ChatListScreen.openSearch,
                     onChatSearch: ChatScreen.openDesktopSearch,

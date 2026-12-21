@@ -1761,6 +1761,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get contactProfileRecentlyActive => 'Был(-а) недавно';
 
   @override
+  String get contactProfileActionWrite => 'Написать';
+
+  @override
   String get contactProfileActionChat => 'Чат';
 
   @override

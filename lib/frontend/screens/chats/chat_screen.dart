@@ -273,6 +273,7 @@ class ReplyRequest {
 }
 
 class ChatScreen extends StatefulWidget {
+  final int? accountId;
   final int chatId;
   final String name;
   final String imageUrl;
@@ -291,6 +292,7 @@ class ChatScreen extends StatefulWidget {
 
   const ChatScreen({
     super.key,
+    this.accountId,
     required this.chatId,
     required this.name,
     required this.imageUrl,
@@ -787,6 +789,7 @@ class _ChatScreenState extends State<ChatScreen>
   void initState() {
     super.initState();
     _previewChat = widget.channelSubscribed == false;
+    if (!_commentsMode) _wallpaper = _effectiveWallpaper(widget.accountId ?? 0);
     _chatController.chatId = widget.chatId;
     _chatController.isMounted = () => mounted;
     final post = widget.postMessage;
@@ -1025,6 +1028,7 @@ class _ChatScreenState extends State<ChatScreen>
     final p = await AppDatabase.loadActiveProfile();
     if (!mounted) return;
     _myId = p?.id ?? 0;
+    if (!_commentsMode) unawaited(_loadWallpaper());
     _restoreDesktopPanel();
     _mentionPanel.update();
     await _chatController.loadEditTimeout();
@@ -1041,7 +1045,6 @@ class _ChatScreenState extends State<ChatScreen>
     _restoreDraft();
     _draftController.addListener(_scheduleDraftSave);
     unawaited(_loadPeerKind());
-    unawaited(_loadWallpaper());
     unawaited(_loadEncryption());
     unawaited(_refreshBadge());
 
@@ -1384,6 +1387,23 @@ class _ChatScreenState extends State<ChatScreen>
       case null:
         break;
     }
+  }
+
+  void _openHeaderProfile() {
+    if (!usesDesktopProfileDialog(context)) {
+      _openChatInfo();
+      return;
+    }
+    unawaited(
+      openChatProfile(
+        context,
+        chatId: widget.chatId,
+        name: _headerName(),
+        imageUrl: _headerAvatarUrl(),
+        chatType: widget.chatType,
+        dialogPeerId: _resolveOtherId(),
+      ),
+    );
   }
 
   void _openChatInfo({ChatInfoTab? initialTab}) {
@@ -3744,6 +3764,12 @@ class _ChatScreenState extends State<ChatScreen>
                                 !_peerIsBot,
                             onClose: widget.onClose,
                             onOpenInfo: _commentsMode ? () {} : _openChatInfo,
+                            onOpenProfile:
+                                !_commentsMode &&
+                                    widget.chatType == 'DIALOG' &&
+                                    widget.chatId != 0
+                                ? _openHeaderProfile
+                                : null,
                             onOpenScheduled: _openScheduledMessages,
                             onCall: _startCall,
                             onMenu: _commentsMode ? (_) {} : _openChatMenu,
@@ -3972,12 +3998,15 @@ class _ChatScreenState extends State<ChatScreen>
     _applyEffectiveWallpaper();
   }
 
+  ChatWallpaper? _effectiveWallpaper(int accountId) {
+    final store = ChatWallpaperStore.instance;
+    return store.get(accountId, widget.chatId) ??
+        store.get(accountId, kGlobalWallpaperChatId);
+  }
+
   void _applyEffectiveWallpaper() {
     if (!mounted) return;
-    final store = ChatWallpaperStore.instance;
-    final wp =
-        store.get(_myId, widget.chatId) ??
-        store.get(_myId, kGlobalWallpaperChatId);
+    final wp = _effectiveWallpaper(_myId);
     if (!identical(wp, _wallpaper)) setState(() => _wallpaper = wp);
   }
 
@@ -4023,7 +4052,9 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted) return;
     final settings = await Navigator.of(context).push<WallpaperImageSettings>(
       MaterialPageRoute(
-        builder: (_) => ChatWallpaperPreviewScreen(imageBytes: bytes),
+        builder: (_) => DesktopEscapeScope.route(
+          child: ChatWallpaperPreviewScreen(imageBytes: bytes),
+        ),
       ),
     );
     if (settings == null || !mounted) return;
@@ -4999,6 +5030,7 @@ class _ChatScreenState extends State<ChatScreen>
     unawaited(
       openContactDialogProfile(
         context,
+        accountId: _myId == 0 ? null : _myId,
         contactId: senderId,
         name: ContactCache.get(senderId) ?? 'User #$senderId',
         avatarUrl: ContactCache.getAvatar(senderId),
@@ -5016,6 +5048,7 @@ class _ChatScreenState extends State<ChatScreen>
     unawaited(
       openContactDialogProfile(
         context,
+        accountId: _myId == 0 ? null : _myId,
         contactId: senderId,
         name:
             forwarded.originalSenderName ??
@@ -5051,6 +5084,7 @@ class _ChatScreenState extends State<ChatScreen>
     openChatSelection(
       Navigator.of(context),
       DesktopChatSelection(
+        accountId: _myId,
         chatId: sourceChatId,
         name: channel?.title ?? forwarded.originalSenderName ?? 'Канал',
         imageUrl: channel?.iconUrl ?? forwarded.originalSenderAvatar ?? '',
@@ -5108,6 +5142,7 @@ class _ChatScreenState extends State<ChatScreen>
       openChatSelection(
         Navigator.of(context),
         DesktopChatSelection(
+          accountId: _myId,
           chatId: sourceChatId,
           name: sourceChat.title ?? l10n.contactProfileActionChat,
           imageUrl: sourceChat.iconUrl ?? '',
@@ -5752,43 +5787,42 @@ class _ChatScreenState extends State<ChatScreen>
         ),
         child: Theme(
           data: isDesktopPlatform ? chatFocusTheme(theme) : theme,
-          child: RepaintBoundary(
-            key: _prank.captureKey,
-            child: ValueListenableBuilder<bool>(
-              valueListenable: AppSwipeBackDesktop.current,
-              builder: (context, desktopSwipe, child) => SwipeToPop(
-                enabled: widget.embedded && desktopSwipe,
-                onPop: widget.onClose,
-                child: child!,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: AppSwipeBackDesktop.current,
+            builder: (context, desktopSwipe, child) => SwipeToPop(
+              enabled: widget.embedded && desktopSwipe,
+              onPop: widget.onClose,
+              child: child!,
+            ),
+            child: AnimatedBuilder(
+              animation: _searchAnim,
+              child: LottieHoldScope(
+                isHeld: _animojiHold,
+                child: underlap ? _buildUnderlapBody() : _buildColorBody(),
               ),
-              child: AnimatedBuilder(
-                animation: _searchAnim,
-                child: LottieHoldScope(
-                  isHeld: _animojiHold,
-                  child: underlap ? _buildUnderlapBody() : _buildColorBody(),
-                ),
-                builder: (context, body) {
-                  final chat = Scaffold(
-                    backgroundColor: cs.surface,
-                    extendBodyBehindAppBar: underlap,
-                    appBar: _buildAppBar(cs),
-                    body: body,
-                  );
-                  if (!isDesktopPlatform) return chat;
-                  return DesktopFileDrop(
-                    canDrop: () => _canStageDesktopAttachments &&
-                        identical(ChatScreen._visibleDesktopChat, this),
-                    onFiles: _stageDesktopFiles,
-                    child: chat,
-                  );
-                },
-              ),
+              builder: (context, body) {
+                final chat = Scaffold(
+                  backgroundColor: cs.surface,
+                  extendBodyBehindAppBar: underlap,
+                  appBar: _buildAppBar(cs),
+                  body: body,
+                );
+                if (!isDesktopPlatform) return chat;
+                return DesktopFileDrop(
+                  canDrop: () => _canStageDesktopAttachments &&
+                      identical(ChatScreen._visibleDesktopChat, this),
+                  onFiles: _stageDesktopFiles,
+                  child: chat,
+                );
+              },
             ),
           ),
         ),
       ),
     );
-    if (!isDesktopPlatform || !widget.embedded) return screen;
+    if (!isDesktopPlatform || !widget.embedded) {
+      return RepaintBoundary(key: _prank.captureKey, child: screen);
+    }
     return ChatPaneTransition(
       boundaryKey: _prank.captureKey,
       chatId: widget.chatId,
@@ -5858,12 +5892,10 @@ class _ChatScreenState extends State<ChatScreen>
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_wallpaper != null)
-                Positioned.fill(
-                  child: ChatWallpaperView(wallpaper: _wallpaper!),
-                )
-              else if (AppVisualStyle.isTelegram)
+              if (AppVisualStyle.isTelegram && (_wallpaper?.isImage ?? true))
                 const DefaultChatWallpaper(),
+              if (_wallpaper case final wallpaper?)
+                ChatWallpaperView(wallpaper: wallpaper),
               Positioned.fill(child: _buildMessagesArea()),
               ValueListenableBuilder<double>(
                 valueListenable: _composerHeight,

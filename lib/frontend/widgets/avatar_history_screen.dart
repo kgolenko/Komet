@@ -2,6 +2,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'desktop_settings_pane.dart';
+
 import '../../backend/modules/contacts.dart';
 import '../../core/utils/media_saver.dart';
 import '../../core/media/image_decode_size.dart';
@@ -30,7 +32,7 @@ class AvatarHistoryScreen extends StatefulWidget {
     final url = currentAvatarUrl;
     if (url == null || url.isEmpty) return Future.value();
     return Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      settingsPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => AvatarHistoryScreen(
           contactId: contactId,

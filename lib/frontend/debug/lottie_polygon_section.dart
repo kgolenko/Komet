@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../widgets/desktop_settings_pane.dart';
 import '../screens/profile/lottie_polygon_screen.dart';
 
 class DebugLottiePolygonSection extends StatelessWidget {
@@ -18,7 +19,7 @@ class DebugLottiePolygonSection extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const LottiePolygonScreen()),
+            settingsPageRoute(builder: (_) => const LottiePolygonScreen()),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 17),

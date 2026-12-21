@@ -35,6 +35,7 @@ import '../../widgets/avatar_history_screen.dart';
 import '../../widgets/chat_info/shared_content_tabs.dart';
 import '../../widgets/connection_status.dart';
 import '../../widgets/custom_notification.dart';
+import '../../widgets/desktop_shortcuts.dart';
 import '../../widgets/formatted_message_text.dart';
 import '../../widgets/reload_on_reconnect.dart';
 import '../../widgets/glossy_pill.dart';
@@ -96,6 +97,7 @@ class ChatInfoScreen extends StatefulWidget {
   final Object? heroTag;
   final bool openedFromChat;
   final bool inDesktopPane;
+  final bool inProfileDialog;
   final bool fromSplitView;
 
   final void Function(String messageId, int time)? onJumpToMessage;
@@ -113,6 +115,7 @@ class ChatInfoScreen extends StatefulWidget {
     this.heroTag,
     this.openedFromChat = false,
     this.inDesktopPane = false,
+    this.inProfileDialog = false,
     this.fromSplitView = false,
     this.onJumpToMessage,
     this.onChatRemoved,
@@ -599,12 +602,15 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Scaffold(
+    final screen = Scaffold(
       backgroundColor: cs.surface,
       floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
       floatingActionButton: const ConnectionSpinner(),
       body: _buildScrollBody(cs),
     );
+    return widget.inDesktopPane
+        ? screen
+        : DesktopEscapeScope.route(child: screen);
   }
 
   static const double _headerAvatarSize = 96;
@@ -855,12 +861,12 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
                   children: [
                     IconButton(
                       icon: Icon(
-                        widget.inDesktopPane
+                        widget.inDesktopPane || widget.inProfileDialog
                             ? Symbols.close
                             : Symbols.arrow_back,
                         color: iconColor,
                       ),
-                      tooltip: widget.inDesktopPane
+                      tooltip: widget.inDesktopPane || widget.inProfileDialog
                           ? MaterialLocalizations.of(context).closeButtonTooltip
                           : MaterialLocalizations.of(context).backButtonTooltip,
                       onPressed: () => Navigator.pop(context),
@@ -1444,9 +1450,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       icon: widget.onSearch == null ? Symbols.chat_bubble : Symbols.search,
       slashedIcon: null,
       slashed: false,
-      label: widget.onSearch == null
-          ? l10n.contactProfileActionChat
-          : l10n.chatPanelSearch,
+      label: widget.onSearch != null
+          ? l10n.chatPanelSearch
+          : widget.inProfileDialog && widget.chatType == 'DIALOG'
+          ? l10n.contactProfileActionWrite
+          : l10n.contactProfileActionChat,
       onTap: widget.onSearch ?? _openChat,
     );
     final leaveBtn = (
@@ -1560,6 +1568,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
   void _openProfileChat({String? messageId, int? time}) {
     _selectChat(
       DesktopChatSelection(
+        accountId: _myId,
         chatId: _mediaChatId,
         name: widget.name,
         imageUrl: widget.imageUrl,
@@ -1571,6 +1580,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
   }
 
   void _selectChat(DesktopChatSelection chat) {
+    if (widget.inProfileDialog) {
+      Navigator.of(context).pop(chat);
+      return;
+    }
     final navigator = Navigator.of(
       context,
       rootNavigator: widget.inDesktopPane,
@@ -2168,6 +2181,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
       return CommonChatsTab(
         key: const ValueKey('tab-common-chats'),
         userId: peerId,
+        accountId: _myId,
         onChatSelected: _selectChat,
         emptyLabel: l10n.chatInfoEmptyGeneralChats,
       );
@@ -2416,6 +2430,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
           ? null
           : () => openContactDialogProfile(
               context,
+              accountId: _myId,
               contactId: member.id,
               name: name,
               avatarUrl: avatar,

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'desktop_settings_pane.dart';
+
 import 'package:komet/l10n/app_localizations.dart';
 import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/config/chat_wallpaper_themes.dart';
@@ -29,7 +31,7 @@ Future<WallpaperPick?> showChatWallpaperSheet(
   required ChatWallpaper? current,
 }) {
   return Navigator.of(context).push<WallpaperPick>(
-    MaterialPageRoute(
+    settingsPageRoute(
       fullscreenDialog: true,
       builder: (_) => ChatWallpaperGalleryScreen(current: current),
     ),

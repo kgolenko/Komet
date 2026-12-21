@@ -2,13 +2,24 @@ import 'package:flutter/material.dart';
 
 import 'adaptive_panes.dart';
 import 'desktop_detail_pane.dart';
+import 'desktop_shortcuts.dart';
+
+MaterialPageRoute<T> settingsPageRoute<T>({
+  required WidgetBuilder builder,
+  RouteSettings? settings,
+  bool fullscreenDialog = false,
+}) => MaterialPageRoute<T>(
+  fullscreenDialog: fullscreenDialog,
+  settings: settings,
+  builder: (context) => DesktopEscapeScope.route(child: builder(context)),
+);
 
 Future<T?> openSettingsSection<T>(
   BuildContext context,
   WidgetBuilder builder, {
   RouteSettings? settings,
 }) {
-  final route = MaterialPageRoute<T>(builder: builder, settings: settings);
+  final route = settingsPageRoute<T>(builder: builder, settings: settings);
   final pane = DesktopDetailPane.maybeOf(context, DesktopDetailKind.settings);
   return pane == null ? Navigator.of(context).push(route) : pane.open(route);
 }

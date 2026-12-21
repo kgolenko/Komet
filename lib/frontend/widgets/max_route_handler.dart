@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../core/utils/link_opener.dart';
+import '../../l10n/app_localizations.dart';
 import '../screens/chats/chat_info_screen.dart';
 import '../screens/chats/chat_list_screen.dart';
+import '../screens/chats/chat_navigation.dart';
 import '../screens/chats/scheduled_messages_screen.dart';
 import '../screens/profile/appearance_screen.dart';
 import '../screens/profile/debug_menu_screen.dart';
@@ -14,6 +16,7 @@ import '../screens/profile/notifications_screen.dart';
 import '../screens/profile/security_screen.dart';
 import '../screens/profile/web_qr_scan_screen.dart';
 import 'custom_notification.dart';
+import 'desktop_shortcuts.dart';
 import 'max_link_nav.dart';
 import 'swipe_route.dart';
 
@@ -160,17 +163,18 @@ Future<bool> openChatInfoById(
   if (!context.mounted) return false;
 
   final title = chat?.title?.trim();
-  return _push(
+  await openChatProfile(
     context,
-    ChatInfoScreen(
-      fromSplitView: ChatListScreen.hasActiveSplitView,
-      chatId: chatId,
-      name: (title != null && title.isNotEmpty) ? title : 'Чат',
-      imageUrl: chat?.iconUrl ?? '',
-      chatType: chat?.type ?? 'CHAT',
-      initialTab: initialTab,
-    ),
+    chatId: chatId,
+    name: (title != null && title.isNotEmpty)
+        ? title
+        : AppLocalizations.of(context)!.hubChatTileTitle,
+    imageUrl: chat?.iconUrl ?? '',
+    chatType: chat?.type ?? 'CHAT',
+    initialTab: initialTab,
+    swipeable: true,
   );
+  return true;
 }
 
 Future<bool> openScheduledMessages(BuildContext context, int chatId) async {
@@ -191,7 +195,7 @@ Future<bool> openScheduledMessages(BuildContext context, int chatId) async {
 }
 
 Future<bool> _push(BuildContext context, Widget screen) async {
-  await pushSwipeable(context, (_) => screen);
+  await pushSwipeable(context, (_) => DesktopEscapeScope.route(child: screen));
   return true;
 }
 

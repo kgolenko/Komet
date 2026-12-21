@@ -8,6 +8,7 @@ import '../../../core/storage/chat_wallpaper_store.dart';
 import '../../widgets/chat_wallpaper_sheet.dart';
 import '../../widgets/chat_wallpaper_view.dart';
 import '../../widgets/custom_notification.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../chats/chat_wallpaper_preview_screen.dart';
 import '../../../core/config/app_fonts.dart';
 import '../../../core/config/app_shape.dart';
@@ -95,7 +96,7 @@ class _ChatBackgroundScreenState extends State<ChatBackgroundScreen> {
     }
     if (!mounted) return;
     final settings = await Navigator.of(context).push<WallpaperImageSettings>(
-      MaterialPageRoute(
+      settingsPageRoute(
         builder: (_) => ChatWallpaperPreviewScreen(imageBytes: bytes),
       ),
     );

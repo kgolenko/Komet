@@ -20,6 +20,7 @@ import '../../../core/utils/logger.dart';
 import '../../../core/utils/media_saver.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../models/attachment.dart';
+import '../../screens/chats/chat_navigation.dart';
 import '../adaptive_shell.dart';
 import '../custom_notification.dart';
 import '../komet_avatar.dart';
@@ -344,12 +345,14 @@ Future<void> _downloadAttachment(
 
 class CommonChatsTab extends StatefulWidget {
   final ValueChanged<DesktopChatSelection> onChatSelected;
+  final int accountId;
   final int userId;
   final String emptyLabel;
 
   const CommonChatsTab({
     super.key,
     required this.onChatSelected,
+    required this.accountId,
     required this.userId,
     required this.emptyLabel,
   });
@@ -405,18 +408,6 @@ class _CommonChatsTabState extends State<CommonChatsTab>
     });
   }
 
-  void _openChat(CommonChatEntry chat) {
-    final type = chat.type == 'CHANNEL' ? 'CHANNEL' : 'CHAT';
-    widget.onChatSelected(
-      DesktopChatSelection(
-        chatId: chat.id,
-        name: chat.title,
-        imageUrl: chat.iconUrl ?? '',
-        chatType: type,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -454,18 +445,36 @@ class _CommonChatsTabState extends State<CommonChatsTab>
         ? l10n.chatInfoOnlineOfTotal('$online', '$total')
         : l10n.sharedMembersCount(total);
 
+    final selection = DesktopChatSelection(
+      accountId: widget.accountId,
+      chatId: chat.id,
+      name: chat.title,
+      imageUrl: chat.iconUrl ?? '',
+      chatType: chat.type == 'CHANNEL' ? 'CHANNEL' : 'CHAT',
+    );
     return InkWell(
-      onTap: () => _openChat(chat),
+      onTap: () => widget.onChatSelected(selection),
       borderRadius: BorderRadius.circular(14),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            KometAvatar(
-              name: chat.title,
-              imageUrl: chat.iconUrl,
-              size: 46,
-              fontSize: 18,
+            GestureDetector(
+              onTap: usesDesktopProfileDialog(context)
+                  ? () => openChatProfile(
+                      context,
+                      chatId: selection.chatId,
+                      name: selection.name,
+                      imageUrl: selection.imageUrl,
+                      chatType: selection.chatType,
+                    )
+                  : null,
+              child: KometAvatar(
+                name: chat.title,
+                imageUrl: chat.iconUrl,
+                size: 46,
+                fontSize: 18,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

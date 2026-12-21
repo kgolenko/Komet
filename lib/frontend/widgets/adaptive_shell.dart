@@ -29,6 +29,7 @@ class AdaptiveShell extends StatefulWidget {
 }
 
 class DesktopChatSelection {
+  final int? accountId;
   final int chatId;
   final String name;
   final String imageUrl;
@@ -38,6 +39,7 @@ class DesktopChatSelection {
   final int? initialMessageTime;
 
   const DesktopChatSelection({
+    this.accountId,
     required this.chatId,
     required this.name,
     required this.imageUrl,
@@ -175,6 +177,7 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
         final chat = switch (_selected) {
           final selected? => ChatScreen(
             key: ValueKey((selected.chatId, selected.initialMessageId)),
+            accountId: selected.accountId,
             chatId: selected.chatId,
             name: selected.name,
             imageUrl: selected.imageUrl,

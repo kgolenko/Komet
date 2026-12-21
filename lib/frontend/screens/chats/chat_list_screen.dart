@@ -293,6 +293,18 @@ class ChatListScreen extends StatefulWidget {
     return true;
   }
 
+  static bool closeSettingsTab() {
+    final root = _root;
+    if (root == null ||
+        !root.mounted ||
+        root._currentNavIndex != 3 ||
+        ModalRoute.isCurrentOf(root.context) != true) {
+      return false;
+    }
+    root._onNavTabSelected(0);
+    return true;
+  }
+
   static bool openSettingsShortcut() {
     if (_desktopList == null) return false;
     openDesktopSettings();
@@ -323,6 +335,19 @@ class ChatListScreen extends StatefulWidget {
         root._wide &&
         root.widget.onChatSelected != null &&
         ModalRoute.isCurrentOf(root.context) == true;
+  }
+
+  static void revealSplitView(NavigatorState navigator) {
+    final root = _root;
+    if (root == null ||
+        !root.mounted ||
+        !root._wide ||
+        root.widget.onChatSelected == null) {
+      return;
+    }
+    final route = ModalRoute.of(root.context);
+    if (route == null || route.navigator != navigator || !route.isActive) return;
+    navigator.popUntil((candidate) => candidate == route);
   }
 
   static bool selectDesktopChat(DesktopChatSelection selection) {
@@ -1734,6 +1759,7 @@ class _ChatListScreenState extends State<ChatListScreen>
         ? _dialogPeerId(chat)
         : null;
     return DesktopChatSelection(
+      accountId: chat.accountId,
       chatId: chat.id,
       name: switch (peerId) {
         final id? => ContactCache.get(id) ?? chat.title ?? 'Пользователь',
@@ -1772,6 +1798,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     final navigator = Navigator.of(context);
     final route = SwipeRoute<void>(
       builder: (_) => ChatScreen(
+        accountId: selection.accountId,
         chatId: selection.chatId,
         name: selection.name,
         imageUrl: selection.imageUrl,
@@ -4397,6 +4424,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     if (!mounted) return;
 
     final selection = DesktopChatSelection(
+      accountId: profile.id,
       chatId: chatId,
       name:
           chat?.title ??
@@ -4413,6 +4441,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     pushSwipeable(
       context,
       (_) => ChatScreen(
+        accountId: selection.accountId,
         chatId: selection.chatId,
         name: selection.name,
         imageUrl: selection.imageUrl,
@@ -4527,6 +4556,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     openChatSelection(
       Navigator.of(context),
       DesktopChatSelection(
+        accountId: _profile?.id,
         chatId: 0,
         name: AppLocalizations.of(context)!.desktopSavedMessages,
         imageUrl: self?.iconUrl ?? '',

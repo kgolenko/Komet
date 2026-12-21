@@ -411,7 +411,7 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                               onTap: () {
                                 Navigator.push(
                                   context,
-                                  MaterialPageRoute(
+                                  settingsPageRoute(
                                     builder: (context) =>
                                         AppDigitalIdNative.current.value ||
                                             !webViewSupported

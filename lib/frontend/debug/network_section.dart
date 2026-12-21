@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../main.dart';
+import '../widgets/desktop_settings_pane.dart';
 import '../screens/profile/traffic_monitor_screen.dart';
 import '../widgets/connection_status.dart';
 import 'debug_toggle_tile.dart';
@@ -82,7 +83,7 @@ class DebugNetworkSection extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const TrafficMonitorScreen()),
+                settingsPageRoute(builder: (_) => const TrafficMonitorScreen()),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(

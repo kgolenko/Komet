@@ -44,6 +44,7 @@ class ChatHeaderRow extends StatelessWidget {
   final bool showCall;
   final VoidCallback? onClose;
   final VoidCallback onOpenInfo;
+  final VoidCallback? onOpenProfile;
   final VoidCallback onOpenScheduled;
   final VoidCallback onCall;
   final void Function(BuildContext) onMenu;
@@ -71,6 +72,7 @@ class ChatHeaderRow extends StatelessWidget {
     required this.showCall,
     required this.onClose,
     required this.onOpenInfo,
+    this.onOpenProfile,
     required this.onOpenScheduled,
     required this.onCall,
     required this.onMenu,
@@ -137,7 +139,7 @@ class ChatHeaderRow extends StatelessWidget {
               blurSigma: _pillBlur,
               liquid: liquid,
               backdropKey: backdropKey,
-              onTap: onOpenInfo,
+              onTap: onOpenProfile ?? onOpenInfo,
               padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
               child: Row(
                 children: [
@@ -308,7 +310,7 @@ class ChatHeaderRow extends StatelessWidget {
         ),
         Expanded(
           child: InkWell(
-            onTap: onOpenInfo,
+            onTap: onOpenProfile ?? onOpenInfo,
             child: Row(
               children: [
                 _withOnlineDot(

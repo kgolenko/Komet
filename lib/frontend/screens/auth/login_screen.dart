@@ -18,6 +18,7 @@ import '../profile/debug_menu_screen.dart';
 import '../digital_id/digital_id_web_screen.dart';
 import '../../widgets/custom_notification.dart';
 import '../../widgets/adaptive_shell.dart';
+import '../../widgets/desktop_settings_pane.dart';
 import '../../widgets/sheet_helpers.dart';
 import '../../widgets/small_spinner.dart';
 import '../../../backend/api.dart';
@@ -123,7 +124,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _logoTapCount = 0;
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (context) => const DebugMenuScreen()),
+        settingsPageRoute(builder: (context) => const DebugMenuScreen()),
       );
     }
   }
@@ -596,7 +597,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     Navigator.pop(sheetContext);
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      settingsPageRoute(
                         builder: (context) => const SpoofScreen(),
                       ),
                     );

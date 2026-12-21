@@ -1758,6 +1758,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get contactProfileRecentlyActive => 'Recently active';
 
   @override
+  String get contactProfileActionWrite => 'Message';
+
+  @override
   String get contactProfileActionChat => 'Chat';
 
   @override
