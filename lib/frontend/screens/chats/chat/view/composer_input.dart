@@ -261,19 +261,8 @@ class ComposerInputBar extends StatelessWidget {
         children: [
           if (editing != null)
             _editPreview(context, editing)
-          else ...[
-            AnimatedSize(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.bottomCenter,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [_messagePreview(cs, forwards), ?attachmentPreview],
-              ),
-            ),
-          ],
+          else
+            _composerPreview(context, forwards),
           Padding(
             key: const ValueKey('composer-controls'),
             padding: EdgeInsets.symmetric(
@@ -821,9 +810,22 @@ class ComposerInputBar extends StatelessWidget {
     );
   }
 
-  Widget _messagePreview(ColorScheme cs, List<CachedMessage> forwards) {
-    if (forwards.isNotEmpty) return _forwardPreview(cs, forwards);
-    return _replyPreview(cs);
+  Widget _composerPreview(BuildContext context, List<CachedMessage> forwards) {
+    final cs = Theme.of(context).colorScheme;
+    final preview = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        forwards.isNotEmpty ? _forwardPreview(cs, forwards) : _replyPreview(cs),
+        ?attachmentPreview,
+      ],
+    );
+    if (MediaQuery.disableAnimationsOf(context)) return preview;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.bottomCenter,
+      child: preview,
+    );
   }
 
   Widget _forwardPreview(ColorScheme cs, List<CachedMessage> messages) {

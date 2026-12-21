@@ -69,11 +69,15 @@ void main() {
     uploadStatus.dispose();
   });
 
-  Future<double> pumpBar(WidgetTester tester, ComposerStyle style) async {
+  Future<double> pumpBar(
+    WidgetTester tester,
+    ComposerStyle style, {
+    bool reducedMotion = false,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
-          data: const MediaQueryData(),
+          data: MediaQueryData(disableAnimations: reducedMotion),
           child: Scaffold(
             body: Align(
               alignment: Alignment.bottomCenter,
@@ -199,6 +203,39 @@ void main() {
     tester,
   ) async {
     expect(await pumpBar(tester, ComposerStyle.materialYou), kToolbarHeight);
+  });
+
+  testWidgets('reduced motion resizes the composer and preview immediately', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(741, 600);
+    addTearDown(tester.view.reset);
+    final height = await pumpBar(
+      tester,
+      ComposerStyle.materialYou,
+      reducedMotion: true,
+    );
+    final bar = find.byType(ComposerInputBar);
+    tester.view.physicalSize = const Size(420, 600);
+    await tester.pump();
+    expect(tester.getSize(bar), Size(420, height));
+
+    forwards.value = const [
+      CachedMessage(
+        id: '1',
+        accountId: 1,
+        chatId: 2,
+        senderId: 1,
+        text: 'Synthetic preview',
+        time: 100,
+      ),
+    ];
+    await tester.pump();
+    expect(tester.getSize(bar).height, greaterThan(height));
+    forwards.value = const [];
+    await tester.pump();
+    expect(tester.getSize(bar).height, height);
   });
 
   testWidgets('the glossy composer keeps its taller pill layout', (
