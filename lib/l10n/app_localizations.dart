@@ -2582,6 +2582,72 @@ abstract class AppLocalizations {
   /// **'Experimental — living bars beneath the interface'**
   String get appearanceSpectrumSubtitle;
 
+  /// No description provided for @telegramAccentHarbor.
+  ///
+  /// In en, this message translates to:
+  /// **'Harbor'**
+  String get telegramAccentHarbor;
+
+  /// No description provided for @telegramAccentLagoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Lagoon'**
+  String get telegramAccentLagoon;
+
+  /// No description provided for @telegramAccentFern.
+  ///
+  /// In en, this message translates to:
+  /// **'Fern'**
+  String get telegramAccentFern;
+
+  /// No description provided for @telegramAccentSaffron.
+  ///
+  /// In en, this message translates to:
+  /// **'Saffron'**
+  String get telegramAccentSaffron;
+
+  /// No description provided for @telegramAccentEmber.
+  ///
+  /// In en, this message translates to:
+  /// **'Ember'**
+  String get telegramAccentEmber;
+
+  /// No description provided for @telegramAccentPeony.
+  ///
+  /// In en, this message translates to:
+  /// **'Peony'**
+  String get telegramAccentPeony;
+
+  /// No description provided for @telegramAccentIris.
+  ///
+  /// In en, this message translates to:
+  /// **'Iris'**
+  String get telegramAccentIris;
+
+  /// No description provided for @telegramAccentTwilight.
+  ///
+  /// In en, this message translates to:
+  /// **'Twilight'**
+  String get telegramAccentTwilight;
+
+  /// No description provided for @telegramAccentCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom color'**
+  String get telegramAccentCustom;
+
+  /// No description provided for @telegramAccentApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get telegramAccentApply;
+
+  /// No description provided for @telegramAccentCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get telegramAccentCancel;
+
   /// No description provided for @appearanceAccentColorTitle.
   ///
   /// In en, this message translates to:

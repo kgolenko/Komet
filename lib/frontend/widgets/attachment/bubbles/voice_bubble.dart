@@ -7,6 +7,7 @@ import '../../../../backend/modules/messages.dart';
 import '../../../../core/config/app_appearance.dart';
 import '../../../../core/config/app_colors.dart';
 import '../../../../core/config/app_visual_style.dart';
+import '../../../../core/config/telegram_typography.dart';
 import '../../../../core/config/komet_settings.dart';
 import '../../../../core/media/media_playback.dart';
 import '../../../../core/media/voice_audio_controller.dart';
@@ -326,10 +327,12 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
         final seconds = elapsed > 0 ? elapsed.round() : total.round();
         return Text(
           formatSecondsMmSs(seconds),
-          style: TextStyle(
-            color: widget.textColor.withValues(alpha: 0.7),
-            fontSize: 11,
-          ),
+          style: AppVisualStyle.isTelegram
+              ? TelegramTypography.bubbleTime.copyWith(color: _timeColor)
+              : TextStyle(
+                  color: widget.textColor.withValues(alpha: 0.7),
+                  fontSize: 11,
+                ),
         );
       },
     );
@@ -425,7 +428,11 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
                     DateTime.fromMillisecondsSinceEpoch(widget.time),
                     withSeconds: KometSettings.fullTimestamp.value,
                   ),
-                  style: TextStyle(color: _timeColor, fontSize: 10),
+                  style: AppVisualStyle.isTelegram
+                      ? TelegramTypography.bubbleTime.copyWith(
+                          color: _timeColor,
+                        )
+                      : TextStyle(color: _timeColor, fontSize: 10),
                 ),
                 if (widget.isMe) ...[
                   const SizedBox(width: 2),
@@ -451,7 +458,11 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
                     DateTime.fromMillisecondsSinceEpoch(widget.time),
                     withSeconds: KometSettings.fullTimestamp.value,
                   ),
-                  style: TextStyle(color: _timeColor, fontSize: 10),
+                  style: AppVisualStyle.isTelegram
+                      ? TelegramTypography.bubbleTime.copyWith(
+                          color: _timeColor,
+                        )
+                      : TextStyle(color: _timeColor, fontSize: 10),
                 ),
                 if (widget.isMe) ...[
                   const SizedBox(width: 2),

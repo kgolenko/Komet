@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'persisted_setting.dart';
+
 class AppAccent {
   static const prefKey = 'app_accent_seed';
 
@@ -31,4 +33,33 @@ class AppAccent {
       await prefs.setInt(prefKey, color.toARGB32());
     }
   }
+}
+
+enum TelegramAccent {
+  harbor(0xff126bb3),
+  lagoon(0xff008575),
+  fern(0xff42853b),
+  saffron(0xffc07512),
+  ember(0xffd34830),
+  peony(0xffc43b79),
+  iris(0xff8850d8),
+  twilight(0xff515bcb);
+
+  const TelegramAccent(this.argb);
+
+  final int argb;
+  Color get seed => Color(argb);
+
+  static final setting = PersistedSetting<Color>(
+    prefKey: 'telegram_accent',
+    defaultValue: harbor.seed,
+    read: (prefs, key) {
+      final value = prefs.getInt(key);
+      return value == null ? null : Color(value);
+    },
+    sanitize: (color) => color.withValues(alpha: 1),
+    write: (prefs, key, color) async {
+      await prefs.setInt(key, color.toARGB32());
+    },
+  );
 }

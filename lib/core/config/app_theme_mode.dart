@@ -1,10 +1,23 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
+import 'app_theme_schedule.dart';
 import 'persisted_setting.dart';
 
 enum AppThemeMode { system, light, dark, schedule }
 
 class AppThemeModeConfig {
+  static ThemeMode resolve(
+    AppThemeMode mode,
+    ThemeSchedule schedule,
+    DateTime now,
+  ) => switch (mode) {
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+    AppThemeMode.schedule =>
+      schedule.isDarkAt(now) ? ThemeMode.dark : ThemeMode.light,
+  };
+
   static const prefKey = 'app_theme_mode';
 
   static final _setting = PersistedEnum<AppThemeMode>(

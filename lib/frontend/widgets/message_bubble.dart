@@ -15,6 +15,7 @@ import '../../core/config/app_bubble_behavior.dart';
 import '../../core/config/app_bubble_shape.dart';
 import '../../core/config/app_appearance.dart';
 import '../../core/config/app_visual_style.dart';
+import '../../core/config/telegram_typography.dart';
 import '../../core/crypto/message_decryption_cache.dart';
 import 'decrypted_text.dart';
 import '../../core/utils/bubble_radius.dart';
@@ -1011,11 +1012,13 @@ class MessageBubble extends StatelessWidget {
         name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: _senderColor(message.senderId),
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-        ),
+        style: AppVisualStyle.isTelegram
+            ? TelegramTypography.sender.copyWith(color: cs.primary)
+            : TextStyle(
+                color: _senderColor(message.senderId),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
       ),
     );
 
@@ -1821,13 +1824,15 @@ class MessageBubble extends StatelessWidget {
               const SizedBox(width: 3),
               Text(
                 c.count.toString(),
-                style: TextStyle(
-                  color: isYours
-                      ? (AppVisualStyle.isTelegram ? cs.onPrimary : cs.primary)
-                      : cs.onSurfaceVariant,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: AppVisualStyle.isTelegram
+                    ? TelegramTypography.counter.copyWith(
+                        color: isYours ? cs.onPrimary : cs.onSurfaceVariant,
+                      )
+                    : TextStyle(
+                        color: isYours ? cs.primary : cs.onSurfaceVariant,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
               ),
             ],
             if (avatar != null) ...[const SizedBox(width: 5), avatar],
@@ -1958,15 +1963,20 @@ class MessageBubble extends StatelessWidget {
     final activeFontFamily = Theme.of(
       ctx.context,
     ).textTheme.bodyLarge?.fontFamily;
-    final textStyle = TextStyle(
-      color: ctx.text,
-      fontSize: 16,
-      height: 1.3,
-      fontFamily: activeFontFamily,
-      fontVariations: activeFontFamily == 'Inter'
-          ? const [FontVariation('wght', 300)]
-          : null,
-    );
+    final textStyle = AppVisualStyle.isTelegram
+        ? TelegramTypography.message.copyWith(
+            color: ctx.text,
+            fontFamily: activeFontFamily,
+          )
+        : TextStyle(
+            color: ctx.text,
+            fontSize: 16,
+            height: 1.3,
+            fontFamily: activeFontFamily,
+            fontVariations: activeFontFamily == 'Inter'
+                ? const [FontVariation('wght', 300)]
+                : null,
+          );
     final ranges = message.formatRanges;
     final decryptedText = decryption?.plaintext;
 
@@ -1980,7 +1990,9 @@ class MessageBubble extends StatelessWidget {
         ],
         Text(
           message.status == 'EDITED' ? '${ctx.clockText} ред.' : ctx.clockText,
-          style: TextStyle(color: ctx.timeColor, fontSize: 10),
+          style: AppVisualStyle.isTelegram
+              ? TelegramTypography.bubbleTime.copyWith(color: ctx.timeColor)
+              : TextStyle(color: ctx.timeColor, fontSize: 10),
         ),
         if (isMe) ...[const SizedBox(width: 4), ctx.statusIcon()],
         if (message.deleted) ...[const SizedBox(width: 4), ctx.deletedIcon()],
@@ -2198,7 +2210,9 @@ class MessageBubble extends StatelessWidget {
           _buildSelectableText(
             message.text ?? '',
             message.formatRanges,
-            TextStyle(color: ctx.text, fontSize: 16, height: 1.3),
+            AppVisualStyle.isTelegram
+                ? TelegramTypography.message.copyWith(color: ctx.text)
+                : TextStyle(color: ctx.text, fontSize: 16, height: 1.3),
           ),
         ],
       ],

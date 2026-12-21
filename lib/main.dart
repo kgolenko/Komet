@@ -23,6 +23,7 @@ import 'core/storage/draft_store.dart';
 import 'core/storage/archived_chats_store.dart';
 import 'core/storage/chat_encryption_store.dart';
 import 'core/config/app_accent.dart';
+import 'core/config/telegram_typography.dart';
 import 'core/config/app_amoled.dart';
 import 'core/config/app_appearance.dart';
 import 'core/config/app_show_extra_info.dart';
@@ -101,6 +102,7 @@ import 'frontend/widgets/adaptive_shell.dart';
 import 'frontend/widgets/custom_notification.dart';
 import 'frontend/widgets/desktop_shortcuts.dart';
 import 'frontend/widgets/desktop_zoom.dart';
+import 'frontend/widgets/desktop_appearance.dart';
 import 'frontend/widgets/liquid_glass.dart';
 import 'frontend/widgets/max_link_nav.dart' show openChatById;
 import 'frontend/widgets/overlay_coordinates.dart';
@@ -299,6 +301,7 @@ void main(List<String> args) async {
   }
   final initialAccentSeed = await accentFuture;
   await Future.wait<dynamic>([
+    TelegramAccent.setting.load(),
     bubbleShapeFuture,
     bubbleBehaviorFuture,
     cacheExtentFuture,
@@ -793,19 +796,11 @@ class KometAppState extends State<KometApp>
     });
   }
 
-  ThemeMode get _effectiveThemeMode {
-    switch (AppThemeModeConfig.current.value) {
-      case AppThemeMode.system:
-        return ThemeMode.system;
-      case AppThemeMode.light:
-        return ThemeMode.light;
-      case AppThemeMode.dark:
-        return ThemeMode.dark;
-      case AppThemeMode.schedule:
-        final isDark = AppThemeSchedule.current.value.isDarkAt(DateTime.now());
-        return isDark ? ThemeMode.dark : ThemeMode.light;
-    }
-  }
+  ThemeMode get _effectiveThemeMode => AppThemeModeConfig.resolve(
+    AppThemeModeConfig.current.value,
+    AppThemeSchedule.current.value,
+    DateTime.now(),
+  );
 
   Future<void> applyThemeMode(AppThemeMode mode) async {
     await AppThemeModeConfig.save(mode);
@@ -987,25 +982,23 @@ class KometAppState extends State<KometApp>
   ThemeData? _lightTheme;
   ThemeData? _darkTheme;
 
-  Color? _seedCacheKey;
+  (Color, bool)? _seedCacheKey;
   ColorScheme? _seedCacheLight;
   ColorScheme? _seedCacheDark;
 
   ({ColorScheme light, ColorScheme dark}) _schemesForSeed(Color seed) {
-    if (_seedCacheKey == seed &&
+    final key = (seed, AppVisualStyle.isTelegram);
+    if (_seedCacheKey == key &&
         _seedCacheLight != null &&
         _seedCacheDark != null) {
       return (light: _seedCacheLight!, dark: _seedCacheDark!);
     }
-    _seedCacheKey = seed;
-    _seedCacheLight = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: Brightness.light,
-    );
-    _seedCacheDark = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: Brightness.dark,
-    );
+    ColorScheme scheme(Brightness brightness) => AppVisualStyle.isTelegram
+        ? TelegramPalette.scheme(seed, brightness)
+        : ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+    _seedCacheKey = key;
+    _seedCacheLight = scheme(Brightness.light);
+    _seedCacheDark = scheme(Brightness.dark);
     return (light: _seedCacheLight!, dark: _seedCacheDark!);
   }
 
@@ -1025,32 +1018,26 @@ class KometAppState extends State<KometApp>
           ? null
           : AppFonts.displayFamily(_effectiveFontId),
     );
-    _lightTheme = withM3ETheme(
-      ThemeData(
+    ThemeData buildTheme(ColorScheme scheme) {
+      final base = ThemeData(
         useMaterial3: true,
-        colorScheme: light,
+        colorScheme: scheme,
         pageTransitionsTheme: _appPageTransitions,
         progressIndicatorTheme: _expressiveProgressTheme,
         extensions: [displayFont],
         textTheme: AppFonts.textTheme(
           _effectiveFontId,
-          ThemeData(brightness: Brightness.light).textTheme,
+          ThemeData(brightness: scheme.brightness).textTheme,
         ),
-      ),
-    );
-    _darkTheme = withM3ETheme(
-      ThemeData(
-        useMaterial3: true,
-        colorScheme: dark,
-        pageTransitionsTheme: _appPageTransitions,
-        progressIndicatorTheme: _expressiveProgressTheme,
-        extensions: [displayFont],
-        textTheme: AppFonts.textTheme(
-          _effectiveFontId,
-          ThemeData(brightness: Brightness.dark).textTheme,
-        ),
-      ),
-    );
+        scrollbarTheme: DesktopScrollBehavior.theme(scheme),
+      );
+      return withM3ETheme(
+        AppVisualStyle.isTelegram ? TelegramTypography.apply(base) : base,
+      );
+    }
+
+    _lightTheme = buildTheme(light);
+    _darkTheme = buildTheme(dark);
   }
 
   ColorScheme _adjustDarkScheme(ColorScheme base) {
@@ -1099,21 +1086,20 @@ class KometAppState extends State<KometApp>
         return ListenableBuilder(
           listenable: Listenable.merge([
             accentSeed,
+            TelegramAccent.setting.current,
             wallpaperSeed,
             AppWallpaperTint.current,
             AppVisualStyle.current,
           ]),
           builder: (context, _) {
-            final seed =
-                AppWallpaperTint.current.value && wallpaperSeed.value != null
+            final seed = AppVisualStyle.isTelegram
+                ? TelegramAccent.setting.current.value
+                : AppWallpaperTint.current.value && wallpaperSeed.value != null
                 ? wallpaperSeed.value
                 : accentSeed.value;
             final ColorScheme lightBase;
             final ColorScheme darkBase;
-            if (AppVisualStyle.isTelegram) {
-              lightBase = TelegramPalette.light;
-              darkBase = TelegramPalette.dark;
-            } else if (seed != null) {
+            if (seed != null) {
               final s = _schemesForSeed(seed);
               lightBase = s.light;
               darkBase = s.dark;
@@ -1136,6 +1122,7 @@ class KometAppState extends State<KometApp>
               debugShowCheckedModeBanner: false,
               locale: _locale,
               themeMode: _effectiveThemeMode,
+              scrollBehavior: const DesktopScrollBehavior(),
               themeAnimationDuration: Duration.zero,
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
@@ -1185,7 +1172,7 @@ class KometAppState extends State<KometApp>
                     );
                   },
                 );
-                return DesktopZoom(
+                final desktop = DesktopZoom(
                   initialPercent: widget.initialZoomPercent,
                   onOpenSettings: ChatListScreen.openDesktopSettings,
                   child: DesktopShortcuts(
@@ -1205,6 +1192,7 @@ class KometAppState extends State<KometApp>
                     child: content,
                   ),
                 );
+                return DesktopWindowFrame(child: desktop);
               },
               home: const _StartupScreen(),
             );

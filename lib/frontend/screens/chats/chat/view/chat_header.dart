@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:komet/core/config/app_frost.dart';
+import 'package:komet/core/config/app_visual_style.dart';
+import 'package:komet/core/config/telegram_typography.dart';
 import 'package:komet/core/config/app_stories.dart';
 import 'package:komet/core/utils/haptics.dart';
 import 'package:komet/frontend/screens/stories/story_owner_info.dart';
@@ -277,12 +279,14 @@ class ChatHeaderRow extends StatelessWidget {
   }
 
   Widget _materialRow(BuildContext context) {
-    final nameStyle = TextStyle(
-      color: cs.onSurface,
-      fontSize: 16,
-      fontWeight: FontWeight.w600,
-      fontFamily: displayFontOf(context),
-    );
+    final nameStyle = AppVisualStyle.isTelegram
+        ? TelegramTypography.chatTitle.copyWith(color: cs.onSurface)
+        : TextStyle(
+            color: cs.onSurface,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            fontFamily: displayFontOf(context),
+          );
     return Row(
       children: [
         _backWithBadge(
@@ -546,12 +550,14 @@ class ChatHeaderRow extends StatelessWidget {
             alignment: Alignment.center,
             child: _RollingCount(
               count: count > 99 ? 99 : count,
-              style: TextStyle(
-                color: cs.onPrimary,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                height: 1.0,
-              ),
+              style: AppVisualStyle.isTelegram
+                  ? TelegramTypography.counter.copyWith(color: cs.onPrimary)
+                  : TextStyle(
+                      color: cs.onPrimary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.0,
+                    ),
             ),
           ),
         );

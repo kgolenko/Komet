@@ -1318,6 +1318,39 @@ class AppLocalizationsEn extends AppLocalizations {
       'Experimental — living bars beneath the interface';
 
   @override
+  String get telegramAccentHarbor => 'Harbor';
+
+  @override
+  String get telegramAccentLagoon => 'Lagoon';
+
+  @override
+  String get telegramAccentFern => 'Fern';
+
+  @override
+  String get telegramAccentSaffron => 'Saffron';
+
+  @override
+  String get telegramAccentEmber => 'Ember';
+
+  @override
+  String get telegramAccentPeony => 'Peony';
+
+  @override
+  String get telegramAccentIris => 'Iris';
+
+  @override
+  String get telegramAccentTwilight => 'Twilight';
+
+  @override
+  String get telegramAccentCustom => 'Custom color';
+
+  @override
+  String get telegramAccentApply => 'Apply';
+
+  @override
+  String get telegramAccentCancel => 'Cancel';
+
+  @override
   String get appearanceAccentColorTitle => 'Accent color';
 
   @override

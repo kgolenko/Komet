@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_accent.dart';
 import 'app_bubble_behavior.dart';
 import 'app_bubble_shape.dart';
 import 'app_chat_chrome.dart';
@@ -43,94 +44,85 @@ abstract final class AppAppearance {
 }
 
 abstract final class TelegramPalette {
-  static const _lightAccent = Color(0xFF3390EC);
-  static const _darkAccent = Color(0xFF6AB3F2);
-  static const _darkBlue = Color(0xFF2B5278);
-  static const _incoming = Color(0xFF182533);
+  static final light = scheme(TelegramAccent.harbor.seed, Brightness.light);
+  static final dark = scheme(TelegramAccent.harbor.seed, Brightness.dark);
 
-  static final light = ColorScheme.fromSeed(seedColor: _lightAccent).copyWith(
-    primary: _lightAccent,
-    onPrimary: Colors.white,
-    surface: Colors.white,
-    surfaceContainerLowest: Colors.white,
-    surfaceContainerLow: const Color(0xFFF2F6F9),
-    surfaceContainer: const Color(0xFFF0F2F5),
-    surfaceContainerHigh: const Color(0xFFEBF0F4),
-    surfaceContainerHighest: const Color(0xFFE6EBF0),
-    onSurface: const Color(0xFF101820),
-    onSurfaceVariant: const Color(0xFF697B89),
-    outline: const Color(0xFF718390),
-    outlineVariant: const Color(0xFFDCE3E8),
-  );
-
-  static final dark =
-      ColorScheme.fromSeed(
-        seedColor: _darkAccent,
-        brightness: Brightness.dark,
-      ).copyWith(
-        primary: _darkAccent,
-        onPrimary: Colors.white,
-        surface: const Color(0xFF17212B),
-        surfaceContainerLowest: const Color(0xFF0F1521),
-        surfaceContainerLow: _incoming,
-        surfaceContainer: const Color(0xFF24303D),
-        surfaceContainerHigh: const Color(0xFF202B37),
-        surfaceContainerHighest: const Color(0xFF2B3C4B),
-        onSurface: const Color(0xFFF5F5F5),
-        onSurfaceVariant: const Color(0xFF7E91A4),
-        outline: const Color(0xFF8696A8),
-        outlineVariant: const Color(0xFF0C151F),
-      );
-
-  static Color selectedChat(ColorScheme cs) =>
-      cs.brightness == Brightness.dark ? _darkBlue : const Color(0xFF419FD9);
-
-  static ColorScheme activeRow(ColorScheme cs) => cs.copyWith(
-    onSurface: cs.onPrimary,
-    onSurfaceVariant: cs.onPrimary,
-    outline: cs.onPrimary,
-    outlineVariant: cs.onPrimary,
-    primary: cs.onPrimary,
-    onPrimary: selectedChat(cs),
-    error: cs.onPrimary,
-  );
-
-  static Color compose(ColorScheme cs) =>
-      cs.brightness == Brightness.dark ? const Color(0xFF3A7BD5) : cs.primary;
-
-  static Color badge(ColorScheme cs, {required bool muted}) {
-    if (!muted) return compose(cs);
-    return cs.brightness == Brightness.dark
-        ? const Color(0xFF3E546A)
-        : const Color(0xFF9EADB8);
+  static ColorScheme scheme(Color seed, Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final base = ColorScheme.fromSeed(seedColor: seed, brightness: brightness);
+    final accent = HSLColor.fromColor(seed).withAlpha(1);
+    var primary = accent.withLightness(dark ? 0.73 : 0.39).toColor();
+    final target = dark ? Colors.white : Colors.black;
+    while (dark
+        ? primary.computeLuminance() < 0.47
+        : primary.computeLuminance() > 0.115) {
+      primary = Color.lerp(primary, target, 0.05)!;
+    }
+    final surface = dark ? const Color(0xFF17212B) : Colors.white;
+    final incoming = dark ? const Color(0xFF182533) : Colors.white;
+    final text = dark ? const Color(0xFFF5F5F5) : const Color(0xFF101820);
+    final secondaryText = dark
+        ? const Color(0xFFB1BFCF)
+        : const Color(0xFF526371);
+    return base.copyWith(
+      primary: primary,
+      onPrimary: dark ? const Color(0xFF101820) : Colors.white,
+      primaryContainer: !dark && seed == TelegramAccent.harbor.seed
+          ? const Color(0xFFEFFDDE)
+          : Color.lerp(incoming, primary, dark ? 0.20 : 0.11),
+      onPrimaryContainer: text,
+      surface: surface,
+      surfaceTint: Colors.transparent,
+      surfaceContainerLowest: dark ? const Color(0xFF0F1521) : surface,
+      surfaceContainerLow: dark ? incoming : const Color(0xFFF7F8FA),
+      surfaceContainer: dark
+          ? const Color(0xFF24303D)
+          : const Color(0xFFF1F3F5),
+      surfaceContainerHigh: dark
+          ? const Color(0xFF202B37)
+          : const Color(0xFFEDEFF2),
+      surfaceContainerHighest: dark
+          ? const Color(0xFF2B3C4B)
+          : const Color(0xFFE7EBEF),
+      onSurface: text,
+      onSurfaceVariant: secondaryText,
+      outline: secondaryText,
+      outlineVariant: dark ? const Color(0xFF354453) : const Color(0xFFDCE3E8),
+    );
   }
 
-  static Color bubble(ColorScheme cs, bool outgoing) =>
-      cs.brightness == Brightness.dark
-      ? outgoing
-            ? _darkBlue
-            : _incoming
-      : outgoing
-      ? const Color(0xFFEFFDDE)
+  static Color selectedChat(ColorScheme cs) => cs.brightness == Brightness.dark
+      ? Color.lerp(Colors.black, cs.primary, 0.45)!
+      : cs.primary;
+
+  static ColorScheme activeRow(ColorScheme cs) => cs.copyWith(
+    onSurface: Colors.white,
+    onSurfaceVariant: Colors.white,
+    outline: Colors.white,
+    outlineVariant: Colors.white,
+    primary: Colors.white,
+    onPrimary: selectedChat(cs),
+    error: Colors.white,
+  );
+
+  static Color compose(ColorScheme cs) => cs.primary;
+
+  static Color badge(ColorScheme cs, {required bool muted}) =>
+      muted ? cs.onSurfaceVariant : cs.primary;
+
+  static Color bubble(ColorScheme cs, bool outgoing) => outgoing
+      ? cs.primaryContainer
+      : cs.brightness == Brightness.dark
+      ? cs.surfaceContainerLow
       : cs.surface;
 
   static Color bubbleText(ColorScheme cs, bool outgoing) =>
-      outgoing && cs.brightness == Brightness.dark
-      ? const Color(0xFFE5ECF2)
-      : cs.onSurface;
+      outgoing ? cs.onPrimaryContainer : cs.onSurface;
 
   static Color bubbleTime(ColorScheme cs, bool outgoing) =>
-      cs.brightness == Brightness.dark
-      ? outgoing
-            ? const Color(0xFF7EA8D3)
-            : const Color(0xFF6D7F8F)
-      : outgoing
-      ? const Color(0xFF659555)
-      : cs.outline;
+      outgoing ? cs.primary : cs.onSurfaceVariant;
 
-  static Color receipt(ColorScheme cs) => cs.brightness == Brightness.dark
-      ? const Color(0xFF6ABDFC)
-      : const Color(0xFF4FAE4E);
+  static Color receipt(ColorScheme cs) => cs.primary;
 
   static LinearGradient wallpaper(ColorScheme cs) => LinearGradient(
     begin: Alignment.topLeft,
