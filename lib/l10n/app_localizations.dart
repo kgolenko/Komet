@@ -1670,6 +1670,264 @@ abstract class AppLocalizations {
   /// **'Quit'**
   String get notificationsQuit;
 
+  /// No description provided for @desktopSavedMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved messages'**
+  String get desktopSavedMessages;
+
+  /// No description provided for @desktopEmptyList.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing here yet…'**
+  String get desktopEmptyList;
+
+  /// No description provided for @desktopArchiveTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive'**
+  String get desktopArchiveTitle;
+
+  /// No description provided for @desktopFolderRail.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders beside the chat list'**
+  String get desktopFolderRail;
+
+  /// No description provided for @desktopAllChats.
+  ///
+  /// In en, this message translates to:
+  /// **'All chats'**
+  String get desktopAllChats;
+
+  /// No description provided for @desktopEditFolders.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit folders'**
+  String get desktopEditFolders;
+
+  /// No description provided for @desktopNewFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'New folder'**
+  String get desktopNewFolder;
+
+  /// No description provided for @desktopDeleteFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete “{name}”? Your chats will stay where they are.'**
+  String desktopDeleteFolder(String name);
+
+  /// No description provided for @desktopDeleteFolderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete folder'**
+  String get desktopDeleteFolderFailed;
+
+  /// No description provided for @desktopFolderEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats in this folder yet'**
+  String get desktopFolderEmpty;
+
+  /// No description provided for @desktopChatsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats yet'**
+  String get desktopChatsEmpty;
+
+  /// No description provided for @desktopArchiveEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No archived chats'**
+  String get desktopArchiveEmpty;
+
+  /// No description provided for @desktopSelectChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a chat'**
+  String get desktopSelectChat;
+
+  /// No description provided for @desktopSearchPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Start typing to search'**
+  String get desktopSearchPrompt;
+
+  /// No description provided for @desktopSearchEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No results found'**
+  String get desktopSearchEmpty;
+
+  /// No description provided for @desktopArchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive'**
+  String get desktopArchive;
+
+  /// No description provided for @desktopUnarchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Unarchive'**
+  String get desktopUnarchive;
+
+  /// No description provided for @desktopArchived.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat archived'**
+  String get desktopArchived;
+
+  /// No description provided for @desktopUnarchived.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat unarchived'**
+  String get desktopUnarchived;
+
+  /// No description provided for @desktopArchivedMany.
+  ///
+  /// In en, this message translates to:
+  /// **'Chats archived ({count})'**
+  String desktopArchivedMany(int count);
+
+  /// No description provided for @desktopUnarchivedMany.
+  ///
+  /// In en, this message translates to:
+  /// **'Chats unarchived ({count})'**
+  String desktopUnarchivedMany(int count);
+
+  /// No description provided for @desktopMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute notifications'**
+  String get desktopMute;
+
+  /// No description provided for @desktopUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute notifications'**
+  String get desktopUnmute;
+
+  /// No description provided for @desktopMuteHour.
+  ///
+  /// In en, this message translates to:
+  /// **'For an hour'**
+  String get desktopMuteHour;
+
+  /// No description provided for @desktopMuteDay.
+  ///
+  /// In en, this message translates to:
+  /// **'For a day'**
+  String get desktopMuteDay;
+
+  /// No description provided for @desktopMuteForever.
+  ///
+  /// In en, this message translates to:
+  /// **'Indefinitely'**
+  String get desktopMuteForever;
+
+  /// No description provided for @desktopMarkRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as read'**
+  String get desktopMarkRead;
+
+  /// No description provided for @desktopMarkUnreadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not mark as unread'**
+  String get desktopMarkUnreadFailed;
+
+  /// No description provided for @desktopReadAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark all as read'**
+  String get desktopReadAll;
+
+  /// No description provided for @desktopReadDone.
+  ///
+  /// In en, this message translates to:
+  /// **'All chats marked as read'**
+  String get desktopReadDone;
+
+  /// No description provided for @desktopNoUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'No unread chats'**
+  String get desktopNoUnread;
+
+  /// No description provided for @desktopShortcuts.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard shortcuts'**
+  String get desktopShortcuts;
+
+  /// No description provided for @desktopShortcutMove.
+  ///
+  /// In en, this message translates to:
+  /// **'Highlight a chat'**
+  String get desktopShortcutMove;
+
+  /// No description provided for @desktopShortcutOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open highlighted chat'**
+  String get desktopShortcutOpen;
+
+  /// No description provided for @desktopShortcutFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch folders (1 for all chats)'**
+  String get desktopShortcutFolder;
+
+  /// No description provided for @desktopShortcutNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next chat'**
+  String get desktopShortcutNext;
+
+  /// No description provided for @desktopShortcutPrevious.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous chat'**
+  String get desktopShortcutPrevious;
+
+  /// No description provided for @desktopShortcutClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close chat'**
+  String get desktopShortcutClose;
+
+  /// No description provided for @desktopShortcutSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Open settings'**
+  String get desktopShortcutSettings;
+
+  /// No description provided for @desktopShortcutEscape.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss panel or search'**
+  String get desktopShortcutEscape;
+
+  /// No description provided for @desktopShortcutSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search chats'**
+  String get desktopShortcutSearch;
+
+  /// No description provided for @desktopShortcutChatSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search in chat'**
+  String get desktopShortcutChatSearch;
+
+  /// No description provided for @desktopShortcutUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Next unread chat'**
+  String get desktopShortcutUnread;
+
   /// No description provided for @notificationsRead.
   ///
   /// In en, this message translates to:

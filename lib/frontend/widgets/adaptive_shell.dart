@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/config/app_visual_style.dart';
+import '../../l10n/app_localizations.dart';
 import '../../core/config/debug_test.dart';
 import '../../core/config/persisted_setting.dart';
 import '../../core/storage/app_instance.dart';
@@ -200,9 +201,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
               primary: FocusScope(
                 node: _listFocus,
                 child: ChatListScreen(
-                  activeChatId: AppVisualStyle.isTelegram && split
-                      ? _selected?.chatId
-                      : null,
+                  activeChatId: split ? _selected?.chatId : null,
+                  onCloseChat: _closeChat,
                   onChatSelected: _onChatSelected,
                   onSettingsTabChanged: isDesktopPlatform
                       ? (active) => setState(() => _settingsTabActive = active)
@@ -330,7 +330,7 @@ class _EmptyChatPane extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Text(
-              'Выберите чат',
+              AppLocalizations.of(context)!.desktopSelectChat,
               style: TextStyle(
                 color: colorScheme.onSurfaceVariant,
                 fontSize: 15,

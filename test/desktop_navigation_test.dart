@@ -6,6 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/backend/api.dart';
+import 'package:komet/backend/modules/folders.dart';
+import 'package:komet/core/config/desktop_folders.dart';
+import 'package:komet/frontend/screens/chats/desktop_folder_rail.dart';
+import 'package:komet/frontend/screens/chats/chat/view/chat_list_shimmer.dart';
 import 'package:komet/core/config/app_appearance.dart';
 import 'package:komet/core/config/app_visual_style.dart';
 import 'package:komet/core/protocol/opcode_map.dart';
@@ -81,6 +85,287 @@ Future<void> _useLocalDatabase(
 
 void main() {
   final macOS = TargetPlatformVariant({TargetPlatform.macOS});
+
+  testWidgets(
+    'desktop chat commands use platform modifiers and protect editors',
+    (tester) async {
+      final events = <String>[];
+      bool record(String action) {
+        events.add(action);
+        return true;
+      }
+
+      final mod = defaultTargetPlatform == TargetPlatform.macOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (_, child) => DesktopShortcuts(
+            onMoveChat: (step) => record('move $step'),
+            onOpenChat: () => record('open'),
+            onSwitchChat: (step) => record('switch $step'),
+            onFolder: (number) => record('folder $number'),
+            onCloseChat: () => record('close'),
+            onSettings: () => record('settings'),
+            onEscape: () => record('escape'),
+            child: child!,
+          ),
+          home: const Scaffold(body: TextField(maxLines: 3)),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyDownEvent(mod);
+      for (final key in [
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.digit2,
+        LogicalKeyboardKey.digit3,
+        LogicalKeyboardKey.digit4,
+        LogicalKeyboardKey.digit5,
+        LogicalKeyboardKey.digit6,
+        LogicalKeyboardKey.digit7,
+        LogicalKeyboardKey.digit8,
+        LogicalKeyboardKey.digit9,
+        LogicalKeyboardKey.keyW,
+        LogicalKeyboardKey.comma,
+      ]) {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.sendKeyUpEvent(mod);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(events, [
+        'move 1',
+        'move -1',
+        'open',
+        'escape',
+        for (int i = 1; i <= 9; i++) 'folder $i',
+        'close',
+        'settings',
+        'switch 1',
+        'switch -1',
+      ]);
+      events.clear();
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(events, isEmpty);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'folder rail uses loaded folders, badges, menus and keyboard navigation',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 720);
+      addTearDown(tester.view.reset);
+      AppVisualStyle.current.value = VisualStyle.telegram;
+      addTearDown(() {
+        AppVisualStyle.current.value = VisualStyle.materialYou;
+        DesktopFolders.standard.current.value = false;
+      });
+      await _useLocalDatabase(tester, [
+        for (var i = 1; i <= 3; i++)
+          {
+            'id': 100 + i,
+            'account_id': 1,
+            'title': 'Synthetic $i',
+            'type': i == 1 ? 'DIALOG' : 'CHAT',
+            'unread_count': i == 1 ? 0 : i,
+            'last_msg_id': 200 + i,
+            'last_msg_time': i,
+            'last_event_time': i,
+            'cached_at': 1,
+            'participants': '{}',
+          },
+      ]);
+      await tester.runAsync(
+        () => FoldersModule.applyPayload(1, {
+          'folders': [
+            {
+              'id': 'a',
+              'title': 'Sample A',
+              'include': [102],
+            },
+            {
+              'id': 'b',
+              'title': 'Sample B',
+              'include': [104],
+            },
+          ],
+          'foldersOrder': ['a', 'b'],
+        }),
+      );
+      final active = ValueNotifier<int?>(null);
+      addTearDown(active.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => DesktopShortcuts(
+            onMoveChat: ChatListScreen.moveChat,
+            onOpenChat: ChatListScreen.openHighlightedChat,
+            onSwitchChat: ChatListScreen.switchChat,
+            onFolder: ChatListScreen.selectFolderNumber,
+            onCloseChat: ChatListScreen.closeDesktopChat,
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+          ),
+          home: Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: 380,
+              child: ValueListenableBuilder<int?>(
+                valueListenable: active,
+                builder: (_, id, _) => ChatListScreen(
+                  activeChatId: id,
+                  onCloseChat: () => active.value = null,
+                  onChatSelected: (selection) =>
+                      active.value = selection.chatId,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final skeleton = find.byType(ChatShimmerTile);
+      expect(skeleton, findsWidgets);
+      final shimmer = tester.widget<ChatShimmerTile>(skeleton.first).shimmer;
+      final value = shimmer.value;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(shimmer.value, value);
+      final first = find.text('Synthetic 3');
+      for (
+        var attempt = 0;
+        attempt < 20 && first.evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.runAsync(() => AppDatabase.loadChats(1));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      final rail = find.byType(DesktopFolderRail);
+      expect(rail, findsOneWidget);
+      expect(tester.getSize(rail).width, 76);
+      expect(find.text('All chats'), findsOneWidget);
+      expect(
+        find.descendant(of: rail, matching: find.text('5')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: rail, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(skeleton, findsNothing);
+      await tester.tap(
+        find.text('Synthetic 1'),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Mark as unread'), findsOneWidget);
+      await tester.tap(find.text('Delete chat'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Synthetic 1'), findsOneWidget);
+      final folder = find.text('Sample A');
+      await tester.tap(folder);
+      await tester.pumpAndSettle();
+      expect(first, findsNothing);
+      expect(find.text('Synthetic 2'), findsOneWidget);
+      await tester.tap(
+        folder,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      for (final label in [
+        'Edit',
+        'Mark all as read',
+        'Delete',
+        'New folder',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit'), findsNothing);
+      await tester.tap(find.text('Sample B'));
+      await tester.pumpAndSettle();
+      expect(find.text('No chats in this folder yet'), findsOneWidget);
+      Future<void> command(
+        LogicalKeyboardKey key, {
+        bool control = false,
+      }) async {
+        final modifier = control
+            ? LogicalKeyboardKey.controlLeft
+            : LogicalKeyboardKey.metaLeft;
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(key);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pumpAndSettle();
+      }
+
+      await command(LogicalKeyboardKey.digit1);
+      expect(first, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(active.value, isNull);
+      final highlighted = find.ancestor(
+        of: first,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is AnimatedContainer &&
+              (widget.decoration as BoxDecoration?)?.color ==
+                  Theme.of(tester.element(first)).colorScheme.primaryContainer,
+        ),
+      );
+      expect(highlighted, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(active.value, 103);
+      await command(LogicalKeyboardKey.tab, control: true);
+      expect(active.value, 102);
+      await command(LogicalKeyboardKey.keyW);
+      expect(active.value, isNull);
+      await command(LogicalKeyboardKey.digit2);
+      expect(first, findsNothing);
+      AppVisualStyle.current.value = VisualStyle.materialYou;
+      await tester.pumpAndSettle();
+      expect(rail, findsNothing);
+      await DesktopFolders.standard.save(true);
+      await tester.pumpAndSettle();
+      expect(rail, findsOneWidget);
+      tester.view.physicalSize = const Size(899, 720);
+      await tester.pumpAndSettle();
+      expect(rail, findsNothing);
+      expect(folder, findsOneWidget);
+      expect(ChatListScreen.moveChat(1), isFalse);
+      await tester.runAsync(() => AppDatabase.loadChats(1));
+      await tester.pump();
+    },
+    variant: macOS,
+  );
 
   testWidgets('desktop shortcuts receive keys from the active editor', (
     tester,
@@ -188,6 +473,8 @@ void main() {
       DesktopChatSelection? opened;
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
@@ -296,6 +583,8 @@ void main() {
     final selected = <DesktopChatSelection>[];
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: SearchPanel(
             embedded: true,
@@ -424,7 +713,7 @@ void main() {
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       await tester.tap(field);
       await tester.pumpAndSettle();
-      expect(find.text('Начните вводить запрос'), findsOneWidget);
+      expect(find.text('Start typing to search'), findsOneWidget);
       expect(row, findsNothing);
       expect(navigator.canPop(), isFalse);
       await tester.enterText(field, 'chat 31');
@@ -620,12 +909,50 @@ void main() {
     expect(ChatListScreen.openNextUnreadChat(), isTrue);
     expect(selected, [22]);
 
-    await tester.tap(
-      row,
-      kind: PointerDeviceKind.mouse,
-      buttons: kSecondaryMouseButton,
-    );
+    Future<void> showMenu() async {
+      await tester.tap(
+        row,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await showMenu();
+    expect(find.text('Очистить историю'), findsOneWidget);
+    expect(find.text('Покинуть группу'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+    expect(find.text('Закрепить'), findsNothing);
+    await showMenu();
+    await tester.tapAt(const Offset(790, 590));
+    await tester.pumpAndSettle();
+    expect(find.text('Закрепить'), findsNothing);
+    await showMenu();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Покинуть группу'), findsOneWidget);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    await showMenu();
+    await tester.tap(find.text('Очистить историю'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Очистить'), findsOneWidget);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    await showMenu();
+    await tester.tap(find.text('Отключить уведомления'));
+    await tester.pumpAndSettle();
+    for (final label in ['На час', 'На сутки', 'Бессрочно']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await showMenu();
     expect(find.text('Закрепить'), findsOneWidget);
     expect(find.text('В архив'), findsOneWidget);
     expect(find.text('Отключить уведомления'), findsOneWidget);

@@ -40,6 +40,8 @@ import 'cloud_storage_screen.dart';
 import 'customization_section.dart';
 import 'debug_menu_screen.dart';
 import 'devices_screen.dart';
+import 'desktop_shortcuts_screen.dart';
+import '../../widgets/desktop_shortcuts.dart';
 import '../../widgets/spectrum_tint.dart';
 import 'edit_profile_screen.dart';
 import 'info_screen.dart';
@@ -464,6 +466,15 @@ class _SettingsTabState extends State<SettingsTab> with SpectrumSurface {
                     child: _buildSection(
                       context,
                       items: [
+                        if (isDesktopPlatform)
+                          _SettingsItem(
+                            icon: Symbols.keyboard,
+                            label: l10n.desktopShortcuts,
+                            onTap: () => openSettingsSection<void>(
+                              context,
+                              (_) => const DesktopShortcutsScreen(),
+                            ),
+                          ),
                         _SettingsItem(
                           icon: Symbols.notifications_active,
                           label: 'Уведомления',

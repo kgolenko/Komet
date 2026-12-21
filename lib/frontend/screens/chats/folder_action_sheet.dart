@@ -7,6 +7,8 @@ import '../../../core/protocol/packet.dart';
 import '../../../core/storage/token_storage.dart';
 import '../../../core/utils/haptics.dart';
 import '../../../main.dart';
+import '../../../l10n/app_localizations.dart';
+import '../../widgets/chat_menu_overlay.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/custom_notification.dart';
 import '../../widgets/sheet_helpers.dart';
@@ -17,11 +19,49 @@ enum _FolderAction { edit, create, delete }
 Future<void> showFolderActionSheet(
   BuildContext context, {
   required ChatFolder folder,
+  Offset? position,
+  VoidCallback? onRead,
 }) async {
   final cs = Theme.of(context).colorScheme;
-  final isAllChats = folder.id == FoldersModule.allChatsFolderId;
+  final l10n = AppLocalizations.of(context)!;
+  final isAllChats = FoldersModule.isAllChatsFolder(folder);
   final canEdit = !isAllChats && (folder.canEditTitle || folder.canEditFilters);
   final canDelete = !isAllChats && folder.canDelete;
+
+  if (position != null) {
+    showChatMenu(
+      context: context,
+      anchorRect: position & Size.zero,
+      compact: true,
+      items: [
+        if (canEdit)
+          ChatMenuItem(
+            icon: Symbols.edit,
+            label: l10n.msgActionsEdit,
+            onTap: () => showFolderEditSheet(context, folder: folder),
+          ),
+        if (onRead != null)
+          ChatMenuItem(
+            icon: Symbols.done_all,
+            label: l10n.desktopReadAll,
+            onTap: onRead,
+          ),
+        ChatMenuItem(
+          icon: Symbols.create_new_folder,
+          label: l10n.desktopNewFolder,
+          onTap: () => showFolderEditSheet(context),
+        ),
+        if (canDelete)
+          ChatMenuItem(
+            icon: Symbols.delete,
+            label: l10n.msgActionsDelete,
+            destructive: true,
+            onTap: () => _confirmDelete(context, folder),
+          ),
+      ],
+    );
+    return;
+  }
 
   final action = await showModalBottomSheet<_FolderAction>(
     context: context,
@@ -49,18 +89,18 @@ Future<void> showFolderActionSheet(
           if (canEdit)
             _ActionRow(
               icon: Symbols.edit,
-              label: 'Изменить',
+              label: l10n.msgActionsEdit,
               onTap: () => Navigator.pop(ctx, _FolderAction.edit),
             ),
           _ActionRow(
             icon: Symbols.create_new_folder,
-            label: 'Новая папка',
+            label: l10n.desktopNewFolder,
             onTap: () => Navigator.pop(ctx, _FolderAction.create),
           ),
           if (canDelete)
             _ActionRow(
               icon: Symbols.delete,
-              label: 'Удалить',
+              label: l10n.msgActionsDelete,
               color: cs.error,
               onTap: () => Navigator.pop(ctx, _FolderAction.delete),
             ),
@@ -83,10 +123,12 @@ Future<void> showFolderActionSheet(
 }
 
 Future<void> _confirmDelete(BuildContext context, ChatFolder folder) async {
+  final l10n = AppLocalizations.of(context)!;
   final confirmed = await showConfirmDialog(
     context,
-    message: 'Удалить папку «${folder.title}»? Чаты останутся на месте.',
-    confirmLabel: 'Удалить',
+    message: l10n.desktopDeleteFolder(folder.title),
+    cancelLabel: l10n.chatInfoActionCancel,
+    confirmLabel: l10n.msgActionsDelete,
     destructive: true,
   );
   if (!confirmed || !context.mounted) return;
@@ -102,7 +144,7 @@ Future<void> _confirmDelete(BuildContext context, ChatFolder folder) async {
     if (!context.mounted) return;
     showCustomNotification(
       context,
-      e is PacketError ? e.message : 'Не удалось удалить папку',
+      e is PacketError ? e.message : l10n.desktopDeleteFolderFailed,
     );
   }
 }

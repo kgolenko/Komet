@@ -838,6 +838,141 @@ class AppLocalizationsRu extends AppLocalizations {
   String get notificationsQuit => 'Выйти';
 
   @override
+  String get desktopSavedMessages => 'Избранное';
+
+  @override
+  String get desktopEmptyList => 'Кажется, тут пусто...';
+
+  @override
+  String get desktopArchiveTitle => 'Архив';
+
+  @override
+  String get desktopFolderRail => 'Папки слева от списка чатов';
+
+  @override
+  String get desktopAllChats => 'Все чаты';
+
+  @override
+  String get desktopEditFolders => 'Редактировать папки';
+
+  @override
+  String get desktopNewFolder => 'Новая папка';
+
+  @override
+  String desktopDeleteFolder(String name) {
+    return 'Удалить папку «$name»? Чаты останутся на месте.';
+  }
+
+  @override
+  String get desktopDeleteFolderFailed => 'Не удалось удалить папку';
+
+  @override
+  String get desktopFolderEmpty => 'В этой папке пока нет чатов';
+
+  @override
+  String get desktopChatsEmpty => 'Пока нет чатов';
+
+  @override
+  String get desktopArchiveEmpty => 'В архиве пока нет чатов';
+
+  @override
+  String get desktopSelectChat => 'Выберите чат';
+
+  @override
+  String get desktopSearchPrompt => 'Начните вводить запрос';
+
+  @override
+  String get desktopSearchEmpty => 'Ничего не найдено';
+
+  @override
+  String get desktopArchive => 'В архив';
+
+  @override
+  String get desktopUnarchive => 'Вернуть из архива';
+
+  @override
+  String get desktopArchived => 'Чат в архиве';
+
+  @override
+  String get desktopUnarchived => 'Чат возвращён';
+
+  @override
+  String desktopArchivedMany(int count) {
+    return 'Чаты в архиве ($count)';
+  }
+
+  @override
+  String desktopUnarchivedMany(int count) {
+    return 'Чаты возвращены ($count)';
+  }
+
+  @override
+  String get desktopMute => 'Отключить уведомления';
+
+  @override
+  String get desktopUnmute => 'Включить уведомления';
+
+  @override
+  String get desktopMuteHour => 'На час';
+
+  @override
+  String get desktopMuteDay => 'На сутки';
+
+  @override
+  String get desktopMuteForever => 'Бессрочно';
+
+  @override
+  String get desktopMarkRead => 'Отметить прочитанным';
+
+  @override
+  String get desktopMarkUnreadFailed => 'Не удалось пометить непрочитанным';
+
+  @override
+  String get desktopReadAll => 'Прочитать всё';
+
+  @override
+  String get desktopReadDone => 'Все чаты отмечены прочитанными';
+
+  @override
+  String get desktopNoUnread => 'Непрочитанных чатов нет';
+
+  @override
+  String get desktopShortcuts => 'Горячие клавиши';
+
+  @override
+  String get desktopShortcutMove => 'Выбрать чат в списке';
+
+  @override
+  String get desktopShortcutOpen => 'Открыть выбранный чат';
+
+  @override
+  String get desktopShortcutFolder => 'Перейти к папке (1 — все чаты)';
+
+  @override
+  String get desktopShortcutNext => 'Следующий чат';
+
+  @override
+  String get desktopShortcutPrevious => 'Предыдущий чат';
+
+  @override
+  String get desktopShortcutClose => 'Закрыть чат';
+
+  @override
+  String get desktopShortcutSettings => 'Открыть настройки';
+
+  @override
+  String get desktopShortcutEscape => 'Закрыть панель или поиск';
+
+  @override
+  String get desktopShortcutSearch => 'Поиск по чатам';
+
+  @override
+  String get desktopShortcutChatSearch => 'Поиск в чате';
+
+  @override
+  String get desktopShortcutUnread => 'Следующий непрочитанный чат';
+
+  @override
   String get notificationsRead => 'Прочитано';
 
   @override

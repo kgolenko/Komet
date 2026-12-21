@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/utils/haptics.dart';
@@ -76,7 +77,7 @@ class _ChatMenuLayer extends StatefulWidget {
 
 class _MenuLayout extends SingleChildLayoutDelegate {
   static const double menuWidth = 290.0;
-  static const double compactMenuWidth = 226.0;
+  static const double compactMenuWidth = 270.0;
   static const double margin = 8.0;
   static const double gap = 6.0;
 
@@ -108,7 +109,10 @@ class _MenuLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final maxLeft = math.max(margin, size.width - childSize.width - margin);
-    final left = (anchor.right - childSize.width).clamp(margin, maxLeft);
+    final alignRight =
+        !anchor.isEmpty || anchor.left + childSize.width > size.width - margin;
+    final left = (alignRight ? anchor.right - childSize.width : anchor.left)
+        .clamp(margin, maxLeft);
 
     final topLimit = safeArea.top + margin;
     final bottomLimit = size.height - safeArea.bottom - margin;
@@ -144,7 +148,41 @@ class _ChatMenuLayerState extends State<_ChatMenuLayer>
   @override
   VoidCallback get onOverlayDismiss => widget.onDismiss;
 
+  late final _nodes = List.generate(widget.items.length, (_) => FocusNode());
+  bool _activated = false;
+
+  @override
+  void dispose() {
+    for (final node in _nodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  KeyEventResult _navigate(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || _nodes.isEmpty) return KeyEventResult.ignored;
+    final index = _nodes.indexWhere((n) => n.hasFocus);
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp) {
+      final next = key == LogicalKeyboardKey.arrowDown
+          ? (index + 1) % _nodes.length
+          : (index < 0 ? _nodes.length - 1 : (index - 1) % _nodes.length);
+      _nodes[next].requestFocus();
+      Scrollable.ensureVisible(_nodes[next].context!, alignment: 0.5);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyDownEvent && index >= 0) _onItemTap(widget.items[index]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   void _onItemTap(ChatMenuItem item) {
+    if (_activated) return;
+    _activated = true;
     Haptics.tap();
     closeOverlay().then((_) => item.onTap?.call());
   }
@@ -163,6 +201,7 @@ class _ChatMenuLayerState extends State<_ChatMenuLayer>
             Positioned.fill(
               child: GestureDetector(
                 onTap: closeOverlay,
+                onSecondaryTap: closeOverlay,
                 behavior: HitTestBehavior.opaque,
                 child: const SizedBox.expand(),
               ),
@@ -207,9 +246,10 @@ class _ChatMenuLayerState extends State<_ChatMenuLayer>
                 ),
               ],
               SizedBox(height: widget.compact ? 4 : 6),
-              for (final item in widget.items) ...[
+              for (final (index, item) in widget.items.indexed) ...[
                 _ChatMenuRow(
                   item: item,
+                  focusNode: _nodes[index],
                   compact: widget.compact,
                   onTap: () => _onItemTap(item),
                 ),
@@ -234,17 +274,21 @@ class _ChatMenuLayerState extends State<_ChatMenuLayer>
         ),
       ),
     );
-    return DesktopEscapeScope(onDismiss: closeOverlay, child: content);
+    final menu = DesktopEscapeScope(onDismiss: closeOverlay, child: content);
+    if (!isDesktopPlatform) return menu;
+    return Focus(canRequestFocus: false, onKeyEvent: _navigate, child: menu);
   }
 }
 
 class _ChatMenuRow extends StatelessWidget {
   final ChatMenuItem item;
+  final FocusNode focusNode;
   final VoidCallback onTap;
   final bool compact;
 
   const _ChatMenuRow({
     required this.item,
+    required this.focusNode,
     required this.onTap,
     this.compact = false,
   });
@@ -254,6 +298,7 @@ class _ChatMenuRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final fg = item.destructive ? cs.error : cs.onSurface;
     return InkWell(
+      focusNode: focusNode,
       onTap: onTap,
       child: Padding(
         padding: EdgeInsets.symmetric(

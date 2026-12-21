@@ -13,6 +13,9 @@ import 'search_screen.dart';
 import 'create_channel_flow.dart';
 import 'create_group_flow.dart';
 import 'folder_action_sheet.dart';
+import 'desktop_folder_rail.dart';
+import '../../widgets/confirm_dialog.dart';
+import '../../../core/config/desktop_folders.dart';
 import 'folder_edit_sheet.dart';
 import '../contacts/add_contact_sheet.dart';
 import '../../widgets/adaptive_shell.dart';
@@ -170,6 +173,7 @@ Future<ForwardTarget?> openForwardScreen({
 
 class ChatListScreen extends StatefulWidget {
   final int? activeChatId;
+  final VoidCallback? onCloseChat;
   final ValueChanged<DesktopChatSelection>? onChatSelected;
   final ValueChanged<bool>? onSettingsTabChanged;
   final bool forwardMode;
@@ -180,6 +184,7 @@ class ChatListScreen extends StatefulWidget {
   const ChatListScreen({
     super.key,
     this.activeChatId,
+    this.onCloseChat,
     this.onChatSelected,
     this.onSettingsTabChanged,
     this.forwardMode = false,
@@ -232,6 +237,67 @@ class ChatListScreen extends StatefulWidget {
     return true;
   }
 
+  static _ChatListScreenState? get _desktopList {
+    final root = _root;
+    if (root == null ||
+        !root._wide ||
+        !root._isActiveDesktopList ||
+        root.widget.onChatSelected == null ||
+        root._isSelectionMode) {
+      return null;
+    }
+    return root;
+  }
+
+  static bool moveChat(int direction) =>
+      _desktopList?._moveChat(direction, open: false) ?? false;
+
+  static bool switchChat(int direction) =>
+      _desktopList?._moveChat(direction, open: true) ?? false;
+
+  static bool openHighlightedChat() {
+    final root = _desktopList;
+    if (root == null ||
+        root._currentNavIndex != 0 ||
+        root._searchActive ||
+        root._keyboardChatId == null) {
+      return false;
+    }
+    final chats = root._chatsForPageIndex(root._selectedFolderIndex);
+    final selected = chats
+        .where((chat) => chat.id == root._keyboardChatId)
+        .firstOrNull;
+    if (selected == null) return false;
+    root._openChat(root._chatSelection(selected));
+    return true;
+  }
+
+  static bool selectFolderNumber(int number) {
+    final root = _desktopList;
+    if (root == null || number < 1 || number > root._folders.length) {
+      return false;
+    }
+    return selectFolder(root._folders[number - 1].id);
+  }
+
+  static bool closeDesktopChat() {
+    final root = _desktopList;
+    if (root == null ||
+        root.widget.activeChatId == null ||
+        root.widget.onCloseChat == null ||
+        root._currentNavIndex == 3) {
+      return false;
+    }
+    root.widget.onCloseChat!();
+    return true;
+  }
+
+  static bool openSettingsShortcut() {
+    if (_desktopList == null) return false;
+    openDesktopSettings();
+    return true;
+  }
+
   static bool openNextUnreadChat() {
     final archive = _desktopArchive;
     if (archive != null && archive._isActiveDesktopList) {
@@ -281,6 +347,15 @@ enum _DeleteKind { personalLike, ownerGroup, blocked }
 class _ChatListScreenState extends State<ChatListScreen>
     with TickerProviderStateMixin, RouteAware, SpectrumSurface {
   String? _selectedFolderId;
+  int? _keyboardChatId;
+  bool _disableAnimations = false;
+  bool get _wideDesktop => isDesktopPlatform && _inlineSearch;
+  bool get _showRail => _wideDesktop && DesktopFolders.setting.current.value;
+
+  void _onRailChanged() {
+    _syncShimmer();
+    setState(() {});
+  }
 
   List<ChatFolder> _folders = [];
   Set<int> _contactIds = <int>{};
@@ -395,6 +470,9 @@ class _ChatListScreenState extends State<ChatListScreen>
   Widget _getChatsBody() {
     final key = Object.hashAll([
       _inlineSearch,
+      _showRail,
+      _keyboardChatId,
+      Localizations.localeOf(context),
       _searchActive,
       AppVisualStyle.isTelegram,
       if (AppVisualStyle.isTelegram) ...[
@@ -602,8 +680,13 @@ class _ChatListScreenState extends State<ChatListScreen>
   Future<void> _setMuted(
     List<CachedChat> selected, {
     required bool mute,
+    Duration? duration,
   }) async {
-    final targetDDU = mute ? ChatsModule.muteForever : ChatsModule.muteOff;
+    final targetDDU = !mute
+        ? ChatsModule.muteOff
+        : duration == null
+        ? ChatsModule.muteForever
+        : DateTime.now().add(duration).millisecondsSinceEpoch;
 
     final errors = <String>[];
     for (final c in selected) {
@@ -644,11 +727,16 @@ class _ChatListScreenState extends State<ChatListScreen>
     }
     if (!mounted) return;
     final count = selected.length;
+    final l10n = AppLocalizations.of(context)!;
     showCustomNotification(
       context,
       archive
-          ? (count == 1 ? 'Чат в архиве' : 'Чаты в архиве ($count)')
-          : (count == 1 ? 'Чат возвращён' : 'Чаты возвращены ($count)'),
+          ? (count == 1
+                ? l10n.desktopArchived
+                : l10n.desktopArchivedMany(count))
+          : (count == 1
+                ? l10n.desktopUnarchived
+                : l10n.desktopUnarchivedMany(count)),
     );
   }
 
@@ -667,21 +755,27 @@ class _ChatListScreenState extends State<ChatListScreen>
       items: [
         ChatMenuItem(
           icon: pinned ? Symbols.keep_off : Symbols.keep,
-          label: pinned ? 'Открепить' : 'Закрепить',
+          label: pinned ? l10n.msgActionsUnpin : l10n.msgActionsPin,
           onTap: () => unawaited(_setPinned([chat], pin: !pinned)),
         ),
         if (accountId != null)
           ChatMenuItem(
             icon: archived ? Symbols.unarchive : Symbols.archive,
-            label: archived ? 'Вернуть из архива' : 'В архив',
+            label: archived ? l10n.desktopUnarchive : l10n.desktopArchive,
             onTap: () => unawaited(_setArchived([chat], archive: !archived)),
           ),
         ChatMenuItem(
           icon: chat.isMuted ? Symbols.volume_up : Symbols.volume_off,
-          label: chat.isMuted
-              ? 'Включить уведомления'
-              : 'Отключить уведомления',
-          onTap: () => unawaited(_setMuted([chat], mute: !chat.isMuted)),
+          label: chat.isMuted ? l10n.desktopUnmute : l10n.desktopMute,
+          showChevron: !chat.isMuted,
+          onTap: () {
+            if (!mounted) return;
+            if (chat.isMuted) {
+              unawaited(_setMuted([chat], mute: false));
+            } else {
+              _showMuteDurations(chat, position);
+            }
+          },
         ),
         if (accountId != null &&
             chat.id != 0 &&
@@ -691,7 +785,7 @@ class _ChatListScreenState extends State<ChatListScreen>
           if (unread)
             ChatMenuItem(
               icon: Symbols.mark_chat_read,
-              label: 'Отметить прочитанным',
+              label: l10n.desktopMarkRead,
               onTap: () => unawaited(
                 chats.markRead(
                   api,
@@ -702,20 +796,129 @@ class _ChatListScreenState extends State<ChatListScreen>
                 ),
               ),
             )
-          else if (_sessionState == SessionState.online)
+          else
             ChatMenuItem(
               icon: Symbols.mark_chat_unread,
               label: l10n.msgActionsMarkUnread,
               onTap: () => unawaited(_markChatUnread(accountId, chat.id, mark)),
             ),
+        if (accountId != null) ...[
+          ChatMenuItem(
+            icon: Symbols.mop,
+            label: l10n.chatInfoMenuClearHistory,
+            destructive: true,
+            onTap: () => _confirmChatAction(chat, clear: true),
+          ),
+          if (chat.id != 0)
+            ChatMenuItem(
+              icon: chat.type == 'DIALOG' ? Symbols.delete : Symbols.logout,
+              label: switch (chat.type) {
+                'CHANNEL' => l10n.chatInfoLeaveChannelTitle,
+                'CHAT' || 'GROUP' => l10n.chatInfoLeaveGroupTitle,
+                _ => l10n.chatInfoMenuDeleteChat,
+              },
+              destructive: true,
+              onTap: () => _confirmChatAction(chat, clear: false),
+            ),
+        ],
       ],
     );
+  }
+
+  void _showMuteDurations(CachedChat chat, Offset position) {
+    final l10n = AppLocalizations.of(context)!;
+    showChatMenu(
+      context: context,
+      anchorRect: position & Size.zero,
+      compact: true,
+      items: [
+        for (final (label, duration) in [
+          (l10n.desktopMuteHour, const Duration(hours: 1)),
+          (l10n.desktopMuteDay, const Duration(days: 1)),
+          (l10n.desktopMuteForever, null),
+        ])
+          ChatMenuItem(
+            icon: duration == null ? Symbols.all_inclusive : Symbols.schedule,
+            label: label,
+            onTap: () => _setMuted([chat], mute: true, duration: duration),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _confirmChatAction(
+    CachedChat chat, {
+    required bool clear,
+  }) async {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final leave =
+        chat.type == 'CHAT' || chat.type == 'GROUP' || chat.type == 'CHANNEL';
+    final channel = chat.type == 'CHANNEL';
+    final (title, message, confirm) = clear
+        ? (
+            l10n.chatInfoClearHistoryTitle,
+            l10n.chatInfoClearHistoryMessage,
+            l10n.chatInfoClearHistoryConfirm,
+          )
+        : leave
+        ? (
+            channel
+                ? l10n.chatInfoLeaveChannelTitle
+                : l10n.chatInfoLeaveGroupTitle,
+            channel
+                ? l10n.chatInfoLeaveChannelMessage
+                : l10n.chatInfoLeaveGroupMessage,
+            l10n.chatInfoLeaveConfirm,
+          )
+        : (
+            l10n.chatInfoDeleteChatTitle,
+            l10n.chatInfoDeleteChatMessage,
+            l10n.chatInfoDeleteChatConfirm,
+          );
+    final confirmed = await showConfirmDialog(
+      context,
+      title: title,
+      message: message,
+      confirmLabel: confirm,
+      cancelLabel: l10n.chatInfoActionCancel,
+      destructive: true,
+    );
+    if (!confirmed || !mounted || chat.accountId != _profile?.id) return;
+    final String? error;
+    if (clear) {
+      error = await chats.clearHistory(
+        api,
+        chatId: chat.id,
+        lastEventTime: chat.lastEventTime,
+      );
+    } else if (leave) {
+      final left = await chats.leaveChat(api, chatId: chat.id);
+      error = left ? null : l10n.chatInfoLeaveFailed;
+    } else {
+      error = await chats.deleteChat(
+        api,
+        chatId: chat.id,
+        lastEventTime: chat.lastEventTime,
+        forAll: false,
+      );
+    }
+    if (!mounted) return;
+    if (error != null) {
+      showCustomNotification(context, error);
+      return;
+    }
+    if (clear) showCustomNotification(context, l10n.chatInfoClearHistoryDone);
+    if (widget.activeChatId == chat.id) widget.onCloseChat?.call();
   }
 
   Future<void> _markChatUnread(int accountId, int id, int mark) async {
     final unread = await chats.markUnread(api, accountId, id, mark);
     if (mounted && unread == null) {
-      showCustomNotification(context, 'Не удалось пометить непрочитанным');
+      showCustomNotification(
+        context,
+        AppLocalizations.of(context)!.desktopMarkUnreadFailed,
+      );
     }
   }
 
@@ -917,7 +1120,9 @@ class _ChatListScreenState extends State<ChatListScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     );
-    _syncShimmer();
+    DesktopFolders.standard.current.addListener(_onRailChanged);
+    DesktopFolders.telegram.current.addListener(_onRailChanged);
+    AppVisualStyle.current.addListener(_onRailChanged);
 
     _storiesRevealController =
         AnimationController(
@@ -1086,10 +1291,17 @@ class _ChatListScreenState extends State<ChatListScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final wasWide = _wideDesktop;
     _wide =
         (DesktopZoom.windowWidthOf(context) ??
             MediaQuery.sizeOf(context).width) >=
         AdaptivePanes.desktopBreakpoint;
+    _syncShimmer();
+    if (wasWide != _wideDesktop) {
+      _keyboardChatId = null;
+      if (_didInitialChatLoad) _requestReload();
+    }
     if (!_wide && _searchActive) {
       _searchActive = false;
       _searchFocus.unfocus();
@@ -1192,13 +1404,20 @@ class _ChatListScreenState extends State<ChatListScreen>
         includeDeleted: true,
       )).map((c) => c.id).toSet();
 
-      const allChatsFolder = ChatFolder(
+      if (!mounted) return;
+      final allChatsFolder = ChatFolder(
         id: FoldersModule.allChatsFolderId,
-        title: 'Все чаты',
+        title: AppLocalizations.of(context)!.desktopAllChats,
       );
 
       if (widget.archiveMode) {
         folders = const [];
+      } else if (_wideDesktop) {
+        final all = folders.where(FoldersModule.isAllChatsFolder).firstOrNull;
+        folders = [
+          all ?? allChatsFolder,
+          ...folders.where((folder) => !FoldersModule.isAllChatsFolder(folder)),
+        ];
       } else {
         final hasRealFolders = folders.any(
           (f) => !FoldersModule.isAllChatsFolder(f),
@@ -1304,7 +1523,11 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   void _syncShimmer() {
-    final needed = _isInitialLoading || _showFoldersShimmer;
+    if (_disableAnimations) {
+      _shimmerController.value = 0.25;
+      return;
+    }
+    final needed = _isInitialLoading || (_showFoldersShimmer && !_showRail);
     if (needed == _shimmerController.isAnimating) return;
     if (needed) {
       _shimmerController.repeat();
@@ -1395,6 +1618,15 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   int? _pageChatsBaseKey;
   final Map<int, List<CachedChat>> _pageChatsCache = {};
+  final Map<int, int> _folderUnread = {};
+
+  int _unreadForFolder(int index) {
+    final entries = _chatsForPageIndex(index);
+    return _folderUnread.putIfAbsent(
+      index,
+      () => entries.fold<int>(0, (count, chat) => count + chat.unreadCount),
+    );
+  }
 
   List<CachedChat> _chatsForPageIndex(int pageIndex) {
     final baseKey = Object.hash(
@@ -1404,6 +1636,7 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
     if (_pageChatsBaseKey != baseKey) {
       _pageChatsBaseKey = baseKey;
+      _folderUnread.clear();
       _pageChatsCache.clear();
     }
     final cached = _pageChatsCache[pageIndex];
@@ -1433,6 +1666,40 @@ class _ChatListScreenState extends State<ChatListScreen>
     final result = orderChatList(base, archive: widget.archiveMode);
     _pageChatsCache[pageIndex] = result;
     return result;
+  }
+
+  bool _moveChat(int direction, {required bool open}) {
+    if (_currentNavIndex != 0 || _searchActive || _isFabOpen) return false;
+    final page = _selectedFolderIndex;
+    final entries = _chatsForPageIndex(page);
+    if (entries.isEmpty) return false;
+    final current = (open ? null : _keyboardChatId) ?? widget.activeChatId;
+    final index = entries.indexWhere((entry) => entry.id == current);
+    final next = index < 0
+        ? (direction > 0 ? 0 : entries.length - 1)
+        : open
+        ? (index + direction) % entries.length
+        : (index + direction).clamp(0, entries.length - 1);
+    final chat = entries[next];
+    if (open) {
+      _openChat(_chatSelection(chat));
+    } else {
+      setState(() => _keyboardChatId = chat.id);
+    }
+    final scroll = _folderChatScrollControllers[page];
+    if (scroll.hasClients) {
+      final height = AppVisualStyle.isTelegram ? 64.0 : 60.0;
+      final top = 8 + (_shouldShowArchiveEntry(page) ? 60 : 0) + next * height;
+      final bottom = top + height + 96;
+      if (top < scroll.offset ||
+          bottom > scroll.offset + scroll.position.viewportDimension) {
+        final target = top < scroll.offset
+            ? top
+            : bottom - scroll.position.viewportDimension;
+        scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
+      }
+    }
+    return true;
   }
 
   bool _openNextUnreadChat() {
@@ -1469,7 +1736,9 @@ class _ChatListScreenState extends State<ChatListScreen>
       chatId: chat.id,
       name: switch (peerId) {
         final id? => ContactCache.get(id) ?? chat.title ?? 'Пользователь',
-        null => chat.id == 0 ? 'Избранное' : chat.title ?? 'Чат',
+        null => chat.id == 0
+            ? AppLocalizations.of(context)!.desktopSavedMessages
+            : chat.title ?? 'Чат',
       },
       imageUrl:
           (peerId == null ? null : ContactCache.getAvatar(peerId)) ??
@@ -1480,6 +1749,7 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   void _openChat(DesktopChatSelection selection) {
+    if (_keyboardChatId != null) setState(() => _keyboardChatId = null);
     if (selection.imageUrl.isNotEmpty) {
       unawaited(
         precacheImage(
@@ -1754,6 +2024,9 @@ class _ChatListScreenState extends State<ChatListScreen>
     if (ChatListScreen._desktopArchive == this) {
       ChatListScreen._desktopArchive = null;
     }
+    DesktopFolders.standard.current.removeListener(_onRailChanged);
+    DesktopFolders.telegram.current.removeListener(_onRailChanged);
+    AppVisualStyle.current.removeListener(_onRailChanged);
     _searchFocus.dispose();
     _searchController.dispose();
     _shareCaption?.dispose();
@@ -1968,8 +2241,16 @@ class _ChatListScreenState extends State<ChatListScreen>
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         onSelected: _onOverflowMenuSelected,
         itemBuilder: (context) => [
-          _buildPopupMenuItem(1, 'Избранное', Symbols.bookmark),
-          _buildPopupMenuItem(2, 'Прочитать всё', Symbols.done_all),
+          _buildPopupMenuItem(
+            1,
+            AppLocalizations.of(context)!.desktopSavedMessages,
+            Symbols.bookmark,
+          ),
+          _buildPopupMenuItem(
+            2,
+            AppLocalizations.of(context)!.desktopReadAll,
+            Symbols.done_all,
+          ),
         ],
       );
 
@@ -2205,7 +2486,7 @@ class _ChatListScreenState extends State<ChatListScreen>
               ),
             ),
           ),
-          if (_folders.length > 1)
+          if (!_showRail && _folders.length > 1)
             AnimatedContainer(
               duration: AppVisualStyle.motion(300),
               curve: Curves.easeOutCubic,
@@ -2316,6 +2597,51 @@ class _ChatListScreenState extends State<ChatListScreen>
     return future;
   }
 
+  Widget _emptyFolder(int pageIndex, ColorScheme cs) {
+    final l10n = AppLocalizations.of(context)!;
+    if (!isDesktopPlatform || !_wide) {
+      return Center(
+        child: Text(
+          l10n.desktopEmptyList,
+          style: TextStyle(
+            color: cs.onSurface.withValues(alpha: 0.6),
+            fontSize: 16,
+          ),
+        ),
+      );
+    }
+    final folder =
+        _folders.isNotEmpty &&
+        !FoldersModule.isAllChatsFolder(_folders[pageIndex]);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            widget.archiveMode
+                ? Symbols.archive
+                : folder
+                ? Symbols.folder_open
+                : Symbols.forum,
+            size: 44,
+            color: cs.outline,
+            weight: 300,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            widget.archiveMode
+                ? l10n.desktopArchiveEmpty
+                : folder
+                ? l10n.desktopFolderEmpty
+                : l10n.desktopChatsEmpty,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: cs.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFolderChatPage(int pageIndex) {
     final chats = _chatsForPageIndex(pageIndex);
     final sc = _folderChatScrollControllers[pageIndex];
@@ -2359,15 +2685,8 @@ class _ChatListScreenState extends State<ChatListScreen>
             SliverToBoxAdapter(child: _buildArchiveEntry(cs)),
           if (chats.isEmpty && !_isInitialLoading)
             SliverFillRemaining(
-              child: Center(
-                child: Text(
-                  'Кажется, тут пусто...',
-                  style: TextStyle(
-                    color: cs.onSurface.withValues(alpha: 0.6),
-                    fontSize: 16,
-                  ),
-                ),
-              ),
+              hasScrollBody: !isDesktopPlatform || !_wide,
+              child: _emptyFolder(pageIndex, cs),
             )
           else
             SliverList(
@@ -2528,7 +2847,7 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   Widget _buildChatsTabBody() {
-    return Listener(
+    final list = Listener(
       onPointerDown: (_) {
         _storiesLockdownUntil = DateTime.fromMillisecondsSinceEpoch(0);
       },
@@ -2555,6 +2874,28 @@ class _ChatListScreenState extends State<ChatListScreen>
       },
       child: _buildChatListContent(),
     );
+    if (!isDesktopPlatform || widget.forwardMode || _shareMode) return list;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_showRail)
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: AppVisualStyle.isTelegram
+                  ? SlidingPillNav.flatHeight
+                  : 90,
+            ),
+            child: DesktopFolderRail(
+              folders: _folders,
+              selectedId: _selectedFolderId,
+              unread: _unreadForFolder,
+              onSelect: _selectFolder,
+              onRead: _markFolderRead,
+            ),
+          ),
+        Expanded(key: const ValueKey('chat-pages'), child: list),
+      ],
+    );
   }
 
   Widget _buildChatListContent() {
@@ -2568,6 +2909,7 @@ class _ChatListScreenState extends State<ChatListScreen>
         if (_folders.isEmpty) return;
         if (i < 0 || i >= _folders.length) return;
         setState(() {
+          _keyboardChatId = null;
           _selectedFolderId = _folders[i].id;
         });
       },
@@ -2996,7 +3338,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             ),
             const SizedBox(width: 4),
             Text(
-              'Архив',
+              AppLocalizations.of(context)!.desktopArchiveTitle,
               style: TextStyle(
                 color: cs.onSurface,
                 fontSize: 20,
@@ -3043,7 +3385,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Архив',
+                AppLocalizations.of(context)!.desktopArchiveTitle,
                 style: TextStyle(
                   color: cs.onSurface,
                   fontSize: 16,
@@ -3224,6 +3566,9 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   String _folderChipLabel(ChatFolder f) {
+    if (_wideDesktop && FoldersModule.isAllChatsFolder(f)) {
+      return AppLocalizations.of(context)!.desktopAllChats;
+    }
     final e = f.emoji;
     if (e != null && e.isNotEmpty) return '$e ${f.title}';
     return f.title;
@@ -3232,10 +3577,18 @@ class _ChatListScreenState extends State<ChatListScreen>
   bool _selectFolder(String folderId) {
     final target = _folders.indexWhere((f) => f.id == folderId);
     if (target < 0) return false;
-    setState(() => _selectedFolderId = folderId);
+    if (_searchActive) _closeSearch();
+    setState(() {
+      _keyboardChatId = null;
+      _selectedFolderId = folderId;
+    });
     if (_folderPageController.hasClients) {
       final cur = _folderPageController.page?.round() ?? 0;
       if (cur == target) return true;
+      if (_wideDesktop) {
+        _folderPageController.jumpToPage(target);
+        return true;
+      }
       if ((target - cur).abs() > 1) {
         final neighbor = target > cur ? target - 1 : target + 1;
         _folderPageController.jumpToPage(neighbor);
@@ -3249,12 +3602,25 @@ class _ChatListScreenState extends State<ChatListScreen>
     return true;
   }
 
+  void _markFolderRead(String id) {
+    final index = _folders.indexWhere((folder) => folder.id == id);
+    if (index >= 0) unawaited(_markAllChatsRead(_chatsForPageIndex(index)));
+  }
+
   Widget _buildFolderChip(ChatFolder folder) {
     final cs = Theme.of(context).colorScheme;
     final folderId = folder.id;
     final isSelected = _selectedFolderId == folderId;
     return GestureDetector(
       onTap: () => _selectFolder(folderId),
+      onSecondaryTapUp: _wideDesktop
+          ? (details) => showFolderActionSheet(
+              context,
+              folder: folder,
+              position: details.globalPosition,
+              onRead: () => _markFolderRead(folderId),
+            )
+          : null,
       onLongPress: () {
         Haptics.medium();
         showFolderActionSheet(context, folder: folder);
@@ -3619,6 +3985,8 @@ class _ChatListScreenState extends State<ChatListScreen>
           duration: const Duration(milliseconds: 200),
           color: active
               ? TelegramPalette.selectedChat(base)
+              : _keyboardChatId == chat.id && !_isSelectionMode
+              ? base.primaryContainer
               : isSelected
               ? cs.primary.withValues(alpha: 0.08)
               : Colors.transparent,
@@ -4093,7 +4461,9 @@ class _ChatListScreenState extends State<ChatListScreen>
         (routeContext) => DesktopEscapeScope(
           onDismiss: () => Navigator.of(routeContext).pop(),
           child: Scaffold(
-            appBar: AppBar(title: Text(_chatsNavItems.last.label)),
+            appBar: AppBar(
+              title: Text(AppLocalizations.of(context)!.notificationsSettings),
+            ),
             body: LayoutBuilder(
               builder: (context, constraints) {
                 const dividerWidth = 1.0;
@@ -4146,28 +4516,35 @@ class _ChatListScreenState extends State<ChatListScreen>
       Navigator.of(context),
       DesktopChatSelection(
         chatId: 0,
-        name: 'Избранное',
+        name: AppLocalizations.of(context)!.desktopSavedMessages,
         imageUrl: self?.iconUrl ?? '',
         chatType: self?.type ?? 'DIALOG',
       ),
     );
   }
 
-  Future<void> _markAllChatsRead() async {
+  Future<void> _markAllChatsRead([List<CachedChat>? folderChats]) async {
     final p = _profile ?? await AppDatabase.loadActiveProfile();
     if (p == null) return;
-    final all = await chats.getChats(
-      p.id,
-      includeHidden: KometSettings.showHiddenChats.value,
-      listIndexOnly: true,
-    );
+    final all =
+        folderChats ??
+        await chats.getChats(
+          p.id,
+          includeHidden: KometSettings.showHiddenChats.value,
+          listIndexOnly: true,
+        );
     final targets = all
         .where((c) => c.unreadCount > 0)
         .where((c) => c.lastMsgId != null)
         .where((c) => !CloudStorageModule.isCloudStorageGroup(c))
         .toList();
     if (targets.isEmpty) {
-      if (mounted) showCustomNotification(context, 'Непрочитанных чатов нет');
+      if (mounted) {
+        showCustomNotification(
+          context,
+          AppLocalizations.of(context)!.desktopNoUnread,
+        );
+      }
       return;
     }
     for (final c in targets) {
@@ -4180,7 +4557,10 @@ class _ChatListScreenState extends State<ChatListScreen>
       );
     }
     if (mounted) {
-      showCustomNotification(context, 'Все чаты отмечены прочитанными');
+      showCustomNotification(
+        context,
+        AppLocalizations.of(context)!.desktopReadDone,
+      );
     }
   }
 
