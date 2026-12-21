@@ -14,6 +14,7 @@ import 'package:komet/frontend/widgets/adaptive_panes.dart';
 import 'package:komet/frontend/widgets/adaptive_shell.dart';
 import 'package:komet/frontend/widgets/chat_menu_overlay.dart';
 import 'package:komet/frontend/widgets/desktop_shortcuts.dart';
+import 'package:komet/frontend/widgets/sliding_pill_nav.dart';
 import 'package:komet/l10n/app_localizations.dart';
 import 'package:komet/main.dart' as app show api;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -292,6 +293,21 @@ void main() {
         await tester.pump();
       }
       await tester.pumpAndSettle();
+      final nav = find.byType(SlidingPillNav);
+      expect(
+        tester.getSize(nav),
+        const Size(AdaptivePanes.minPrimaryWidth, SlidingPillNav.flatHeight),
+      );
+      expect(tester.widget<SlidingPillNav>(nav).flat, isTrue);
+      Text navLabel(String label) => tester.widget<Text>(
+        find.descendant(of: nav, matching: find.text(label)),
+      );
+      expect(navLabel('Чаты').style?.color, TelegramPalette.light.primary);
+      expect(navLabel('Звонки').style?.color, TelegramPalette.light.outline);
+      expect(
+        find.descendant(of: nav, matching: find.byType(AnimatedPositioned)),
+        findsNothing,
+      );
       expect(tester.widget<Text>(first).style?.color, Colors.white);
       expect(
         tester.widget<Text>(second).style?.color,

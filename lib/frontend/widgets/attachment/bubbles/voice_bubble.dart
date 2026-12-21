@@ -4,7 +4,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:komet/main.dart';
 
 import '../../../../backend/modules/messages.dart';
+import '../../../../core/config/app_appearance.dart';
 import '../../../../core/config/app_colors.dart';
+import '../../../../core/config/app_visual_style.dart';
 import '../../../../core/config/komet_settings.dart';
 import '../../../../core/media/media_playback.dart';
 import '../../../../core/media/voice_audio_controller.dart';
@@ -12,6 +14,7 @@ import '../../../../core/utils/format.dart';
 import '../../../../core/utils/logger.dart';
 import '../../custom_notification.dart';
 import '../../small_spinner.dart';
+import 'bubble_context.dart';
 
 class VoiceMessageBubble extends StatefulWidget {
   final int duration;
@@ -157,6 +160,10 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
     }
   }
 
+  Color get _timeColor => AppVisualStyle.isTelegram
+      ? TelegramPalette.bubbleTime(widget.cs, widget.isMe)
+      : widget.textColor.withValues(alpha: 0.6);
+
   Widget _buildStatusIcon() {
     final rt = widget.otherReadTime;
     if (rt == null) return _statusIconFor(widget.status);
@@ -178,6 +185,14 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
   }
 
   Widget _statusIconFor(String? status) {
+    if (AppVisualStyle.isTelegram) {
+      final visual = messageStatusVisual(
+        status,
+        dimColor: _timeColor,
+        readColor: TelegramPalette.receipt(widget.cs),
+      );
+      return Icon(visual.icon, size: 14, color: visual.color);
+    }
     IconData icon;
     Color color;
 
@@ -410,10 +425,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
                     DateTime.fromMillisecondsSinceEpoch(widget.time),
                     withSeconds: KometSettings.fullTimestamp.value,
                   ),
-                  style: TextStyle(
-                    color: widget.textColor.withValues(alpha: 0.6),
-                    fontSize: 10,
-                  ),
+                  style: TextStyle(color: _timeColor, fontSize: 10),
                 ),
                 if (widget.isMe) ...[
                   const SizedBox(width: 2),
@@ -439,10 +451,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble> {
                     DateTime.fromMillisecondsSinceEpoch(widget.time),
                     withSeconds: KometSettings.fullTimestamp.value,
                   ),
-                  style: TextStyle(
-                    color: widget.textColor.withValues(alpha: 0.6),
-                    fontSize: 10,
-                  ),
+                  style: TextStyle(color: _timeColor, fontSize: 10),
                 ),
                 if (widget.isMe) ...[
                   const SizedBox(width: 2),

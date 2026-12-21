@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../backend/modules/messages.dart';
+import '../../../../core/config/app_appearance.dart';
 import '../../../../core/config/app_colors.dart';
+import '../../../../core/config/app_visual_style.dart';
 import '../../../../core/config/komet_settings.dart';
 import '../../../../core/utils/format.dart';
 import '../../../../core/utils/text_format.dart';
@@ -160,6 +162,9 @@ class BubbleContext {
     showLinkCopyButtons: showLinkCopyButtons,
   );
 
+  Color get timeColor =>
+      AppVisualStyle.isTelegram ? TelegramPalette.bubbleTime(cs, isMe) : dim;
+
   String get clockText {
     final full = KometSettings.fullTimestamp.value;
     final cached = _clockTextCache[message];
@@ -204,7 +209,7 @@ class BubbleContext {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Text(clockText, style: TextStyle(color: dim, fontSize: 11)),
+          Text(clockText, style: TextStyle(color: timeColor, fontSize: 11)),
           if (isMe) ...[const SizedBox(width: 4), statusIcon()],
           if (message.deleted) ...[const SizedBox(width: 4), deletedIcon()],
         ],
@@ -275,7 +280,13 @@ class BubbleContext {
   }
 
   Widget _statusIconFor(String? status, {Color? color, double size = 14}) {
-    final v = messageStatusVisual(status, dimColor: color ?? dim);
+    final v = messageStatusVisual(
+      status,
+      dimColor: color ?? timeColor,
+      readColor: AppVisualStyle.isTelegram && color == null
+          ? TelegramPalette.receipt(cs)
+          : kReadReceiptBlue,
+    );
     if (isSendingStatus(status)) {
       return SendingClockIcon(color: v.color, size: size);
     }

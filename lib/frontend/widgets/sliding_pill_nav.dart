@@ -56,6 +56,7 @@ class SlidingPillNav extends StatelessWidget {
   final Color? backgroundColor;
   final Color? borderColor;
   final bool iconsOnly;
+  final bool flat;
   final BackdropKey? backdropKey;
 
   const SlidingPillNav({
@@ -71,10 +72,12 @@ class SlidingPillNav extends StatelessWidget {
     this.backgroundColor,
     this.borderColor,
     this.iconsOnly = false,
+    this.flat = false,
     this.backdropKey,
   });
 
   static const double height = 68;
+  static const double flatHeight = 56;
 
   double _interpWidth(int tab) {
     final maxIndex = items.length - 1;
@@ -128,6 +131,38 @@ class SlidingPillNav extends StatelessWidget {
   }) {
     final cs = Theme.of(context).colorScheme;
     final visualSel = position.round().clamp(0, items.length - 1);
+    Widget cell(int i) => _PillNavCell(
+      item: items[i],
+      selected: i == visualSel,
+      cs: cs,
+      animationDuration: animationDuration,
+      iconSize: iconSize,
+      labelGap: labelGap,
+      iconsOnly: iconsOnly,
+      flat: flat,
+      onTap: () => onTap(i),
+      onLongPress: (onItemLongPress == null || !items[i].longPressable)
+          ? null
+          : (pos) => onItemLongPress!(i, pos),
+    );
+
+    if (flat) {
+      final inset = MediaQuery.viewPaddingOf(context).bottom;
+      return Container(
+        height: flatHeight + inset,
+        padding: EdgeInsets.only(bottom: inset),
+        decoration: BoxDecoration(
+          color: cs.surface,
+          border: Border(top: BorderSide(color: cs.outlineVariant)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < items.length; i++) Expanded(child: cell(i)),
+          ],
+        ),
+      );
+    }
     final translucent = backgroundColor != null && backgroundColor!.a < 1;
     final base = liquid
         ? (translucent ? backgroundColor! : AppLiquidGlass.navTint(cs))
@@ -223,20 +258,7 @@ class SlidingPillNav extends StatelessWidget {
                   width: _interpWidth(i),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(26),
-                    child: _PillNavCell(
-                      item: items[i],
-                      selected: i == visualSel,
-                      cs: cs,
-                      animationDuration: animationDuration,
-                      iconSize: iconSize,
-                      labelGap: labelGap,
-                      iconsOnly: iconsOnly,
-                      onTap: () => onTap(i),
-                      onLongPress:
-                          (onItemLongPress == null || !items[i].longPressable)
-                          ? null
-                          : (pos) => onItemLongPress!(i, pos),
-                    ),
+                    child: cell(i),
                   ),
                 );
               }),
@@ -256,6 +278,7 @@ class _PillNavCell extends StatelessWidget {
   final double iconSize;
   final double labelGap;
   final bool iconsOnly;
+  final bool flat;
   final VoidCallback onTap;
   final void Function(Offset globalPosition)? onLongPress;
 
@@ -267,12 +290,16 @@ class _PillNavCell extends StatelessWidget {
     required this.iconSize,
     required this.labelGap,
     required this.iconsOnly,
+    required this.flat,
     required this.onTap,
     required this.onLongPress,
   });
 
+  Color get color => flat
+      ? (selected ? cs.primary : cs.outline)
+      : (selected ? cs.onPrimary : cs.onSurface);
+
   Widget _buildIcon() {
-    final color = selected ? cs.onPrimary : cs.onSurface;
     final asset = item.animationAsset;
     if (asset != null) {
       return AnimatedLottieIcon(
@@ -299,6 +326,31 @@ class _PillNavCell extends StatelessWidget {
       child: Center(
         child: iconsOnly
             ? _buildIcon()
+            : flat
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildIcon(),
+                  SizedBox(height: labelGap),
+                  SizedBox(
+                    height: 16,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          item.label,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              )
             : FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Row(
