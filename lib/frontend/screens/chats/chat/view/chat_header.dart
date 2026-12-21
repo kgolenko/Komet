@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:komet/frontend/widgets/komet_avatar.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:komet/core/config/app_frost.dart';
 import 'package:komet/core/config/app_visual_style.dart';
@@ -148,11 +148,7 @@ class ChatHeaderRow extends StatelessWidget {
                       (d) => imageUrl.isNotEmpty
                           ? CircleAvatar(
                               radius: d / 2,
-                              backgroundImage: CachedNetworkImageProvider(
-                                imageUrl,
-                                maxWidth: 144,
-                                maxHeight: 144,
-                              ),
+                              backgroundImage: chatAvatarProvider(context, imageUrl),
                             )
                           : CircleAvatar(
                               radius: d / 2,
@@ -318,11 +314,7 @@ class ChatHeaderRow extends StatelessWidget {
                     (d) => imageUrl.isNotEmpty
                         ? CircleAvatar(
                             radius: d / 2,
-                            backgroundImage: CachedNetworkImageProvider(
-                              imageUrl,
-                              maxWidth: 144,
-                              maxHeight: 144,
-                            ),
+                            backgroundImage: chatAvatarProvider(context, imageUrl),
                           )
                         : CircleAvatar(
                             radius: d / 2,

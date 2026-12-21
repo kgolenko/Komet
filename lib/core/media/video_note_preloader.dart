@@ -12,6 +12,9 @@ class VideoNotePreloader {
   static int _running = 0;
   static final Queue<_PreloadJob> _queue = Queue();
 
+  static int get running => _running;
+  static int get queued => _queue.length;
+
   static bool autoLoads(int? durationMs) =>
       durationMs != null && durationMs > 0 && durationMs <= autoLoadMaxMs;
 

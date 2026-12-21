@@ -576,6 +576,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen>
   }
 
   Future<void> _refreshMembers() async {
+    chats.invalidateMembers(widget.chatId);
     final info = await ChatInfoFetch.get(widget.chatId, forceRefresh: true);
     if (!mounted) return;
     if (info != null) _chatInfo = info;

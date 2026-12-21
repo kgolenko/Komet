@@ -192,7 +192,7 @@ class PhotoBubble extends StatelessWidget {
     final decodeSize = imageDecodeSize(
       size,
       dpr,
-      minLongSide: 320,
+      minLongSide: 96,
       maxLongSide: 512,
     );
     final memWidth = decodeSize.width.toInt();

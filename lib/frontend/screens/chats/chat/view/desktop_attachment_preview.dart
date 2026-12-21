@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../../core/media/image_decode_size.dart';
 import '../../../../../l10n/app_localizations.dart';
 import '../desktop_attachments.dart';
 
@@ -40,7 +41,7 @@ class DesktopAttachmentPreview extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                   child: SizedBox.square(
                     dimension: 40,
-                    child: _thumbnail(attachment, colors),
+                    child: _thumbnail(context, attachment, colors),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -70,7 +71,11 @@ class DesktopAttachmentPreview extends StatelessWidget {
     );
   }
 
-  Widget _thumbnail(DesktopAttachment attachment, ColorScheme colors) {
+  Widget _thumbnail(
+    BuildContext context,
+    DesktopAttachment attachment,
+    ColorScheme colors,
+  ) {
     final icon = Icon(switch (attachment.kind) {
       DesktopAttachmentKind.photo => Icons.image_outlined,
       DesktopAttachmentKind.file => Icons.insert_drive_file_outlined,
@@ -78,18 +83,18 @@ class DesktopAttachmentPreview extends StatelessWidget {
     if (attachment.kind != DesktopAttachmentKind.photo) return icon;
 
     final bytes = attachment.image;
-    return bytes != null
-        ? Image.memory(
-            bytes,
-            fit: BoxFit.cover,
-            cacheHeight: 128,
-            errorBuilder: (_, _, _) => icon,
-          )
-        : Image.file(
-            attachment.file!,
-            fit: BoxFit.cover,
-            cacheHeight: 128,
-            errorBuilder: (_, _, _) => icon,
-          );
+    final size = imageDecodeSize(
+      const Size.square(40),
+      MediaQuery.devicePixelRatioOf(context),
+      maxLongSide: 160,
+    );
+    return Image(
+      image: fitImageDecode(
+        bytes != null ? MemoryImage(bytes) : FileImage(attachment.file!),
+        size,
+      ),
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => icon,
+    );
   }
 }

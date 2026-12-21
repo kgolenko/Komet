@@ -30,6 +30,21 @@ void main() {
   tearDownAll(app.api.dispose);
 
   test(
+    'cached row indices account for the pinned separator only when present',
+    () {
+      final mixed = ChatListIndex([_chat(4, pin: 1), _chat(2), _chat(3)]);
+      expect(mixed.pinnedCount, 1);
+      expect(mixed.indexOf('chat_4'), 0);
+      expect(mixed.indexOf('chat_2'), 2);
+      expect(mixed.indexOf('chat_3'), 3);
+      expect(mixed.indexOf('chat_1'), isNull);
+      expect(mixed.indexOf('separator'), isNull);
+      expect(ChatListIndex([_chat(1)]).indexOf('chat_1'), 0);
+      expect(ChatListIndex([_chat(1, pin: 1)]).indexOf('chat_1'), 0);
+    },
+  );
+
+  test(
     'drafts follow pins, respect folders and never promote archive rows',
     () async {
       SharedPreferences.setMockInitialValues({

@@ -10,6 +10,7 @@ import '../../../../models/attachment.dart';
 import '../../custom_notification.dart';
 import '../../upload_progress_ring.dart';
 import '../../photo_viewer.dart';
+import '../../../../core/media/image_decode_size.dart';
 import 'bubble_context.dart';
 import 'video_note_bubble.dart';
 
@@ -76,15 +77,15 @@ class VideoBubble extends StatelessWidget {
 
     Widget previewImage() {
       if (previewUrl.isNotEmpty && !previewUrl.startsWith('data:')) {
-        return CachedNetworkImage(
-          imageUrl: previewUrl,
+        return Image(
+          image: fitImageDecode(
+            CachedNetworkImageProvider(previewUrl),
+            imageDecodeSize(Size(width, height), dpr, maxLongSide: 512),
+          ),
           width: width,
           height: height,
           fit: BoxFit.cover,
-          memCacheWidth: (width * dpr).round().clamp(320, 512),
-          fadeInDuration: Duration.zero,
-          placeholderFadeInDuration: Duration.zero,
-          errorWidget: (_, _, _) => localThumb == null
+          errorBuilder: (_, _, _) => localThumb == null
               ? placeholder()
               : Image(
                   image: localThumb,

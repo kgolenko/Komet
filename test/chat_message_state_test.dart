@@ -7,6 +7,8 @@ import 'package:komet/backend/modules/chats.dart';
 import 'package:komet/backend/modules/comments.dart';
 import 'package:komet/backend/modules/messages.dart';
 import 'package:komet/backend/modules/outbox.dart';
+import 'package:komet/backend/modules/stickers.dart';
+import 'package:komet/core/cache/message_session_cache.dart';
 import 'package:komet/core/protocol/opcode_map.dart';
 import 'package:komet/core/protocol/packet.dart';
 import 'package:komet/core/storage/app_database.dart';
@@ -161,6 +163,110 @@ void main() {
     'time': 121,
     'text': 'Synthetic outgoing',
   };
+
+  test(
+    'local rows precede the network and a cid settles once on refresh',
+    () async {
+      await AppDatabase.saveChats([_chatRow().toDbRow()]);
+      await AppDatabase.saveMessages([pending.toDbRow()]);
+      final controller = ChatController(messagesApi: messages)
+        ..myId = _account
+        ..chatId = _chat;
+      final requested = Completer<void>();
+      final reply = Completer<Packet>();
+      api.onRequest = () {
+        requested.complete();
+        return reply.future;
+      };
+      final snapshots = <List<String>>[];
+      final loading = controller.loadRemainingHistory(
+        onApplyMerged: (page, {markLoaded = false}) {
+          controller.mergeLatest(page);
+          snapshots.add(controller.messages.map((m) => m.id).toList());
+        },
+        onLoadingFinished: () {},
+        onPreview: () => fail('unexpected preview'),
+        onSenderNames: () {},
+      );
+      await requested.future;
+      expect(snapshots, [
+        [pending.id],
+      ]);
+      reply.complete(
+        Packet(
+          cmd: CmdType.ok,
+          payload: {
+            'messages': [server, server],
+          },
+        ),
+      );
+      await loading;
+      expect(snapshots.last, ['701']);
+      expect(await AppDatabase.loadPendingMessages(_account), isEmpty);
+      controller.persistSessionCache();
+      controller.dispose();
+      expect(controller.messages, isEmpty);
+      expect(controller.isMounted(), isFalse);
+      expect(
+        MessageSessionCache.get(_account, _chat)!.messages.single.id,
+        '701',
+      );
+      chats.resetForAccountSwitch();
+      expect(MessageSessionCache.get(_account, _chat), isNull);
+    },
+  );
+
+  test(
+    'member pages share an in-flight request and invalidate on membership change',
+    () async {
+      final response = Completer<Packet>();
+      api.onRequest = () => response.future;
+      final first = chats.getChatMembers(api, _chat);
+      final second = chats.getChatMembers(api, _chat);
+      expect(api.requests, hasLength(1));
+      response.complete(
+        Packet(cmd: CmdType.ok, payload: {'members': [], 'marker': 3}),
+      );
+      expect((await first)?.marker, 3);
+      expect(await second, same(await first));
+      await chats.getChatMembers(api, _chat);
+      expect(api.requests, hasLength(1));
+      chats.invalidateMembers(_chat);
+      await chats.getChatMembers(api, _chat);
+      expect(api.requests, hasLength(2));
+      chats.resetForAccountSwitch();
+      expect(chats.memberPageCount, 0);
+    },
+  );
+
+  test(
+    'pack lookup shares the request and drops a late response on account change',
+    () async {
+      final stickers = StickersModule(api);
+      addTearDown(stickers.dispose);
+      final response = Completer<Packet>();
+      api.onRequest = () => response.future;
+      final first = stickers.ensureSet(5);
+      final second = stickers.ensureSet(5);
+      expect(api.requests, hasLength(1));
+      stickers.clear();
+      response.complete(
+        Packet(
+          cmd: CmdType.ok,
+          payload: {
+            'stickerSets': [
+              {'id': 5},
+            ],
+          },
+        ),
+      );
+      expect(await first, isNull);
+      expect(await second, isNull);
+      expect(stickers.cachedSet(5), isNull);
+      expect((await stickers.ensureSet(5))?.id, 5);
+      expect(api.requests, hasLength(2));
+    },
+  );
 
   test('history replaces a pending row and merges the same cid once', () async {
     await AppDatabase.saveChats([_chatRow().toDbRow()]);

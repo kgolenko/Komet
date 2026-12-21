@@ -162,7 +162,7 @@ class _CreateChannelFlowState extends State<_CreateChannelFlow> {
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: _avatar != null
-                          ? Image.file(_avatar!, fit: BoxFit.cover)
+                          ? Image.file(_avatar!, fit: BoxFit.cover, cacheWidth: 240)
                           : Icon(
                               Symbols.add_a_photo,
                               color: cs.onSurfaceVariant,

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../../core/config/komet_settings.dart';
+import '../../core/cache/info_cache.dart';
 import '../../core/contacts/device_contacts_service.dart';
 import '../../core/protocol/opcode_map.dart';
 import '../../core/protocol/packet.dart';
@@ -21,14 +22,20 @@ class ContactCache {
   static final Map<int, Set<String>> _optionsCache = {};
   static final Map<int, int> _phoneCache = {};
 
+  static int get nameCount => _nameCache.length;
+  static int get avatarCount => _avatarCache.length;
+
   static const _prefsKey = 'contact_cache_v1';
   static Timer? _saveTimer;
   static bool _loaded = false;
+  static int _generation = 0;
 
   static Future<void> load() async {
     if (_loaded) return;
     _loaded = true;
+    final generation = _generation;
     final prefs = await SharedPreferences.getInstance();
+    if (_generation != generation) return;
     final raw = prefs.getString(_prefsKey);
     if (raw == null) return;
     try {
@@ -48,18 +55,20 @@ class ContactCache {
   }
 
   static void put(int id, String name) {
+    if (_nameCache[id] == name) return;
     _nameCache[id] = name;
     _scheduleSave();
   }
 
   static void putAvatar(int id, String? baseUrl) {
-    if (baseUrl != null) {
+    if (baseUrl != null && _avatarCache[id] != baseUrl) {
       _avatarCache[id] = baseUrl;
       _scheduleSave();
     }
   }
 
   static void putOptions(int id, Set<String> opts) {
+    if (setEquals(_optionsCache[id], opts)) return;
     _optionsCache[id] = opts;
     _scheduleSave();
   }
@@ -91,6 +100,7 @@ class ContactCache {
   }
 
   static void clear() {
+    _generation++;
     _nameCache.clear();
     _avatarCache.clear();
     _optionsCache.clear();
@@ -106,6 +116,7 @@ class ContactCache {
   }
 
   static Future<void> _save() async {
+    final generation = _generation;
     final ids = <int>{
       ..._nameCache.keys,
       ..._avatarCache.keys,
@@ -123,6 +134,7 @@ class ContactCache {
       if (entry.isNotEmpty) map['$id'] = entry;
     }
     final prefs = await SharedPreferences.getInstance();
+    if (_generation != generation) return;
     await prefs.setString(_prefsKey, jsonEncode(map));
   }
 
@@ -149,6 +161,8 @@ class TranscriptionResult {
 }
 
 class TranscriptionCache {
+  static int get length => _cache.length;
+  static int get listenerCount => _listeners.length;
   static const _capacity = 500;
   static final Map<String, TranscriptionResult> _cache = {};
   static int _generation = 0;
@@ -2271,43 +2285,33 @@ class MessagesModule {
     if (_api.state != SessionState.online) return null;
 
     try {
-      final response = await _api.sendRequest(Opcode.contactInfo, {
-        'contactIds': [contactId],
-      });
+      final contacts = await ContactInfoFetch.forApi(_api, [contactId]);
+      final contact = contacts[contactId]?.raw;
+      if (contact != null) {
+        final names = contact['names'] as List?;
+        if (names != null && names.isNotEmpty) {
+          final name = names.first;
+          if (name is Map) {
+            final firstName = name['firstName'] as String? ?? '';
+            final lastName = name['lastName'] as String?;
+            final fullName = lastName != null
+                ? '$firstName $lastName'
+                : firstName;
+            ContactCache.put(contactId, fullName);
 
-      if (!response.isOk) return null;
-      final data = response.payload;
-      if (data is! Map) return null;
+            final baseUrl = contact['baseUrl'] as String?;
+            ContactCache.putAvatar(contactId, baseUrl);
 
-      final contacts = data['contacts'] as List?;
-      if (contacts != null && contacts.isNotEmpty) {
-        final contact = contacts.first;
-        if (contact is Map) {
-          final names = contact['names'] as List?;
-          if (names != null && names.isNotEmpty) {
-            final name = names.first;
-            if (name is Map) {
-              final firstName = name['firstName'] as String? ?? '';
-              final lastName = name['lastName'] as String?;
-              final fullName = lastName != null
-                  ? '$firstName $lastName'
-                  : firstName;
-              ContactCache.put(contactId, fullName);
-
-              final baseUrl = contact['baseUrl'] as String?;
-              ContactCache.putAvatar(contactId, baseUrl);
-
-              final rawOpts = contact['options'];
-              if (rawOpts is List) {
-                ContactCache.putOptions(
-                  contactId,
-                  rawOpts.whereType<String>().toSet(),
-                );
-              }
-
-              chats.applyContactUpdate(contactId);
-              return fullName;
+            final rawOpts = contact['options'];
+            if (rawOpts is List) {
+              ContactCache.putOptions(
+                contactId,
+                rawOpts.whereType<String>().toSet(),
+              );
             }
+
+            chats.applyContactUpdate(contactId);
+            return fullName;
           }
         }
       }
@@ -2325,21 +2329,11 @@ class MessagesModule {
     if (_api.state != SessionState.online) return false;
 
     try {
-      final response = await _api.sendRequest(Opcode.contactInfo, {
-        'contactIds': missing.toList(),
-      });
-
-      if (!response.isOk) return false;
-      final data = response.payload;
-      if (data is! Map) return false;
-
-      final contacts = data['contacts'];
-      if (contacts is! List) return false;
-
+      final contacts = await ContactInfoFetch.forApi(_api, missing.toList());
       var resolvedAny = false;
-      for (final raw in contacts.whereType<Map>()) {
-        final id = raw['id'];
-        if (id is! int) continue;
+      for (final entry in contacts.entries) {
+        final id = entry.key;
+        final raw = entry.value.raw;
 
         final names = raw['names'];
         if (names is List && names.isNotEmpty) {

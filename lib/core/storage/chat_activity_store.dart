@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../cache/notifier_cache.dart';
+
 enum ChatActivity { typing, sticker }
 
 extension ChatActivityLabel on ChatActivity {
@@ -41,13 +43,11 @@ class ChatActivityStore {
 
   final Map<int, Map<int, ChatActivity>> _users = {};
   final Map<int, Map<int, Timer>> _timers = {};
-  final Map<int, ValueNotifier<ChatActivitySnapshot?>> _notifiers = {};
+  final _notifiers = NotifierCache<int, ChatActivitySnapshot?>(64);
+  int get notifierCount => _notifiers.length;
 
   ValueListenable<ChatActivitySnapshot?> listenable(int chatId) =>
-      _notifiers.putIfAbsent(
-        chatId,
-        () => ValueNotifier<ChatActivitySnapshot?>(_current(chatId)),
-      );
+      _notifiers.obtain(chatId, () => _current(chatId));
 
   ChatActivitySnapshot? snapshot(int chatId) => _current(chatId);
 
@@ -63,6 +63,13 @@ class ChatActivityStore {
 
   void clearUser(int chatId, int userId) => _remove(chatId, userId);
 
+  void clear() {
+    for (final chatId in _timers.keys.toList()) {
+      clearChat(chatId);
+    }
+    _notifiers.removeIdle();
+  }
+
   void clearChat(int chatId) {
     final timers = _timers.remove(chatId);
     if (timers != null) {
@@ -76,6 +83,7 @@ class ChatActivityStore {
 
   void _remove(int chatId, int userId) {
     _timers[chatId]?.remove(userId)?.cancel();
+    if (_timers[chatId]?.isEmpty == true) _timers.remove(chatId);
     final users = _users[chatId];
     if (users != null) {
       users.remove(userId);

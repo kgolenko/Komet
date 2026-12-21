@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'package:komet/core/media/image_decode_size.dart';
 import 'package:komet/core/utils/text_format.dart';
 import 'package:komet/frontend/widgets/formatted_message_text.dart';
 import 'package:komet/models/chat_preview_media.dart';
@@ -183,7 +184,11 @@ class _PreviewThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final provider = _provider();
+    final provider = _thumbProvider(thumb.source);
+    final pixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
+      16,
+      64,
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(3),
       child: SizedBox(
@@ -194,7 +199,11 @@ class _PreviewThumb extends StatelessWidget {
           children: [
             ColoredBox(color: cs.surfaceContainerHighest),
             if (provider != null)
-              Image(image: provider, fit: BoxFit.cover, gaplessPlayback: true),
+              Image(
+                image: fitImageDecode(provider, Size.square(pixels.toDouble())),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+              ),
             if (thumb.video)
               Center(
                 child: Icon(
@@ -210,16 +219,14 @@ class _PreviewThumb extends StatelessWidget {
       ),
     );
   }
-
-  ImageProvider? _provider() => _thumbProvider(thumb.source);
 }
 
 const int _thumbCacheLimit = 128;
 final Map<String, ImageProvider> _thumbCache = {};
 
 ImageProvider? _thumbProvider(String source) {
-  final cached = _thumbCache[source];
-  if (cached != null) return cached;
+  final cached = _thumbCache.remove(source);
+  if (cached != null) return _thumbCache[source] = cached;
   final ImageProvider? provider;
   if (source.startsWith('data:')) {
     provider = _decodeDataUri(source);
@@ -228,7 +235,7 @@ ImageProvider? _thumbProvider(String source) {
   } else {
     provider = null;
   }
-  if (provider == null) return null;
+  if (provider == null || source.length > 32768) return provider;
   if (_thumbCache.length >= _thumbCacheLimit) {
     _thumbCache.remove(_thumbCache.keys.first);
   }

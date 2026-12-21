@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
+import 'package:komet/core/media/tracked_video_controller.dart';
 
 import '../../backend/modules/chats.dart';
 import '../../backend/modules/messages.dart';
@@ -1294,7 +1295,7 @@ class _VideoPlaybackSession extends ChangeNotifier {
   Future<void> _open(int generation, String quality) async {
     if (!_isCurrent(generation)) return;
     final url = _sources[quality]!;
-    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+    final controller = TrackedVideoController.networkUrl(Uri.parse(url));
     var installed = false;
     final cancellation = _cancelOpen = Completer<void>();
     try {
@@ -1474,7 +1475,7 @@ class _VideoSurface extends StatelessWidget {
                         aspectRatio: session.value!.aspectRatio,
                         child: VideoPlayer(session._controller!),
                       )
-                    : _buildVideoPreview(session.attachment),
+                    : _buildVideoPreview(context, session.attachment),
               ),
             ),
             if (session.loading || session.buffering)
@@ -1485,7 +1486,7 @@ class _VideoSurface extends StatelessWidget {
     );
   }
 
-  Widget _buildVideoPreview(VideoAttachment attachment) {
+  Widget _buildVideoPreview(BuildContext context, VideoAttachment attachment) {
     final url =
         attachment.thumbnail ??
         attachment.baseUrl ??
@@ -1494,10 +1495,13 @@ class _VideoSurface extends StatelessWidget {
     if (url.isEmpty) {
       return const Icon(Symbols.videocam, color: Colors.white38, size: 64);
     }
-    return CachedNetworkImage(
-      imageUrl: url,
+    return Image(
+      image: fitImageDecode(
+        CachedNetworkImageProvider(url),
+        viewportImageDecodeSize(context),
+      ),
       fit: BoxFit.contain,
-      errorWidget: (_, _, _) =>
+      errorBuilder: (_, _, _) =>
           const Icon(Symbols.videocam, color: Colors.white38, size: 64),
     );
   }

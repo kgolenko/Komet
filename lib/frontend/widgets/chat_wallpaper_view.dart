@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import 'package:komet/core/config/chat_wallpaper_themes.dart';
+import 'package:komet/core/media/image_decode_size.dart';
 import 'package:komet/core/storage/chat_wallpaper_store.dart';
 
 class DefaultChatWallpaper extends StatelessWidget {
@@ -120,8 +121,13 @@ class _WallpaperImageLayerState extends State<WallpaperImageLayer> {
 
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final pixels = ((size.longestSide * dpr / 256).ceil() * 256)
+        .clamp(256, 2560)
+        .toDouble();
     final image = Image(
-      image: widget.image,
+      image: fitImageDecode(widget.image, Size.square(pixels)),
       fit: BoxFit.cover,
       alignment: Alignment(widget.offsetX.clamp(-1.0, 1.0), 0),
       width: double.infinity,

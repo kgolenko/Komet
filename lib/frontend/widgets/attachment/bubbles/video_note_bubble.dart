@@ -9,8 +9,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:video_player/video_player.dart';
+import 'package:komet/core/media/tracked_video_controller.dart';
 import 'package:komet/main.dart';
 
+import '../../../../core/media/image_decode_size.dart';
 import '../../../../core/media/media_playback.dart';
 import '../../../../core/media/video_note_frame.dart';
 import '../../../../core/media/video_note_preloader.dart';
@@ -146,9 +148,17 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _viewportCheckScheduled = false;
       if (!mounted) return;
-      if (!_tickerEnabled ||
-          !isVisibleInViewport(context) ||
-          widget.attachment.localPath != null ||
+      if (!_tickerEnabled || !isVisibleInViewport(context)) {
+        _cancelPreload();
+        final controller = _controller;
+        if (controller != null &&
+            !MediaPlayback.instance.isActiveVideoNote(controller)) {
+          _PreviewPool.unregister(this);
+          _releasePreview();
+        }
+        return;
+      }
+      if (widget.attachment.localPath != null ||
           !VideoNotePreloader.autoLoads(widget.attachment.duration)) {
         _cancelPreload();
         return;
@@ -192,6 +202,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       _PreviewPool.pin(this);
     } else {
       _PreviewPool.register(this);
+      _scheduleViewportCheck();
     }
   }
 
@@ -280,7 +291,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       return _controller;
     }
 
-    final controller = VideoPlayerController.file(file);
+    final controller = TrackedVideoController.file(file);
     MediaPlayback.instance.retainVideoFile(controller, file);
     final future = controller.initialize();
     _initializing = future;
@@ -566,7 +577,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
       child: CachedNetworkImage(
         imageUrl: url,
         fit: BoxFit.cover,
-        memCacheWidth: (_baseSize * dpr).round().clamp(320, 512),
+        memCacheWidth: (_baseSize * dpr).round().clamp(128, 512),
         fadeInDuration: _swapDuration,
         placeholderFadeInDuration: Duration.zero,
         placeholder: (_, _) => _inlinePreview(preview, null),
@@ -584,9 +595,15 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble>
     }
     return SizedBox.expand(
       key: key,
-      child: Image.memory(
-        preview,
-        cacheWidth: 512,
+      child: Image(
+        image: fitImageDecode(
+          MemoryImage(preview),
+          imageDecodeSize(
+            const Size.square(_baseSize),
+            MediaQuery.devicePixelRatioOf(context),
+            maxLongSide: 512,
+          ),
+        ),
         fit: BoxFit.cover,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,

@@ -18,6 +18,7 @@ import '../../custom_notification.dart';
 import '../../decrypted_photo.dart';
 import '../../photo_viewer.dart';
 import '../../upload_progress_ring.dart';
+import '../../../../core/media/image_decode_size.dart';
 import 'bubble_context.dart';
 
 class FileBubble extends StatelessWidget {
@@ -227,16 +228,21 @@ class FileBubble extends StatelessWidget {
     return _networkPreview(previewUrl);
   }
 
+  Size get _decodeSize => imageDecodeSize(
+    const Size(_previewWidth, _previewHeight),
+    MediaQuery.devicePixelRatioOf(ctx.context),
+    maxLongSide: 480,
+  );
+
   Widget _encryptedPreview(EncryptedPhotoView? view, String previewUrl) {
     switch (view?.status) {
       case EncryptedPhotoStatus.decrypted:
         return _framed(
-          Image.file(
-            view!.file!,
+          Image(
+            image: fitImageDecode(FileImage(view!.file!), _decodeSize),
             width: _previewWidth,
             height: _previewHeight,
             fit: BoxFit.cover,
-            cacheWidth: 480,
             errorBuilder: (_, _, _) => _placeholder(
               icon: Symbols.broken_image,
               label: 'Файл повреждён',
@@ -260,14 +266,12 @@ class FileBubble extends StatelessWidget {
   }
 
   Widget _networkPreview(String url) => _framed(
-    CachedNetworkImage(
-      imageUrl: url,
+    Image(
+      image: fitImageDecode(CachedNetworkImageProvider(url), _decodeSize),
       width: _previewWidth,
       height: _previewHeight,
       fit: BoxFit.cover,
-      memCacheWidth: 480,
-      fadeInDuration: const Duration(milliseconds: 120),
-      errorWidget: (_, _, _) => const SizedBox.shrink(),
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
     ),
   );
 

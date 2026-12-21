@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import '../api.dart';
+import '../../core/cache/request_cache.dart';
 import '../../core/protocol/opcode_map.dart';
 import '../../core/protocol/packet.dart';
 import '../../core/utils/logger.dart';
@@ -8,13 +11,47 @@ class StickersModule {
   final Api _api;
 
   StickersModule(this._api) {
-    _api.pushStream
+    _subscription = _api.pushStream
         .where((p) => p.opcode == Opcode.notifAssetsUpdate)
         .listen(_handleAssetsPush);
   }
 
+  late final StreamSubscription<Packet> _subscription;
+  int _generation = 0;
   final Map<int, StickerSet> _sets = {};
+  late final _packs = RequestCache<int, StickerSet>(
+    capacity: 256,
+    ttl: const Duration(minutes: 30),
+    fetcher: (id) async => (await _fetchSets([id]))[id],
+    onFetched: (id, set) {
+      if (_sets.containsKey(id)) _sets[id] = set;
+    },
+  );
+
+  int get packCount => _packs.length;
+  int get stickerCount => _stickers.length;
+  int get catalogCount => _sets.length;
+
+  void clear() {
+    _generation++;
+    _loading = null;
+    _favoritesLoading = null;
+    _sets.clear();
+    _packs.clear();
+    _stickers.clear();
+    _itemRequests.clear();
+    _orderedSetIds = [];
+    _favoriteSetIds = [];
+    _recentStickerIds = [];
+  }
+
+  Future<void> dispose() {
+    clear();
+    return _subscription.cancel();
+  }
+
   final Map<int, StickerItem> _stickers = {};
+  final _itemRequests = <String, Future<void>>{};
   List<int> _orderedSetIds = [];
   List<int> _favoriteSetIds = [];
   List<int> _recentStickerIds = [];
@@ -28,24 +65,28 @@ class StickersModule {
   List<int> get favoriteSetIds => _favoriteSetIds;
   List<int> get recentStickerIds => _recentStickerIds;
   StickerItem? cachedSticker(int id) => _stickers[id];
-  StickerSet? cachedSet(int id) => _sets[id];
+  StickerSet? cachedSet(int id) =>
+      _packs.peek(id, allowStale: true) ?? _sets[id];
   bool isFavorite(int setId) => _favoriteSetIds.contains(setId);
 
   Future<void> ensureLoaded() {
+    final generation = _generation;
     return _loading ??= _loadSections().catchError((Object e) {
-      _loading = null;
+      if (generation == _generation) _loading = null;
       throw e;
     });
   }
 
   Future<void> ensureFavoritesLoaded() {
+    final generation = _generation;
     return _favoritesLoading ??= _loadFavorites().catchError((Object e) {
-      _favoritesLoading = null;
+      if (generation == _generation) _favoritesLoading = null;
       throw e;
     });
   }
 
   Future<void> _loadFavorites() async {
+    final generation = _generation;
     final favIds = <int>[];
     final fav = await _api.sendRequestMap(Opcode.assetsUpdate, {
       'type': 'FAVORITE_STICKER',
@@ -61,10 +102,11 @@ class StickersModule {
         }
       }
     }
-    _favoriteSetIds = favIds;
+    if (generation == _generation) _favoriteSetIds = favIds;
   }
 
   Future<void> _loadSections() async {
+    final generation = _generation;
     final newSetIds = <int>[];
     int marker = 0;
 
@@ -72,6 +114,7 @@ class StickersModule {
       'type': 'STICKER',
       'sync': 0,
     });
+    if (generation != _generation) return;
     if (stickerData != null) {
       final sections = stickerData['sections'];
       if (sections is List) {
@@ -96,6 +139,7 @@ class StickersModule {
         'from': marker,
         'count': 100,
       });
+      if (generation != _generation) return;
       if (page == null) break;
       final before = newSetIds.length;
       _appendIntList(newSetIds, page['stickerSets']);
@@ -105,6 +149,7 @@ class StickersModule {
     }
 
     await ensureFavoritesLoaded();
+    if (generation != _generation) return;
 
     final ordered = <int>[];
     final seen = <int>{};
@@ -116,59 +161,63 @@ class StickersModule {
       'Стикеры: ${ordered.length} паков, ${_recentStickerIds.length} недавних',
     );
 
-    await _ensureSetMetas(ordered);
-  }
-
-  Future<void> _fetchAndCache<T>({
-    required String type,
-    required List<int> ids,
-    required String listKey,
-    required T Function(Map) fromMap,
-    required Map<int, T> cache,
-  }) async {
-    final missing = ids.where((id) => !cache.containsKey(id)).toList();
-    for (final batch in _chunk(missing, 100)) {
-      final map = await _api.sendRequestMap(Opcode.assetsGetByIds, {
-        'type': type,
-        'ids': batch,
-      });
-      if (map == null) continue;
-      final list = map[listKey];
-      if (list is! List) continue;
-      for (final e in list) {
-        if (e is Map && e['id'] is int) {
-          cache[e['id'] as int] = fromMap(e);
-        }
-      }
+    for (final batch in _chunk(ordered, 100)) {
+      final loaded = await _packs.getMany(batch, _fetchSets);
+      if (generation != _generation) return;
+      _sets.addAll(loaded);
     }
   }
 
-  Future<void> _ensureSetMetas(List<int> ids) => _fetchAndCache<StickerSet>(
-    type: 'STICKER_SET',
-    ids: ids,
-    listKey: 'stickerSets',
-    fromMap: StickerSet.fromMap,
-    cache: _sets,
-  );
+  Future<Map<int, StickerSet>> _fetchSets(List<int> ids) async {
+    final map = await _api.sendRequestMap(Opcode.assetsGetByIds, {
+      'type': 'STICKER_SET',
+      'ids': ids,
+    });
+    final list = map?['stickerSets'];
+    if (list is! List) return {};
+    return {
+      for (final e in list.whereType<Map>())
+        if (e['id'] is int) e['id'] as int: StickerSet.fromMap(e),
+    };
+  }
 
   Future<List<StickerItem>> ensureStickers(List<int> stickerIds) async {
-    await _fetchAndCache<StickerItem>(
-      type: 'STICKER',
-      ids: stickerIds,
-      listKey: 'stickers',
-      fromMap: StickerItem.fromMap,
-      cache: _stickers,
-    );
+    final generation = _generation;
+    final missing = stickerIds
+        .where((id) => !_stickers.containsKey(id))
+        .toSet()
+        .toList();
+    for (final batch in _chunk(missing, 100)) {
+      final key = batch.join(',');
+      await _itemRequests.putIfAbsent(
+        key,
+        () => _loadItems(batch, generation).whenComplete(() {
+          if (generation == _generation) _itemRequests.remove(key);
+        }),
+      );
+      if (generation != _generation) return [];
+    }
     return stickerIds
         .map((id) => _stickers[id])
         .whereType<StickerItem>()
         .toList();
   }
 
-  Future<StickerSet?> ensureSet(int setId) async {
-    await _ensureSetMetas([setId]);
-    return _sets[setId];
+  Future<void> _loadItems(List<int> batch, int generation) async {
+    final map = await _api.sendRequestMap(Opcode.assetsGetByIds, {
+      'type': 'STICKER',
+      'ids': batch,
+    });
+    if (generation != _generation) return;
+    final list = map?['stickers'];
+    if (list is! List) return;
+    for (final e in list.whereType<Map>()) {
+      if (e['id'] is int) _stickers[e['id'] as int] = StickerItem.fromMap(e);
+    }
   }
+
+  Future<StickerSet?> ensureSet(int setId) =>
+      _packs.get(setId, staleWhileRevalidate: true);
 
   Future<void> ensureAllStickersLoaded() {
     final ids = <int>{..._recentStickerIds};
@@ -194,15 +243,19 @@ class StickersModule {
 
   static String _stripVariation(String s) => s.replaceAll('️', '');
 
-  void cacheSet(StickerSet set) => _sets[set.id] = set;
+  void cacheSet(StickerSet set) {
+    _packs.putValue(set.id, set);
+    if (_orderedSetIds.contains(set.id)) _sets[set.id] = set;
+  }
 
   Future<StickerSet?> resolveSetByLink(String link) async {
+    final generation = _generation;
     final map = await _api.sendRequestMap(Opcode.linkInfo, {'link': link});
-    if (map == null) return null;
+    if (generation != _generation || map == null) return null;
     final raw = map['stickerSet'];
     if (raw is! Map || raw['id'] is! int) return null;
     final set = StickerSet.fromMap(raw);
-    _sets[set.id] = set;
+    cacheSet(set);
     return set;
   }
 
@@ -212,28 +265,34 @@ class StickersModule {
   }
 
   Future<bool> favoriteSet(int setId) async {
+    final generation = _generation;
     final map = await _api.sendRequestMap(Opcode.assetsAdd, {
       'type': 'FAVORITE_STICKER_SET',
       'id': setId,
     });
     final ok = map != null && map['success'] == true;
-    if (ok) _markFavorite(setId, true);
+    if (generation == _generation && ok) _markFavorite(setId, true);
     return ok;
   }
 
   Future<bool> unfavoriteSet(int setId) async {
+    final generation = _generation;
     final map = await _api.sendRequestMap(Opcode.assetsRemove, {
       'type': 'FAVORITE_STICKER_SET',
       'ids': [setId],
     });
     final ok = map != null && map['success'] == true;
-    if (ok) _markFavorite(setId, false);
+    if (generation == _generation && ok) _markFavorite(setId, false);
     return ok;
   }
 
   void _handleAssetsPush(Packet push) {
     final payload = push.payload;
     if (payload is! Map) return;
+    if (payload['type'] == 'STICKER_SET' || payload['type'] == 'STICKER') {
+      clear();
+      return;
+    }
     if (payload['type'] != 'FAVORITE_STICKER_SET') return;
     final id = payload['id'];
     if (id is! int) return;

@@ -30,6 +30,7 @@ import 'package:komet/frontend/widgets/custom_notification.dart';
 import 'package:komet/frontend/widgets/chat_menu_overlay.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import '../../../main.dart';
+import '../../../core/cache/desktop_memory.dart';
 import '../../widgets/adaptive_shell.dart';
 import 'chat_navigation.dart';
 import '../../../l10n/app_localizations.dart';
@@ -847,6 +848,7 @@ class _ChatScreenState extends State<ChatScreen>
         widget.chatId,
         marker: marker,
         count: count,
+        staleWhileRevalidate: true,
       ),
       enabled: _mentionsAvailable,
       selfId: () => _myId,
@@ -935,7 +937,9 @@ class _ChatScreenState extends State<ChatScreen>
       reverseCurve: Curves.easeIn,
     );
 
-    unawaited(_fastPreloadCache());
+    _localPreload = _fastPreloadCache().catchError((Object error) {
+      logger.w('Local history unavailable: $error');
+    });
     unawaited(_loadChatDetails());
     WidgetsBinding.instance.addPostFrameCallback(_onFirstFrameRendered);
   }
@@ -957,11 +961,11 @@ class _ChatScreenState extends State<ChatScreen>
   void reloadAfterReconnect() {
     if (!_historyKickedOff) return;
     unawaited(_loadHistory());
-    unawaited(_loadChatDetails());
+    unawaited(_loadChatDetails(forceRefresh: true));
     unawaited(_mentionPanel.preload());
   }
 
-  Future<void> _loadChatDetails() async {
+  Future<void> _loadChatDetails({bool forceRefresh = false}) async {
     if (!_usesChatReactionSettings) return;
     final session = api.sessionEpoch;
     final request = ++_chatDetailsRequest;
@@ -972,7 +976,10 @@ class _ChatScreenState extends State<ChatScreen>
 
     var settings = ChatReactionSettings.unrestricted;
     try {
-      final info = await chats.getChatInfo(api, widget.chatId);
+      final info = (await ChatInfoFetch.get(
+        widget.chatId,
+        forceRefresh: forceRefresh,
+      ))?.raw;
       if (!isCurrent()) return;
       final link = info?['link'];
       if ((chat?.type ?? widget.chatType) == 'CHANNEL' &&
@@ -1000,7 +1007,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (widget.chatType != 'DIALOG' || _myId == 0) return;
     final peerId = widget.chatId ^ _myId;
     if (peerId <= 0) return;
-    final cached = ContactInfoFetch.peek(peerId);
+    final cached = ContactInfoFetch.peek(peerId, allowStale: true);
     if (cached != null) _applyPeerInfo(peerId, cached);
     final info = await ContactInfoFetch.get(peerId);
     if (info != null) _applyPeerInfo(peerId, info);
@@ -1021,14 +1028,15 @@ class _ChatScreenState extends State<ChatScreen>
     setState(() => _peerIsBot = info.isBot);
   }
 
+  late final Future<void> _localPreload;
+
   Future<void> _fastPreloadCache() async {
     final p = await AppDatabase.loadActiveProfile();
     if (!mounted) return;
     _myId = p?.id ?? 0;
     _restoreDesktopPanel();
     _mentionPanel.update();
-    await _chatController.loadEditTimeout();
-    if (!mounted) return;
+    unawaited(_chatController.loadEditTimeout());
     if (p != null && p.id != 0) {
       final myName = [
         p.firstName,
@@ -1071,9 +1079,8 @@ class _ChatScreenState extends State<ChatScreen>
     final cached = MessageSessionCache.get(_myId, widget.chatId);
     if (cached != null && cached.messages.isNotEmpty) {
       setState(() {
-        _messages = List<CachedMessage>.of(cached.messages);
+        _chatController.mergeMessages(cached.messages);
         _hasMoreHistory = !cached.reachedStart;
-        _messagesRev.value++;
       });
       _mergePendingMedia();
       _syncReactionNotifiersFromMessages();
@@ -1094,8 +1101,7 @@ class _ChatScreenState extends State<ChatScreen>
           .map((r) => CachedMessage.fromDbRow(r))
           .toList();
       setState(() {
-        _messages = first;
-        _messagesRev.value++;
+        _chatController.mergeMessages(first);
       });
       _mergePendingMedia();
       unawaited(_requestCommentCounts());
@@ -1832,6 +1838,8 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _loadHistory() async {
+    await _localPreload;
+    if (!mounted) return;
     if (_myId == 0) {
       final activeProfile = await AppDatabase.loadActiveProfile();
       if (!mounted) return;
@@ -2516,6 +2524,7 @@ class _ChatScreenState extends State<ChatScreen>
     _headerStatusNotifier.dispose();
     _otherReadTime.dispose();
     _chatController.dispose();
+    if (isDesktopPlatform) trimChatImages(PaintingBinding.instance.imageCache);
     _prank.dispose();
     _uploadStatus.dispose();
     _attachAnim.dispose();
@@ -6366,7 +6375,7 @@ class _ChatScreenState extends State<ChatScreen>
                                     child: child,
                                   );
 
-                              final builtItem = RepaintBoundary(
+                              final builtItem = KeyedSubtree(
                                 key: ValueKey('msg_${message.id}'),
                                 child: KeyedSubtree(
                                   key: _keyForMessage(message.id),

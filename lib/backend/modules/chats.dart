@@ -8,6 +8,10 @@ import '../../core/protocol/opcode_map.dart';
 import '../../core/protocol/packet.dart';
 import '../../core/cache/info_cache.dart';
 import '../../core/cache/message_session_cache.dart';
+import '../../core/cache/request_cache.dart';
+import '../../core/crypto/encrypted_photo_cache.dart';
+import '../../core/crypto/message_decryption_cache.dart';
+import '../../core/storage/chat_activity_store.dart';
 import 'shared_content.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/chat_members_store.dart';
@@ -472,6 +476,7 @@ class ChatsModule {
   int? _paginatedAccountId;
 
   void emitMessageSent(int chatId, String tempId, CachedMessage message) {
+    MessageSessionCache.remove(message.accountId, chatId);
     _messageEventsController.add(MessageSentEvent(chatId, tempId, message));
   }
 
@@ -748,7 +753,12 @@ class ChatsModule {
     _refreshChatInfo(chatId);
   }
 
+  void invalidateMembers(int chatId) {
+    _memberPages.invalidateWhere((key) => key.$3 == chatId);
+  }
+
   void _refreshChatInfo(int chatId) {
+    invalidateMembers(chatId);
     ChatInfoFetch.invalidate(chatId);
     unawaited(ChatInfoFetch.get(chatId));
   }
@@ -785,10 +795,21 @@ class ChatsModule {
 
   final historyResyncRevision = ValueNotifier<int>(0);
 
-  final Set<int> _historyFetched = {};
+  final _historyFetched = <int, DateTime>{};
 
-  bool wasHistoryFetched(int chatId) => _historyFetched.contains(chatId);
-  void markHistoryFetched(int chatId) => _historyFetched.add(chatId);
+  bool wasHistoryFetched(int chatId) {
+    final last = _historyFetched[chatId];
+    return last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 45);
+  }
+
+  void markHistoryFetched(int chatId) {
+    _historyFetched.remove(chatId);
+    _historyFetched[chatId] = DateTime.now();
+    if (_historyFetched.length > 512) {
+      _historyFetched.remove(_historyFetched.keys.first);
+    }
+  }
 
   void attachGlobalPushHandlers(Api api) {
     _globalPushSub?.cancel();
@@ -834,6 +855,13 @@ class ChatsModule {
   void resetForAccountSwitch() {
     _resetPushRecovery();
     _paginatedAccountId = null;
+    _contactFlushTimer?.cancel();
+    _contactFlushTimer = null;
+    _pendingContactUpdates.clear();
+    ChatMembersStore.instance.clear();
+    ChatActivityStore.instance.clear();
+    MessageDecryptionCache.instance.clear();
+    EncryptedPhotoCache.instance.clear();
     MessageSessionCache.clearAll();
     _clearSessionCaches();
   }
@@ -846,6 +874,7 @@ class ChatsModule {
 
   void _clearSessionCaches() {
     _historyFetched.clear();
+    _memberPages.clear();
     ContactInfoFetch.clear();
     PresenceFetch.clear();
     ChatInfoFetch.clear();
@@ -859,6 +888,7 @@ class ChatsModule {
     Opcode.notifMessage,
     Opcode.notifMark,
     Opcode.notifChat,
+    Opcode.notifContact,
     Opcode.notifMsgReactionsChanged,
     Opcode.notifMsgDelete,
     Opcode.notifPresence,
@@ -905,6 +935,20 @@ class ChatsModule {
         await _handleNotifMessage(packet);
       case Opcode.notifMark:
         await _handleNotifMark(api, packet);
+      case Opcode.notifContact:
+        final payload = packet.payload;
+        if (payload is Map) {
+          final contact = payload['contact'];
+          final id =
+              (contact is Map ? contact['id'] : null) ??
+              payload['contactId'] ??
+              payload['id'];
+          if (id is int) {
+            ContactInfoFetch.invalidate(id);
+            BotInfoFetch.invalidate(id);
+            _memberPages.clear();
+          }
+        }
       case Opcode.notifChat:
         await _handleChatReadSnapshot(packet.payload);
       case Opcode.notifMsgReactionsChanged:
@@ -941,6 +985,7 @@ class ChatsModule {
       chatId = payload['chatId'] as int;
     }
     if (chatId == null) return;
+    MessageSessionCache.remove(accountId, chatId);
 
     final keepDeleted = KometSettings.viewDeleted.value;
     final ids = payload['messageIds'];
@@ -980,6 +1025,7 @@ class ChatsModule {
 
     final accountId = await TokenStorage.getActiveAccountId();
     if (accountId == null) return;
+    MessageSessionCache.remove(accountId, chatId);
 
     final senderId = int.tryParse(msg['sender']?.toString() ?? '');
     final msgIdStr = msg['id']?.toString();
@@ -1339,6 +1385,7 @@ class ChatsModule {
 
     final accountId = await TokenStorage.getActiveAccountId();
     if (accountId == null) return;
+    MessageSessionCache.remove(accountId, chatId);
 
     final existing = await AppDatabase.loadMessage(
       accountId,
@@ -1438,6 +1485,12 @@ class ChatsModule {
     final accountId = await TokenStorage.getActiveAccountId();
     if (accountId == null) return;
     final chat = payload['chat'] as Map;
+    final id = chat['id'];
+    if (id is int) {
+      invalidateMembers(id);
+      ChatInfoFetch.invalidate(id);
+      ChatMembersStore.instance.applyChatPayload(chat);
+    }
     await _confirmLastMessages(accountId, [chat]);
     await _applyReadSnapshot(chat, accountId);
   }
@@ -2400,12 +2453,38 @@ class ChatsModule {
     }
   }
 
+  late final _memberPages =
+      RequestCache<(Api, int, int, int, int), ChatMembersPage>(
+        ttl: const Duration(minutes: 1),
+        capacity: 24,
+        fetcher: (key) => _fetchMembers(key.$1, key.$3, key.$4, key.$5),
+      );
+
+  int get memberPageCount => _memberPages.length;
+  int get recentHistoryCount => _historyFetched.length;
+
   Future<ChatMembersPage?> getChatMembers(
     Api api,
     int chatId, {
     int marker = 0,
     int count = 50,
-  }) async {
+    bool staleWhileRevalidate = false,
+  }) => _memberPages.get((
+    api,
+    api.sessionEpoch,
+    chatId,
+    marker,
+    count,
+  ), staleWhileRevalidate: staleWhileRevalidate);
+
+  Future<ChatMembersPage?> _fetchMembers(
+    Api api,
+    int chatId,
+    int marker,
+    int count,
+  ) async {
+    final generation = _memberPages.generation;
+    final epoch = api.sessionEpoch;
     try {
       final packet = await api.sendRequest(Opcode.chatMembers, {
         'type': 'MEMBER',
@@ -2413,6 +2492,9 @@ class ChatsModule {
         'chatId': chatId,
         'count': count,
       });
+      if (_memberPages.generation != generation || api.sessionEpoch != epoch) {
+        return null;
+      }
       if (!packet.isOk) return null;
       final payload = packet.payload;
       if (payload is! Map) return null;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/backend/modules/messages.dart';
 import 'package:komet/core/cache/message_session_cache.dart';
@@ -39,6 +41,21 @@ void main() {
       ).compareTo(ChatMessageCursor.of(history[3])),
       lessThan(0),
     );
+  });
+
+  test('a late speculative read cannot undo a push or account reset', () async {
+    for (final reset in [false, true]) {
+      final rows = Completer<List<CachedMessage>>();
+      final warm = MessageSessionCache.warm(1, 1, () => rows.future);
+      if (reset) {
+        MessageSessionCache.clearAll();
+      } else {
+        MessageSessionCache.remove(1, 1);
+      }
+      rows.complete([message(1)]);
+      await warm;
+      expect(MessageSessionCache.get(1, 1), isNull);
+    }
   });
 
   test('warm cache keeps the latest 100 and recomputes reachedStart', () {
