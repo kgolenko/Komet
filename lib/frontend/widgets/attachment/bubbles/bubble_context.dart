@@ -6,6 +6,7 @@ import '../../../../backend/modules/messages.dart';
 import '../../../../core/config/app_appearance.dart';
 import '../../../../core/config/app_colors.dart';
 import '../../../../core/config/app_visual_style.dart';
+import '../../../../core/config/telegram_typography.dart';
 import '../../../../core/config/komet_settings.dart';
 import '../../../../core/utils/format.dart';
 import '../../../../core/utils/text_format.dart';
@@ -180,7 +181,9 @@ class BubbleContext {
   Color get systemTint => cs.onPrimaryContainer.withValues(alpha: 0.12);
 
   Widget caption() {
-    final style = TextStyle(color: text, fontSize: 16, height: 1.3);
+    final style = AppVisualStyle.isTelegram
+        ? TelegramTypography.caption.copyWith(color: text)
+        : TextStyle(color: text, fontSize: 16, height: 1.3);
     final captionText = contentText;
     final ranges = contentFormatRanges;
     final Widget body;
@@ -209,7 +212,12 @@ class BubbleContext {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Text(clockText, style: TextStyle(color: timeColor, fontSize: 11)),
+          Text(
+            clockText,
+            style: AppVisualStyle.isTelegram
+                ? TelegramTypography.bubbleTime.copyWith(color: timeColor)
+                : TextStyle(color: timeColor, fontSize: 11),
+          ),
           if (isMe) ...[const SizedBox(width: 4), statusIcon()],
           if (message.deleted) ...[const SizedBox(width: 4), deletedIcon()],
         ],

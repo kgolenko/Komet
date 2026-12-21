@@ -68,6 +68,7 @@ import '../../../core/config/app_spectrum_background.dart';
 import '../../../core/config/app_nav_pill_style.dart';
 import '../../../core/cache/info_cache.dart';
 import '../../../core/config/app_visual_style.dart';
+import '../../../core/config/telegram_typography.dart';
 import '../../../core/config/app_stories.dart';
 import '../../../core/config/app_colors.dart';
 import '../../../core/config/komet_settings.dart';
@@ -3382,12 +3383,14 @@ class _ChatListScreenState extends State<ChatListScreen>
               style: TextStyle(color: previewColor),
             ),
           ],
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w400,
-            fontStyle: FontStyle.italic,
-            height: 1.2,
-          ),
+          style: AppVisualStyle.isTelegram
+              ? TelegramTypography.preview.copyWith(fontStyle: FontStyle.italic)
+              : const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  fontStyle: FontStyle.italic,
+                  height: 1.2,
+                ),
         ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -3399,12 +3402,14 @@ class _ChatListScreenState extends State<ChatListScreen>
       ranges: messageRanges,
       media: media,
       italic: messageItalic,
-      style: TextStyle(
-        color: previewColor,
-        fontSize: 14,
-        fontWeight: FontWeight.w400,
-        height: 1.2,
-      ),
+      style: AppVisualStyle.isTelegram
+          ? TelegramTypography.preview.copyWith(color: previewColor)
+          : TextStyle(
+              color: previewColor,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+              height: 1.2,
+            ),
     );
   }
 
@@ -3430,14 +3435,14 @@ class _ChatListScreenState extends State<ChatListScreen>
       child: Text(
         label,
         textAlign: TextAlign.center,
-        style: TextStyle(
-          color: muted && !AppVisualStyle.isTelegram
-              ? cs.outline
-              : cs.onPrimary,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          height: 1.1,
-        ),
+        style: AppVisualStyle.isTelegram
+            ? TelegramTypography.counter.copyWith(color: cs.onPrimary)
+            : TextStyle(
+                color: muted ? cs.outline : cs.onPrimary,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                height: 1.1,
+              ),
       ),
     );
   }
@@ -3700,12 +3705,15 @@ class _ChatListScreenState extends State<ChatListScreen>
                                     Flexible(
                                       child: Text(
                                         name,
-                                        style: TextStyle(
-                                          color: cs.onSurface,
-                                          fontSize: telegram ? 15 : 16,
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.1,
-                                        ),
+                                        style: telegram
+                                            ? TelegramTypography.chatName
+                                                  .copyWith(color: cs.onSurface)
+                                            : TextStyle(
+                                                color: cs.onSurface,
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w600,
+                                                height: 1.1,
+                                              ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -3749,10 +3757,14 @@ class _ChatListScreenState extends State<ChatListScreen>
                               const SizedBox(width: 8),
                               Text(
                                 time,
-                                style: TextStyle(
-                                  color: cs.outline,
-                                  fontSize: 12,
-                                ),
+                                style: telegram
+                                    ? TelegramTypography.time.copyWith(
+                                        color: cs.outline,
+                                      )
+                                    : TextStyle(
+                                        color: cs.outline,
+                                        fontSize: 12,
+                                      ),
                               ),
                             ],
                           ),

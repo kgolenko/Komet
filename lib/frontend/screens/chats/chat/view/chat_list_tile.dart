@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'package:komet/core/config/app_visual_style.dart';
+import 'package:komet/core/config/telegram_typography.dart';
 import 'package:komet/core/storage/chat_activity_store.dart';
 import 'package:komet/frontend/screens/chats/chat/typing_label.dart';
 import 'package:komet/frontend/widgets/animated_text_swap.dart';
@@ -161,12 +162,17 @@ class _ActivitySubtitleState extends State<ActivitySubtitle> {
           showAlternate: activity != null,
           alternate: Text(
             _lastLabel,
-            style: TextStyle(
-              color: widget.color ?? cs.primary,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              height: 1.2,
-            ),
+            style: AppVisualStyle.isTelegram
+                ? TelegramTypography.preview.copyWith(
+                    color: widget.color ?? cs.primary,
+                    fontWeight: FontWeight.w500,
+                  )
+                : TextStyle(
+                    color: widget.color ?? cs.primary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    height: 1.2,
+                  ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

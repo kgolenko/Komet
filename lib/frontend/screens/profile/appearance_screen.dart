@@ -5,6 +5,8 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../widgets/connection_status.dart';
 
+import '../../../core/config/app_accent.dart';
+import '../../../core/config/telegram_typography.dart';
 import '../../../core/config/app_appearance.dart';
 import '../../../core/config/app_bubble_behavior.dart';
 import '../../../core/config/app_bubble_shape.dart';
@@ -22,6 +24,8 @@ import '../../../l10n/app_localizations.dart';
 import '../../../main.dart';
 import '../../widgets/liquid_glass.dart';
 import '../../widgets/settings_card.dart';
+import '../../widgets/desktop_settings_pane.dart';
+import 'theme_settings_screen.dart';
 import '../../../core/config/app_shape.dart';
 
 class AppearanceScreen extends StatefulWidget {
@@ -109,7 +113,28 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
           children: [
             _PreviewSection(color: _color, isSystem: _isSystem),
             const SizedBox(height: 16),
-            if (!AppVisualStyle.isTelegram) ...[
+            if (AppVisualStyle.isTelegram) ...[
+              const _TelegramAccentCard(),
+              const SizedBox(height: 12),
+              SettingsCard(
+                children: [
+                  ListTile(
+                    leading: const Icon(Symbols.brightness_auto),
+                    title: Text(
+                      l10n.themeSettingsTitle,
+                      style: TelegramTypography.section,
+                    ),
+                    subtitle: Text(l10n.themeSettingsModeCardSubtitle),
+                    trailing: const Icon(Symbols.chevron_right),
+                    onTap: () => openSettingsSection<void>(
+                      context,
+                      (_) => const ThemeSettingsScreen(),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ] else ...[
               _ColorPickerCard(
                 color: _color,
                 isSystem: _isSystem,
@@ -166,6 +191,123 @@ void _applyVisualStyle(VisualStyle style) {
   }
 }
 
+class _TelegramAccentCard extends StatelessWidget {
+  const _TelegramAccentCard();
+
+  String _name(AppLocalizations l10n, TelegramAccent accent) =>
+      switch (accent) {
+        TelegramAccent.harbor => l10n.telegramAccentHarbor,
+        TelegramAccent.lagoon => l10n.telegramAccentLagoon,
+        TelegramAccent.fern => l10n.telegramAccentFern,
+        TelegramAccent.saffron => l10n.telegramAccentSaffron,
+        TelegramAccent.ember => l10n.telegramAccentEmber,
+        TelegramAccent.peony => l10n.telegramAccentPeony,
+        TelegramAccent.iris => l10n.telegramAccentIris,
+        TelegramAccent.twilight => l10n.telegramAccentTwilight,
+      };
+
+  Future<void> _chooseCustom(BuildContext context, Color initial) async {
+    final l10n = AppLocalizations.of(context)!;
+    var color = initial;
+    final chosen = await showDialog<Color>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.telegramAccentCustom),
+        content: SizedBox(
+          width: 260,
+          child: SingleChildScrollView(
+            child: _ColorWheelPicker(
+              color: initial,
+              onChanged: (next) => color = next,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l10n.telegramAccentCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, color),
+            child: Text(l10n.telegramAccentApply),
+          ),
+        ],
+      ),
+    );
+    if (chosen != null) await TelegramAccent.setting.save(chosen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<Color>(
+      valueListenable: TelegramAccent.setting.current,
+      builder: (context, seed, _) {
+        final selected = TelegramAccent.values
+            .where((accent) => accent.seed == seed)
+            .firstOrNull;
+        return SettingsPanel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.appearanceAccentColorTitle,
+                style: TelegramTypography.section.copyWith(color: cs.onSurface),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                selected == null
+                    ? l10n.telegramAccentCustom
+                    : _name(l10n, selected),
+                style: TelegramTypography.preview.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                children: [
+                  for (final accent in TelegramAccent.values)
+                    IconButton(
+                      tooltip: _name(l10n, accent),
+                      isSelected: accent == selected,
+                      onPressed: () => TelegramAccent.setting.save(accent.seed),
+                      icon: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: accent == selected
+                            ? cs.primary
+                            : accent.seed,
+                        child: accent == selected
+                            ? Icon(Symbols.check, color: cs.onPrimary, size: 20)
+                            : null,
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: l10n.telegramAccentCustom,
+                    isSelected: selected == null,
+                    onPressed: () => _chooseCustom(context, seed),
+                    icon: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: selected == null
+                          ? cs.primary
+                          : cs.surface,
+                      child: Icon(
+                        Symbols.palette,
+                        color: selected == null ? cs.onPrimary : cs.onSurface,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _VisualStyleCard extends StatelessWidget {
   const _VisualStyleCard();
 
@@ -179,11 +321,13 @@ class _VisualStyleCard extends StatelessWidget {
         children: [
           Text(
             l10n.appearanceVisualStyleTitle,
-            style: TextStyle(
-              color: cs.onSurface,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
+            style: AppVisualStyle.isTelegram
+                ? TelegramTypography.section.copyWith(color: cs.onSurface)
+                : TextStyle(
+                    color: cs.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -750,7 +894,9 @@ class _PreviewBubble extends StatelessWidget {
         decoration: BoxDecoration(color: bg, borderRadius: radius),
         child: Text(
           text,
-          style: TextStyle(color: fg, fontSize: 15, height: 1.3),
+          style: AppVisualStyle.isTelegram
+              ? TelegramTypography.message.copyWith(color: fg)
+              : TextStyle(color: fg, fontSize: 15, height: 1.3),
         ),
       ),
     );

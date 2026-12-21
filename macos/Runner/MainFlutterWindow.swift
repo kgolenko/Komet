@@ -25,6 +25,9 @@ class MainFlutterWindow: NSWindow {
     }
 
     let windowFrame = self.frame
+    styleMask.insert(.fullSizeContentView)
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
     self.setFrameAutosaveName("MainWindow")

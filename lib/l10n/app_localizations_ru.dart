@@ -1070,6 +1070,39 @@ class AppLocalizationsRu extends AppLocalizations {
       'Экспериментально — живые полосы под интерфейсом';
 
   @override
+  String get telegramAccentHarbor => 'Гавань';
+
+  @override
+  String get telegramAccentLagoon => 'Лагуна';
+
+  @override
+  String get telegramAccentFern => 'Папоротник';
+
+  @override
+  String get telegramAccentSaffron => 'Шафран';
+
+  @override
+  String get telegramAccentEmber => 'Искра';
+
+  @override
+  String get telegramAccentPeony => 'Пион';
+
+  @override
+  String get telegramAccentIris => 'Ирис';
+
+  @override
+  String get telegramAccentTwilight => 'Сумерки';
+
+  @override
+  String get telegramAccentCustom => 'Свой цвет';
+
+  @override
+  String get telegramAccentApply => 'Применить';
+
+  @override
+  String get telegramAccentCancel => 'Отмена';
+
+  @override
   String get appearanceAccentColorTitle => 'Акцентный цвет';
 
   @override

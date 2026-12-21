@@ -11,6 +11,7 @@ import 'package:komet/core/config/app_colors.dart';
 import 'package:komet/core/config/app_composer_background.dart';
 import 'package:komet/core/config/app_composer_style.dart';
 import 'package:komet/core/config/app_visual_style.dart';
+import 'package:komet/core/config/telegram_typography.dart';
 import 'package:komet/core/config/app_frost.dart';
 import 'package:komet/frontend/screens/chats/chat/message_edit_controller.dart';
 import 'package:komet/frontend/screens/chats/chat/upload_status.dart';
@@ -138,6 +139,9 @@ class ComposerInputBar extends StatelessWidget {
     CachedMessage? editing,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final fieldStyle = _telegram
+        ? TelegramTypography.message
+        : const TextStyle(fontSize: 16);
     final mutedIcon = cs.onSurfaceVariant.withValues(alpha: 0.85);
     final attachmentButton = showAttachButton && editing == null
         ? _AttachButton(
@@ -345,9 +349,8 @@ class ComposerInputBar extends StatelessWidget {
                                             onSubmit: submit,
                                             onEditPrevious: onEditPrevious,
                                             onCancelEdit: onCancelEdit,
-                                            style: TextStyle(
+                                            style: fieldStyle.copyWith(
                                               color: cs.onSurface,
-                                              fontSize: 16,
                                             ),
                                             decoration: InputDecoration(
                                               hintText: editing == null
@@ -355,9 +358,8 @@ class ComposerInputBar extends StatelessWidget {
                                                   : AppLocalizations.of(
                                                       context,
                                                     )!.composerHint,
-                                              hintStyle: TextStyle(
+                                              hintStyle: fieldStyle.copyWith(
                                                 color: cs.onSurfaceVariant,
-                                                fontSize: 16,
                                               ),
                                               border: InputBorder.none,
                                               isDense: true,

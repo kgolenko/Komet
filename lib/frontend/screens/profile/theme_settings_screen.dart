@@ -4,6 +4,8 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../widgets/connection_status.dart';
 
 import '../../../core/config/app_amoled.dart';
+import '../../../core/config/app_visual_style.dart';
+import '../../../core/config/telegram_typography.dart';
 import '../../../core/config/app_theme_mode.dart';
 import '../../../core/config/app_theme_schedule.dart';
 import '../../../core/utils/haptics.dart';
@@ -79,11 +81,13 @@ class _ThemeModeCard extends StatelessWidget {
         children: [
           Text(
             l10n.themeSettingsModeCardTitle,
-            style: TextStyle(
-              color: cs.onSurface,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
+            style: AppVisualStyle.isTelegram
+                ? TelegramTypography.section.copyWith(color: cs.onSurface)
+                : TextStyle(
+                    color: cs.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -181,11 +185,15 @@ class _AmoledCardState extends State<_AmoledCard> {
                 children: [
                   Text(
                     l10n.themeSettingsAmoledTitle,
-                    style: TextStyle(
-                      color: cs.onSurface,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: AppVisualStyle.isTelegram
+                        ? TelegramTypography.section.copyWith(
+                            color: cs.onSurface,
+                          )
+                        : TextStyle(
+                            color: cs.onSurface,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -236,11 +244,13 @@ class _ScheduleCard extends StatelessWidget {
               children: [
                 Text(
                   l10n.themeSettingsScheduleTitle,
-                  style: TextStyle(
-                    color: cs.onSurface,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: AppVisualStyle.isTelegram
+                      ? TelegramTypography.section.copyWith(color: cs.onSurface)
+                      : TextStyle(
+                          color: cs.onSurface,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                 ),
                 const SizedBox(height: 4),
                 Text(

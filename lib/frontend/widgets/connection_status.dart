@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:m3e_collection/m3e_collection.dart';
 
 import '../../backend/api.dart';
+import '../../core/config/app_visual_style.dart';
 import '../../main.dart' show api;
 import 'small_spinner.dart';
 
@@ -139,6 +140,13 @@ class ConnectionTitleBar extends StatelessWidget implements PreferredSizeWidget 
   @override
   Widget build(BuildContext context) => ConnectionStatusBuilder(
     builder: (context, label) => AppBarM3E(
+      title: AppVisualStyle.isTelegram
+          ? Text(
+              label ?? titleText,
+              style: Theme.of(context).textTheme.titleLarge,
+              overflow: TextOverflow.ellipsis,
+            )
+          : null,
       titleText: label ?? titleText,
       backgroundColor: backgroundColor,
     ),
