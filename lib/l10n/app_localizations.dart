@@ -5936,6 +5936,84 @@ abstract class AppLocalizations {
   /// **'File'**
   String get downloadsFile;
 
+  /// No description provided for @downloadFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Download folder'**
+  String get downloadFolder;
+
+  /// No description provided for @downloadFolderChange.
+  ///
+  /// In en, this message translates to:
+  /// **'Change'**
+  String get downloadFolderChange;
+
+  /// No description provided for @downloadFolderReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get downloadFolderReset;
+
+  /// No description provided for @downloadFolderUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Download folder unavailable'**
+  String get downloadFolderUnavailable;
+
+  /// No description provided for @downloadAskEachTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask where to save each file'**
+  String get downloadAskEachTime;
+
+  /// No description provided for @downloadShowInFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in folder'**
+  String get downloadShowInFolder;
+
+  /// No description provided for @downloadRevealFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t show the file in its folder'**
+  String get downloadRevealFailed;
+
+  /// No description provided for @downloadFileFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t download the file'**
+  String get downloadFileFailed;
+
+  /// No description provided for @downloadSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save the file'**
+  String get downloadSaveFailed;
+
+  /// No description provided for @downloadSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'File saved'**
+  String get downloadSaved;
+
+  /// No description provided for @downloadGallerySaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to gallery'**
+  String get downloadGallerySaved;
+
+  /// No description provided for @downloadSavedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to {path}'**
+  String downloadSavedTo(String path);
+
+  /// No description provided for @downloadSavedFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected folder unavailable. Saved to {path}'**
+  String downloadSavedFallback(String path);
+
   /// No description provided for @downloadsOpenFailed.
   ///
   /// In en, this message translates to:

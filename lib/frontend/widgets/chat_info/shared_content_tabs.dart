@@ -23,6 +23,7 @@ import '../../../models/attachment.dart';
 import '../../screens/chats/chat_navigation.dart';
 import '../adaptive_shell.dart';
 import '../custom_notification.dart';
+import '../download_notifications.dart';
 import '../komet_avatar.dart';
 import '../photo_viewer.dart';
 import '../reload_on_reconnect.dart';
@@ -212,21 +213,6 @@ Widget _moreButton(ColorScheme cs, VoidCallback onTap, {bool overlay = false}) {
   );
 }
 
-void _notifySave(BuildContext context, MediaSaveResult result) {
-  if (!context.mounted) return;
-  if (result.ok) {
-    showCustomNotification(
-      context,
-      result.toGallery ? 'Сохранено в галерею' : 'Файл сохранён',
-    );
-  } else {
-    showCustomNotification(
-      context,
-      'Не удалось сохранить: ${result.error ?? ''}',
-    );
-  }
-}
-
 Future<void> _downloadAttachment(
   BuildContext context,
   SharedMediaItem item,
@@ -234,11 +220,13 @@ Future<void> _downloadAttachment(
 ) async {
   final att = item.attachment;
   final now = DateTime.now().millisecondsSinceEpoch;
+  final dialogTitle = AppLocalizations.of(context)!.photoViewerSaveAs;
 
   if (att is PhotoAttachment) {
     final url = att.baseUrl ?? '';
     if (url.isEmpty) return;
     final result = await saveMediaFile(
+      dialogTitle: dialogTitle,
       cacheName: 'photo_${att.photoId ?? url.hashCode}.jpg',
       resolveUrl: () async => url,
       saveName: 'IMG_$now.jpg',
@@ -254,7 +242,7 @@ Future<void> _downloadAttachment(
         messageTime: item.time,
       ),
     );
-    if (context.mounted) _notifySave(context, result);
+    if (context.mounted) notifyMediaSave(context, result);
     return;
   }
 
@@ -263,6 +251,7 @@ Future<void> _downloadAttachment(
         ? 'videonote_${att.videoId ?? item.messageId}.mp4'
         : 'video_${att.videoId ?? item.messageId}.mp4';
     final result = await saveMediaFile(
+      dialogTitle: dialogTitle,
       cacheName: cacheName,
       resolveUrl: () async {
         final sources = await messagesModule.getVideoSources(
@@ -286,7 +275,7 @@ Future<void> _downloadAttachment(
         messageTime: item.time,
       ),
     );
-    if (context.mounted) _notifySave(context, result);
+    if (context.mounted) notifyMediaSave(context, result);
     return;
   }
 
@@ -296,6 +285,7 @@ Future<void> _downloadAttachment(
     final name = att.name ?? 'file_$now';
     final downloadKind = downloadKindForName(name);
     final result = await saveMediaFile(
+      dialogTitle: dialogTitle,
       cacheName: '${fileId}_$name',
       resolveUrl: () => messagesModule.getFileUrl(
         messageId: item.messageId,
@@ -306,7 +296,7 @@ Future<void> _downloadAttachment(
       kind: SaveMediaKind.file,
       download: DownloadMetadata(
         cacheName: '${fileId}_$name',
-        name: downloadKind == DownloadKind.file ? name : '',
+        name: name,
         kind: downloadKind,
         sourceName: sourceName,
         thumbnailUrl:
@@ -317,7 +307,7 @@ Future<void> _downloadAttachment(
         messageTime: item.time,
       ),
     );
-    if (context.mounted) _notifySave(context, result);
+    if (context.mounted) notifyMediaSave(context, result);
     return;
   }
 
@@ -325,6 +315,7 @@ Future<void> _downloadAttachment(
     final url = att.fileUrl ?? att.baseUrl ?? '';
     if (url.isEmpty) return;
     final result = await saveMediaFile(
+      dialogTitle: dialogTitle,
       cacheName: '${att.audioId ?? item.messageId}.ogg',
       resolveUrl: () async => url,
       saveName: 'AUD_$now.ogg',
@@ -339,7 +330,7 @@ Future<void> _downloadAttachment(
         messageTime: item.time,
       ),
     );
-    if (context.mounted) _notifySave(context, result);
+    if (context.mounted) notifyMediaSave(context, result);
   }
 }
 
@@ -1013,9 +1004,7 @@ class _FileRow extends StatelessWidget {
       onReady: () => MediaDownloadProgress.set(cacheName, null),
       download: DownloadMetadata(
         cacheName: cacheName,
-        name: downloadKindForName(att.name ?? '') == DownloadKind.file
-            ? att.name ?? ''
-            : '',
+        name: att.name ?? '',
         kind: downloadKindForName(att.name ?? ''),
         sourceName: sourceName,
         thumbnailUrl:
@@ -1028,9 +1017,7 @@ class _FileRow extends StatelessWidget {
     );
 
     if (!context.mounted) return;
-    if (!result.ok) {
-      showCustomNotification(context, 'Не удалось открыть файл');
-    }
+    notifyFileOpen(context, result);
   }
 }
 

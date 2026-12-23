@@ -1,51 +1,22 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 
 import 'download_history.dart';
 import 'media_cache.dart';
+import 'save_file_as.dart';
 
-class MediaSaveResult {
-  final bool ok;
-  final bool toGallery;
-  final String? location;
-  final String? error;
-
-  const MediaSaveResult({
-    required this.ok,
-    this.toGallery = false,
-    this.location,
-    this.error,
-  });
-}
-
-Future<MediaSaveResult> saveImageFromUrl(String url) async {
-  if (url.isEmpty) {
-    return const MediaSaveResult(ok: false, error: 'нет ссылки');
-  }
-  try {
-    final cacheName = 'avatar_${url.hashCode & 0x7fffffff}.jpg';
-    final file = await MediaCache.getOrDownload(
-      cacheName,
-      url,
-      category: MediaCategory.photos,
-    );
-    if (file == null) {
-      return const MediaSaveResult(ok: false, error: 'не удалось загрузить');
-    }
-    return _persist(
-      file,
-      saveName: 'avatar_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      kind: SaveMediaKind.image,
-    );
-  } catch (e) {
-    return MediaSaveResult(ok: false, error: e.toString());
-  }
-}
+export 'save_file_as.dart' show MediaSaveResult, MediaSaveStatus;
 
 enum SaveMediaKind { image, video, file }
+
+Future<MediaSaveResult> saveImageFromUrl(String url) => saveMediaFile(
+  cacheName: 'avatar_${url.hashCode & 0x7fffffff}.jpg',
+  resolveUrl: () async => url,
+  saveName: 'avatar_${DateTime.now().millisecondsSinceEpoch}.jpg',
+  kind: SaveMediaKind.image,
+);
 
 Future<MediaSaveResult> saveMediaFile({
   required String cacheName,
@@ -53,7 +24,11 @@ Future<MediaSaveResult> saveMediaFile({
   required String saveName,
   required SaveMediaKind kind,
   DownloadMetadata? download,
+  bool saveAs = false,
+  String? dialogTitle,
+  Future<File?> Function(File)? prepare,
 }) async {
+  File? file;
   try {
     final category = switch (kind) {
       SaveMediaKind.image => MediaCategory.photos,
@@ -63,60 +38,96 @@ Future<MediaSaveResult> saveMediaFile({
             : MediaCategory.videos,
       SaveMediaKind.file => MediaCategory.forName(cacheName),
     };
-    var file = await MediaCache.existing(cacheName, category: category);
+    file = await MediaCache.existing(cacheName, category: category);
     if (file == null) {
       final url = await resolveUrl();
-      if (url == null || url.isEmpty) {
-        return const MediaSaveResult(ok: false, error: 'нет ссылки');
+      if (url != null && url.isNotEmpty) {
+        file = await MediaCache.getOrDownload(
+          cacheName,
+          url,
+          category: category,
+        );
       }
-      file = await MediaCache.getOrDownload(cacheName, url, category: category);
     }
-    if (file == null) {
-      return const MediaSaveResult(ok: false, error: 'не удалось загрузить');
-    }
-    final release = MediaCache.retain(file);
-    final result = await _persist(
-      file,
-      saveName: saveName,
-      kind: kind,
-    ).whenComplete(release);
+  } catch (_) {
+    return MediaSaveResult.downloadFailed;
+  }
+  if (file == null) {
+    return MediaSaveResult.downloadFailed;
+  }
+  if (prepare != null) {
+    file = await prepare(file);
+    if (file == null) return MediaSaveResult.cancelled;
+  }
+  return saveLocalMedia(
+    file,
+    saveName: saveName,
+    kind: kind,
+    download: download,
+    saveAs: saveAs,
+    dialogTitle: dialogTitle,
+  );
+}
+
+Future<MediaSaveResult> saveLocalMedia(
+  File file, {
+  required String saveName,
+  required SaveMediaKind kind,
+  DownloadMetadata? download,
+  bool saveAs = false,
+  String? dialogTitle,
+}) async {
+  final release = MediaCache.retain(file);
+  try {
+    final result = saveAs
+        ? await saveFileAs(
+            source: file,
+            fileName: saveName,
+            dialogTitle: dialogTitle,
+          )
+        : await _persist(
+            file,
+            saveName: saveName,
+            kind: kind,
+            dialogTitle: dialogTitle,
+          );
     if (result.ok && download != null) {
       try {
-        await DownloadHistory.record(download, file);
+        await DownloadHistory.record(
+          download,
+          file,
+          savedPath: _desktop ? result.location : null,
+        );
       } catch (_) {}
     }
     return result;
-  } catch (e) {
-    return MediaSaveResult(ok: false, error: e.toString());
+  } catch (_) {
+    return MediaSaveResult.saveFailed;
+  } finally {
+    release();
   }
 }
 
-Future<MediaSaveResult> saveLocalImage(String path, {String? saveName}) async {
-  try {
-    final file = File(path);
-    if (!await file.exists()) {
-      return const MediaSaveResult(ok: false, error: 'файл не найден');
-    }
-    return _persist(
-      file,
-      saveName: saveName ?? 'IMG_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      kind: SaveMediaKind.image,
-    );
-  } catch (e) {
-    return MediaSaveResult(ok: false, error: e.toString());
-  }
-}
+bool get _desktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
 Future<MediaSaveResult> _persist(
   File file, {
   required String saveName,
   required SaveMediaKind kind,
+  String? dialogTitle,
 }) async {
+  if (_desktop) {
+    return DownloadDestination.platform.saveDesktop(
+      file,
+      saveName,
+      dialogTitle: dialogTitle,
+    );
+  }
   final toGallery = kind == SaveMediaKind.image || kind == SaveMediaKind.video;
-  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS) && toGallery) {
+  if ((Platform.isAndroid || Platform.isIOS) && toGallery) {
     final state = await PhotoManager.requestPermissionExtend();
     if (!state.isAuth && !state.hasAccess) {
-      return const MediaSaveResult(ok: false, error: 'нет доступа к галерее');
+      return MediaSaveResult.saveFailed;
     }
     if (kind == SaveMediaKind.video) {
       await PhotoManager.editor.saveVideo(file, title: saveName);
@@ -124,19 +135,10 @@ Future<MediaSaveResult> _persist(
       final bytes = await file.readAsBytes();
       await PhotoManager.editor.saveImage(bytes, filename: saveName);
     }
-    return const MediaSaveResult(ok: true, toGallery: true);
+    return MediaSaveResult.gallery;
   }
 
-  final dir = await _targetDirectory();
-  final target = File('${dir.path}${Platform.pathSeparator}$saveName');
-  await file.copy(target.path);
-  return MediaSaveResult(ok: true, location: target.path);
-}
-
-Future<Directory> _targetDirectory() async {
-  try {
-    final downloads = await getDownloadsDirectory();
-    if (downloads != null) return downloads;
-  } catch (_) {}
-  return getApplicationDocumentsDirectory();
+  final dir = await systemDownloadDirectory();
+  final target = await file.copy(p.join(dir.path, safeDownloadName(saveName)));
+  return MediaSaveResult.saved(target.path);
 }

@@ -3,17 +3,18 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:komet/main.dart';
 
 import '../../../../core/utils/download_progress.dart';
 import '../../../../core/utils/download_history.dart';
-import '../../../../core/utils/file_download.dart';
 import '../../../../core/utils/media_cache.dart';
 import '../../../../core/utils/format.dart';
 import '../../../../core/utils/haptics.dart';
 import '../../../../core/crypto/chat_crypto_service.dart';
 import '../../../../core/crypto/encrypted_photo_cache.dart';
 import '../../../../models/attachment.dart';
+import '../../../../l10n/app_localizations.dart';
+import '../file_actions.dart';
+import '../../desktop_shortcuts.dart';
 import '../../custom_notification.dart';
 import '../../decrypted_photo.dart';
 import '../../photo_viewer.dart';
@@ -36,21 +37,25 @@ class FileBubble extends StatelessWidget {
     this.fill = false,
   });
 
+  MessageFileActions get _actions =>
+      MessageFileActions(ctx.message, file, ctx.chatName ?? '');
+
   @override
   Widget build(BuildContext context) {
     final isMe = ctx.isMe;
-    final name = file.name ?? 'File';
+    final actions = _actions;
+    final name = actions.name;
     final size = file.size ?? 0;
     final sizeStr = formatBytes(size);
     final fileId = file.fileId;
-    final cacheName = '${fileId}_$name';
+    final cacheName = actions.cacheName;
 
     final preview = file.preview;
     final previewUrl = preview?.baseUrl ?? preview?.previewData ?? '';
     final previewWidget = _preview(
       cacheName: cacheName,
       previewUrl: previewUrl,
-      encrypted: fileId != null && _isEncryptedImage(name),
+      encrypted: fileId != null && _isEncryptedImage(),
     );
 
     final inner = Padding(
@@ -172,7 +177,10 @@ class FileBubble extends StatelessWidget {
                         color: iconColor,
                         size: 18,
                       ),
-                      () => _downloadFile(ctx.context, file, name),
+                      () {
+                        Haptics.tap();
+                        actions.open(ctx.context);
+                      },
                     ),
                   );
                 },
@@ -191,19 +199,18 @@ class FileBubble extends StatelessWidget {
       ),
     );
     final body = fill ? inner : IntrinsicWidth(child: inner);
-    if (!_isViewableImage(name)) return body;
+    if (!actions.isImage && (!isDesktopPlatform || fileId == null)) return body;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _openInViewer(ctx.context, name, cacheName),
+      onTap: actions.isImage
+          ? () => _openInViewer(ctx.context, cacheName)
+          : () => actions.open(ctx.context),
       child: body,
     );
   }
 
-  static bool _isViewableImage(String name) =>
-      name.toLowerCase().endsWith('.png');
-
-  bool _isEncryptedImage(String name) =>
-      _isViewableImage(name) &&
+  bool _isEncryptedImage() =>
+      _actions.isImage &&
       ChatCryptoService.instance.isEnabled(
         ctx.message.accountId,
         ctx.message.chatId,
@@ -220,7 +227,7 @@ class FileBubble extends StatelessWidget {
         chatId: ctx.message.chatId,
         cacheName: cacheName,
         size: file.size ?? 0,
-        urlLoader: _fileUrl,
+        urlLoader: _actions.resolveUrl,
         builder: (view) => _encryptedPreview(view, previewUrl),
       );
     }
@@ -305,21 +312,7 @@ class FileBubble extends StatelessWidget {
     child: ClipRRect(borderRadius: BorderRadius.circular(10), child: child),
   );
 
-  Future<String?> _fileUrl() {
-    final fileId = file.fileId;
-    if (fileId == null) return Future.value(null);
-    return messagesModule.getFileUrl(
-      messageId: ctx.message.id,
-      chatId: ctx.message.chatId,
-      fileId: fileId,
-    );
-  }
-
-  Future<void> _openInViewer(
-    BuildContext context,
-    String name,
-    String cacheName,
-  ) async {
+  Future<void> _openInViewer(BuildContext context, String cacheName) async {
     final fileId = file.fileId;
     if (fileId == null) return;
     Haptics.tap();
@@ -328,7 +321,7 @@ class FileBubble extends StatelessWidget {
     if (local == null) {
       MediaDownloadProgress.set(cacheName, 0);
       try {
-        final url = await _fileUrl();
+        final url = await _actions.resolveUrl();
         if (url != null && url.isNotEmpty) {
           local = await MediaCache.getOrDownload(
             cacheName,
@@ -345,33 +338,20 @@ class FileBubble extends StatelessWidget {
 
     if (!context.mounted) return;
     if (local == null) {
-      showCustomNotification(context, 'Не удалось загрузить файл');
+      showCustomNotification(
+        context,
+        AppLocalizations.of(context)!.downloadFileFailed,
+      );
       return;
     }
 
-    final kind = downloadKindForName(name);
+    final download = _actions.metadata;
     try {
-      await DownloadHistory.record(
-        DownloadMetadata(
-          cacheName: cacheName,
-          name: kind == DownloadKind.file ? name : '',
-          kind: kind,
-          sourceName: ctx.chatName ?? '',
-          thumbnailUrl:
-              file.preview?.baseUrl ??
-              file.preview?.previewData ??
-              file.previewData,
-          expectedSize: file.size ?? 0,
-          chatId: ctx.message.chatId,
-          messageId: ctx.message.id,
-          messageTime: ctx.message.time,
-        ),
-        local,
-      );
+      await DownloadHistory.record(download, local);
     } catch (_) {}
 
     if (!context.mounted) return;
-    final shown = await _decryptIfNeeded(context, local, cacheName);
+    final shown = await _actions.decryptedImage(context, local);
     if (!context.mounted || shown == null) return;
 
     final release = MediaCache.retain(shown);
@@ -382,95 +362,12 @@ class FileBubble extends StatelessWidget {
             photos: [PhotoAttachment(localPath: shown.path)],
             chatId: ctx.message.chatId,
             message: ctx.message,
-            isFile: true,
+            fileDownload: download,
           ),
         ),
       );
     } finally {
       release();
-    }
-  }
-
-  Future<File?> _decryptIfNeeded(
-    BuildContext context,
-    File local,
-    String cacheName,
-  ) async {
-    final accountId = ctx.message.accountId;
-    final chatId = ctx.message.chatId;
-    if (!ChatCryptoService.instance.isEnabled(accountId, chatId)) return local;
-
-    final view = await EncryptedPhotoCache.instance.resolve(
-      accountId: accountId,
-      chatId: chatId,
-      cacheName: cacheName,
-      urlLoader: _fileUrl,
-    );
-    if (!context.mounted) return null;
-
-    switch (view.status) {
-      case EncryptedPhotoStatus.decrypted:
-        return view.file;
-      case EncryptedPhotoStatus.plain:
-        return local;
-      case EncryptedPhotoStatus.wrongKey:
-        showCustomNotification(context, 'Неверный ключ');
-        return null;
-      case EncryptedPhotoStatus.locked:
-        showCustomNotification(context, 'Не удалось расшифровать фото');
-        return null;
-    }
-  }
-
-  Future<void> _downloadFile(
-    BuildContext context,
-    FileAttachment file,
-    String name,
-  ) async {
-    final fileId = file.fileId;
-    if (fileId == null) {
-      showCustomNotification(context, 'Не удалось определить файл');
-      return;
-    }
-    Haptics.tap();
-
-    final cacheName = '${fileId}_$name';
-    final cached = (await MediaCache.existing(cacheName)) != null;
-    final kind = downloadKindForName(name);
-
-    if (!cached) MediaDownloadProgress.set(cacheName, 0);
-    final result = await openCachedFile(
-      cacheName,
-      () => messagesModule.getFileUrl(
-        messageId: ctx.message.id,
-        chatId: ctx.message.chatId,
-        fileId: fileId,
-      ),
-      onProgress: (p) => MediaDownloadProgress.set(cacheName, p),
-      onReady: () {
-        if (!cached) MediaDownloadProgress.set(cacheName, null);
-      },
-      download: DownloadMetadata(
-        cacheName: cacheName,
-        name: kind == DownloadKind.file ? name : '',
-        kind: kind,
-        sourceName: ctx.chatName ?? '',
-        thumbnailUrl:
-            file.preview?.baseUrl ??
-            file.preview?.previewData ??
-            file.previewData,
-        expectedSize: file.size ?? 0,
-        chatId: ctx.message.chatId,
-        messageId: ctx.message.id,
-        messageTime: ctx.message.time,
-      ),
-    );
-    if (!context.mounted) return;
-    if (!result.ok) {
-      showCustomNotification(
-        context,
-        'Ошибка загрузки: ${result.error ?? 'не удалось открыть'}',
-      );
     }
   }
 }

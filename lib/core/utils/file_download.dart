@@ -1,76 +1,102 @@
+import 'dart:io';
+
 import 'package:open_filex/open_filex.dart';
 
 import 'download_history.dart';
 import 'media_cache.dart';
 
-class FileDownloadResult {
-  final bool ok;
-  final String? path;
-  final String? error;
-
-  const FileDownloadResult({required this.ok, this.path, this.error});
+enum FileDownloadResult {
+  opened,
+  revealed,
+  downloadFailed,
+  openFailed,
+  revealFailed,
 }
 
-/// Открывает файл из кэша, скачивая его при отсутствии.
-///
-/// [cacheName] — стабильное имя в кэше (например, `<fileId>_имя.ext`).
-/// [resolveUrl] вызывается лениво — только если файла ещё нет в кэше,
-/// чтобы не дёргать сервер за временной ссылкой повторно.
-/// [onReady] вызывается как только файл лежит на диске — до открытия во
-/// внешнем приложении, которое может не возвращать управление, пока его не
-/// закроют. Без этого индикатор загрузки висел бы всё это время.
+Future<bool> revealFile(String path) async {
+  try {
+    final file = File(path).absolute;
+    if (!await file.exists()) return false;
+    if (Platform.isWindows) {
+      await Process.start('explorer.exe', [
+        '/select,',
+        file.path,
+      ], mode: ProcessStartMode.detached);
+      return true;
+    }
+    if (Platform.isMacOS) {
+      return (await Process.run('open', ['-R', file.path])).exitCode == 0;
+    }
+    if (Platform.isLinux) {
+      return (await Process.run('xdg-open', [file.parent.path])).exitCode == 0;
+    }
+  } catch (_) {}
+  return false;
+}
+
+Future<FileDownloadResult> openDownloadedFile(
+  String path, {
+  Future<OpenResult> Function(String) open = OpenFilex.open,
+  Future<bool> Function(String) reveal = revealFile,
+  bool? desktop,
+}) async {
+  try {
+    final opened = await open(path);
+    if (opened.type == ResultType.done) return FileDownloadResult.opened;
+  } catch (_) {}
+  if (desktop ?? (Platform.isMacOS || Platform.isLinux || Platform.isWindows)) {
+    if (await reveal(path)) return FileDownloadResult.revealed;
+  }
+  return FileDownloadResult.openFailed;
+}
+
 Future<FileDownloadResult> openCachedFile(
   String cacheName,
   Future<String?> Function() resolveUrl, {
   void Function(double progress)? onProgress,
   void Function()? onReady,
   DownloadMetadata? download,
+  bool revealOnly = false,
 }) async {
-  var readyFired = false;
-  void ready() {
-    if (readyFired) return;
-    readyFired = true;
-    onReady?.call();
-  }
-
+  File? file;
   try {
-    var file = await MediaCache.existing(
+    if (revealOnly) {
+      try {
+        await DownloadHistory.load();
+        final record = DownloadHistory.find(cacheName);
+        if (record != null) file = await DownloadHistory.fileFor(record);
+      } catch (_) {}
+    }
+    file ??= await MediaCache.existing(
       cacheName,
       category: MediaCategory.files,
     );
-
     if (file == null) {
       final url = await resolveUrl();
-      if (url == null || url.isEmpty) {
-        ready();
-        return const FileDownloadResult(ok: false, error: 'нет ссылки');
-      }
+      if (url == null || url.isEmpty) return FileDownloadResult.downloadFailed;
       file = await MediaCache.getOrDownload(
         cacheName,
         url,
         category: MediaCategory.files,
         onProgress: onProgress,
       );
-      if (file == null) {
-        ready();
-        return const FileDownloadResult(ok: false, error: 'ошибка загрузки');
-      }
+      if (file == null) return FileDownloadResult.downloadFailed;
     }
-
-    ready();
-    if (download != null) {
-      try {
-        await DownloadHistory.record(download, file);
-      } catch (_) {}
-    }
-    final opened = await OpenFilex.open(file.path);
-    return FileDownloadResult(
-      ok: opened.type == ResultType.done,
-      path: file.path,
-      error: opened.type == ResultType.done ? null : opened.message,
-    );
-  } catch (e) {
-    ready();
-    return FileDownloadResult(ok: false, error: e.toString());
+  } catch (_) {
+    return FileDownloadResult.downloadFailed;
+  } finally {
+    onReady?.call();
   }
+
+  if (download != null) {
+    try {
+      await DownloadHistory.record(download, file);
+    } catch (_) {}
+  }
+  if (revealOnly) {
+    return await revealFile(file.path)
+        ? FileDownloadResult.revealed
+        : FileDownloadResult.revealFailed;
+  }
+  return openDownloadedFile(file.path);
 }

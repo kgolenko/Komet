@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/core/config/app_message_actions_style.dart';
+import 'package:komet/frontend/widgets/attachment/file_actions.dart';
 import 'package:komet/frontend/widgets/message_actions_overlay.dart';
 import 'package:komet/l10n/app_localizations.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -21,6 +22,7 @@ Future<void> _openMenu(
   String? selectedReaction,
   Offset tapPoint = const Offset(100, 100),
   VoidCallback? onReply,
+  ValueChanged<MessageFileAction>? onFileAction,
   MessageActionsInteraction interaction = MessageActionsInteraction.click,
 }) async {
   await tester.pumpWidget(
@@ -47,6 +49,7 @@ Future<void> _openMenu(
               allowDelete: false,
               onReply: onReply ?? () {},
               onReact: onReact,
+              onFileAction: onFileAction,
               selectedReaction: selectedReaction,
               quickReactions: quickReactions,
               reactionEmojis: reactionEmojis,
@@ -68,6 +71,23 @@ Future<void> _openMenu(
 
 void main() {
   const desktop = TargetPlatformVariant({TargetPlatform.macOS});
+
+  testWidgets('desktop file menu dispatches each action after closing', (
+    tester,
+  ) async {
+    final selected = <MessageFileAction>[];
+    for (final label in ['Download', 'Save as…', 'Show in folder']) {
+      await _openMenu(
+        tester,
+        quickReactions: const [],
+        onFileAction: selected.add,
+      );
+      await tester.tap(find.text(label), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+    }
+    expect(selected, MessageFileAction.values);
+  }, variant: desktop);
 
   testWidgets('right-click selects the highlighted quick reaction and closes', (
     tester,

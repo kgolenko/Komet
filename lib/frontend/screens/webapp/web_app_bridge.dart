@@ -13,6 +13,8 @@ import '../../../core/utils/media_saver.dart';
 import '../../../core/utils/share_origin.dart';
 import '../../../main.dart' show api, messagesModule, webAppModule;
 import '../../widgets/confirm_dialog.dart';
+import '../../widgets/desktop_shortcuts.dart';
+import '../../widgets/download_notifications.dart';
 import '../chats/chat_list_screen.dart' show openForwardScreen;
 import '../profile/web_qr_scan_screen.dart';
 
@@ -701,6 +703,10 @@ class WebAppBridge {
       saveName: name,
       kind: SaveMediaKind.file,
     );
+    final context = contextResolver();
+    if (isDesktopPlatform && context != null && context.mounted) {
+      notifyMediaSave(context, result);
+    }
     _send(method, {
       'requestId': ?requestId,
       'status': result.ok ? 'success' : 'cancelled',

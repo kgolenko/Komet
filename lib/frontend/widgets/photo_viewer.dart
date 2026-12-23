@@ -22,7 +22,6 @@ import '../../core/utils/format.dart';
 import '../../core/utils/logger.dart';
 import '../../core/utils/media_cache.dart';
 import '../../core/utils/media_saver.dart';
-import '../../core/utils/save_file_as.dart';
 import '../../l10n/app_localizations.dart';
 import '../../core/config/app_colors.dart';
 import '../../main.dart';
@@ -32,6 +31,7 @@ import 'animated_slash_icon.dart';
 import 'chat_menu_overlay.dart';
 import 'custom_notification.dart';
 import 'desktop_shortcuts.dart';
+import 'download_notifications.dart';
 import 'liquid_glass.dart';
 import 'overlay_coordinates.dart';
 import 'small_spinner.dart';
@@ -101,7 +101,7 @@ class PhotoViewerScreen extends StatefulWidget {
   final CachedMessage? message;
   final PhotoViewerActions? actions;
   final PhotoHeroController? hero;
-  final bool isFile;
+  final DownloadMetadata? fileDownload;
   final String? sourceName;
 
   const PhotoViewerScreen({
@@ -112,7 +112,7 @@ class PhotoViewerScreen extends StatefulWidget {
     this.message,
     this.actions,
     this.hero,
-    this.isFile = false,
+    this.fileDownload,
     this.sourceName,
   }) : video = null,
        initialVideoSources = const {},
@@ -131,7 +131,7 @@ class PhotoViewerScreen extends StatefulWidget {
        video = attachment,
        initialIndex = 0,
        hero = null,
-       isFile = false;
+       fileDownload = null;
 
   PhotoViewerScreen.single(String baseUrl, {super.key})
     : photos = [PhotoAttachment(baseUrl: baseUrl)],
@@ -143,7 +143,7 @@ class PhotoViewerScreen extends StatefulWidget {
       message = null,
       actions = null,
       hero = null,
-      isFile = false,
+      fileDownload = null,
       sourceName = null;
 
   @override
@@ -613,13 +613,23 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
     final url = photo.baseUrl ?? '';
     final cacheName = _cacheNameFor(photo, url);
 
+    final dialogTitle = AppLocalizations.of(context)!.photoViewerSaveAs;
     final MediaSaveResult result;
     if (localPath != null) {
-      result = await saveLocalImage(localPath);
+      result = await saveLocalMedia(
+        File(localPath),
+        dialogTitle: dialogTitle,
+        saveName:
+            widget.fileDownload?.name ??
+            'IMG_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        kind: SaveMediaKind.image,
+        download: widget.fileDownload,
+      );
     } else if (url.isEmpty) {
-      result = const MediaSaveResult(ok: false, error: 'нет ссылки');
+      result = MediaSaveResult.downloadFailed;
     } else {
       result = await saveMediaFile(
+        dialogTitle: dialogTitle,
         cacheName: cacheName,
         resolveUrl: () async => url,
         saveName: 'IMG_${DateTime.now().millisecondsSinceEpoch}.jpg',
@@ -630,17 +640,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
 
     if (!mounted) return;
     setState(() => _saving = false);
-    if (result.ok) {
-      showCustomNotification(
-        context,
-        result.toGallery ? 'Сохранено в галерею' : 'Файл сохранён',
-      );
-    } else {
-      showCustomNotification(
-        context,
-        'Не удалось сохранить: ${result.error ?? ''}',
-      );
-    }
+    notifyMediaSave(context, result);
   }
 
   Future<void> _saveAs() async {
@@ -660,7 +660,8 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
         final url = photo.baseUrl ?? '';
         final cacheName = _cacheNameFor(photo, url);
         if (url.isNotEmpty) download = _photoDownload(item, photo, cacheName);
-        saveName = 'IMG_$now.jpg';
+        download ??= widget.fileDownload;
+        saveName = widget.fileDownload?.name ?? 'IMG_$now.jpg';
       } else if (video != null) {
         file = await _videoFileFor(item);
         final cacheName = _videoCacheName(item, video);
@@ -673,27 +674,20 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
 
       if (!mounted) return;
       if (file == null) {
-        showCustomNotification(context, 'Не удалось загрузить медиа');
+        notifyMediaSave(context, MediaSaveResult.downloadFailed);
         return;
       }
-      final result = await saveFileAs(
-        source: file,
-        fileName: saveName,
+      final result = await saveLocalMedia(
+        file,
+        saveName: saveName,
+        kind: item.isVideo ? SaveMediaKind.video : SaveMediaKind.image,
+        saveAs: true,
         dialogTitle: AppLocalizations.of(context)!.photoViewerSaveAs,
+        download: download,
       );
-      if (!mounted || result.cancelled) return;
-      if (!result.saved) {
-        showCustomNotification(context, 'Не удалось сохранить файл');
-        return;
-      }
-      if (download != null) {
-        try {
-          await DownloadHistory.record(download, file);
-        } catch (_) {}
-      }
-      if (mounted) showCustomNotification(context, 'Файл сохранён');
+      if (mounted) notifyMediaSave(context, result);
     } catch (_) {
-      if (mounted) showCustomNotification(context, 'Не удалось сохранить файл');
+      if (mounted) notifyMediaSave(context, MediaSaveResult.saveFailed);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1042,7 +1036,7 @@ class _PhotoViewerScreenState extends State<PhotoViewerScreen> {
           const _CounterShimmer()
         else
           Text(
-            widget.isFile
+            widget.fileDownload != null
                 ? l10n.photoViewerCounterFile(total)
                 : l10n.mediaViewerCounter(position, total),
             style: const TextStyle(

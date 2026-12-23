@@ -74,6 +74,7 @@ class DownloadMetadata {
 }
 
 class DownloadRecord {
+  final String? savedPath;
   final String cacheName;
   final String name;
   final DownloadKind kind;
@@ -86,6 +87,7 @@ class DownloadRecord {
   final int? messageTime;
 
   const DownloadRecord({
+    this.savedPath,
     required this.cacheName,
     required this.name,
     required this.kind,
@@ -105,6 +107,7 @@ class DownloadRecord {
       orElse: () => DownloadKind.file,
     );
     return DownloadRecord(
+      savedPath: json['savedPath']?.toString(),
       cacheName: json['cacheName']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       kind: kind,
@@ -127,6 +130,7 @@ class DownloadRecord {
   }
 
   Map<String, dynamic> toJson() => {
+    'savedPath': ?savedPath,
     'cacheName': cacheName,
     'name': name,
     'kind': kind.name,
@@ -139,7 +143,20 @@ class DownloadRecord {
     'messageTime': messageTime,
   };
 
+  DownloadMetadata get metadata => DownloadMetadata(
+    cacheName: cacheName,
+    name: name,
+    kind: kind,
+    sourceName: sourceName,
+    thumbnailUrl: thumbnailUrl,
+    expectedSize: size,
+    chatId: chatId,
+    messageId: messageId,
+    messageTime: messageTime,
+  );
+
   DownloadRecord withSize(int value) => DownloadRecord(
+    savedPath: savedPath,
     cacheName: cacheName,
     name: name,
     kind: kind,
@@ -181,31 +198,42 @@ class DownloadHistory {
     await _save();
   });
 
-  static Future<void> record(DownloadMetadata metadata, File file) =>
-      _enqueue(() async {
-        await load();
-        if (!await file.exists()) return;
-        final actualSize = await file.length();
-        final entry = DownloadRecord(
-          cacheName: metadata.cacheName,
-          name: metadata.name,
-          kind: metadata.kind,
-          sourceName: metadata.sourceName,
-          thumbnailUrl: metadata.thumbnailUrl,
-          size: actualSize > 0 ? actualSize : metadata.expectedSize,
-          downloadedAt: DateTime.now().millisecondsSinceEpoch,
-          chatId: metadata.chatId,
-          messageId: metadata.messageId,
-          messageTime: metadata.messageTime,
-        );
-        final next = <DownloadRecord>[
-          entry,
-          ...records.value.where((item) => item.cacheName != entry.cacheName),
-        ];
-        if (next.length > maxEntries) next.removeRange(maxEntries, next.length);
-        records.value = List.unmodifiable(next);
-        await _save();
-      });
+  static DownloadRecord? find(String cacheName) =>
+      records.value.where((item) => item.cacheName == cacheName).firstOrNull;
+
+  static Future<void> record(
+    DownloadMetadata metadata,
+    File file, {
+    String? savedPath,
+  }) => _enqueue(() async {
+    await load();
+    final path = savedPath ?? find(metadata.cacheName)?.savedPath;
+    final saved = path == null ? null : File(path);
+    final hasCopy = saved != null && await saved.exists();
+    final actual = hasCopy ? saved : file;
+    if (!await actual.exists()) return;
+    final actualSize = await actual.length();
+    final entry = DownloadRecord(
+      savedPath: hasCopy ? path : null,
+      cacheName: metadata.cacheName,
+      name: metadata.name,
+      kind: metadata.kind,
+      sourceName: metadata.sourceName,
+      thumbnailUrl: metadata.thumbnailUrl,
+      size: actualSize > 0 ? actualSize : metadata.expectedSize,
+      downloadedAt: DateTime.now().millisecondsSinceEpoch,
+      chatId: metadata.chatId,
+      messageId: metadata.messageId,
+      messageTime: metadata.messageTime,
+    );
+    final next = <DownloadRecord>[
+      entry,
+      ...records.value.where((item) => item.cacheName != entry.cacheName),
+    ];
+    if (next.length > maxEntries) next.removeRange(maxEntries, next.length);
+    records.value = List.unmodifiable(next);
+    await _save();
+  });
 
   static Future<void> remove(String cacheName) => _enqueue(() async {
     await load();
@@ -227,6 +255,11 @@ class DownloadHistory {
     DownloadRecord record, {
     bool touch = true,
   }) async {
+    final path = record.savedPath;
+    if (path != null) {
+      final saved = File(path);
+      if (await saved.exists()) return saved;
+    }
     if (touch) return MediaCache.existing(record.cacheName);
     final file = await MediaCache.fileFor(record.cacheName);
     final stat = await file.stat();
@@ -274,7 +307,8 @@ class DownloadHistory {
   ) async {
     final available = <DownloadRecord>[];
     for (final record in source) {
-      final file = await MediaCache.fileFor(record.cacheName);
+      final file = await fileFor(record, touch: false);
+      if (file == null) continue;
       final stat = await file.stat();
       if (stat.type != FileSystemEntityType.file || stat.size <= 0) continue;
       final size = stat.size;
@@ -304,7 +338,7 @@ class DownloadHistory {
       migrated.add(
         DownloadRecord(
           cacheName: cacheName,
-          name: kind == DownloadKind.file ? _fileName(cacheName) : '',
+          name: kind == DownloadKind.file ? originalFileName(cacheName) : '',
           kind: kind,
           sourceName: '',
           thumbnailUrl: null,
@@ -319,7 +353,7 @@ class DownloadHistory {
     return migrated;
   }
 
-  static String _fileName(String cacheName) {
+  static String originalFileName(String cacheName) {
     final separator = cacheName.indexOf('_');
     if (separator <= 0) return cacheName;
     final prefix = cacheName.substring(0, separator);

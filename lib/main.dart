@@ -52,6 +52,7 @@ import 'core/config/app_video_note_quality.dart';
 import 'core/config/app_pill_gradient.dart';
 import 'core/config/app_visual_style.dart';
 import 'core/config/desktop_folders.dart';
+import 'core/config/desktop_downloads.dart';
 import 'core/config/app_chat_chrome.dart';
 import 'core/config/app_composer_background.dart';
 import 'core/config/app_composer_style.dart';
@@ -312,6 +313,8 @@ void main(List<String> args) async {
     visualStyleFuture,
     if (isDesktopPlatform) ...[
       DesktopFolders.telegram.load(),
+      DesktopDownloads.directory.load(),
+      DesktopDownloads.askEachTime.load(),
       DesktopFolders.standard.load(),
     ],
     liquidGlassFuture,

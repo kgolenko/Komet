@@ -3113,6 +3113,49 @@ class AppLocalizationsRu extends AppLocalizations {
   String get downloadsFile => 'Файл';
 
   @override
+  String get downloadFolder => 'Папка для загрузок';
+
+  @override
+  String get downloadFolderChange => 'Изменить';
+
+  @override
+  String get downloadFolderReset => 'Сбросить';
+
+  @override
+  String get downloadFolderUnavailable => 'Папка для загрузок недоступна';
+
+  @override
+  String get downloadAskEachTime => 'Спрашивать, куда сохранить каждый файл';
+
+  @override
+  String get downloadShowInFolder => 'Показать в папке';
+
+  @override
+  String get downloadRevealFailed => 'Не удалось показать файл в папке';
+
+  @override
+  String get downloadFileFailed => 'Не удалось скачать файл';
+
+  @override
+  String get downloadSaveFailed => 'Не удалось сохранить файл';
+
+  @override
+  String get downloadSaved => 'Файл сохранён';
+
+  @override
+  String get downloadGallerySaved => 'Сохранено в галерею';
+
+  @override
+  String downloadSavedTo(String path) {
+    return 'Файл сохранён в $path';
+  }
+
+  @override
+  String downloadSavedFallback(String path) {
+    return 'Выбранная папка недоступна. Файл сохранён в $path';
+  }
+
+  @override
   String get downloadsOpenFailed => 'Не удалось открыть файл';
 
   @override

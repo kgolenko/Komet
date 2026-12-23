@@ -1263,6 +1263,33 @@
   "downloadsGif": "GIF",
   "downloadsAudio": "Audio",
   "downloadsFile": "File",
+  "downloadFolder": "Download folder",
+  "downloadFolderChange": "Change",
+  "downloadFolderReset": "Reset",
+  "downloadFolderUnavailable": "Download folder unavailable",
+  "downloadAskEachTime": "Ask where to save each file",
+  "downloadShowInFolder": "Show in folder",
+  "downloadRevealFailed": "Couldn’t show the file in its folder",
+  "downloadFileFailed": "Couldn’t download the file",
+  "downloadSaveFailed": "Couldn’t save the file",
+  "downloadSaved": "File saved",
+  "downloadGallerySaved": "Saved to gallery",
+  "downloadSavedTo": "Saved to {path}",
+  "@downloadSavedTo": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "downloadSavedFallback": "Selected folder unavailable. Saved to {path}",
+  "@downloadSavedFallback": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "downloadsOpenFailed": "Couldn't open the file",
   "downloadsClearHistory": "Clear download history",
   "downloadsClearTitle": "Clear download history?",

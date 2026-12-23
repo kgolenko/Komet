@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/config/app_media_cache.dart';
 import '../../../core/utils/format.dart';
+import '../../../core/utils/save_file_as.dart';
 import '../../../core/utils/media_cache.dart';
 import '../../../core/utils/media_cache_storage.dart' show MediaCacheStorage;
 import '../../../l10n/app_localizations.dart';
@@ -8,6 +9,8 @@ import '../../widgets/confirm_dialog.dart';
 import '../../widgets/connection_status.dart';
 import '../../widgets/custom_notification.dart';
 import '../../widgets/settings_card.dart';
+import '../../widgets/desktop_shortcuts.dart';
+import '../../widgets/download_settings.dart';
 import '../../widgets/small_spinner.dart';
 
 class StorageUsageScreen extends StatefulWidget {
@@ -239,6 +242,10 @@ class _StorageUsageScreenState extends State<StorageUsageScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
           children: [
+            if (isDesktopPlatform) ...[
+              DownloadSettings(destination: DownloadDestination.platform),
+              const SizedBox(height: 20),
+            ],
             if (_busy && _sizes.isEmpty)
               const Center(child: SmallSpinner(size: 32))
             else if (_failed)

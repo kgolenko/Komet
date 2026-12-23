@@ -8,7 +8,7 @@ import '../../backend/modules/contacts.dart';
 import '../../core/utils/media_saver.dart';
 import '../../core/media/image_decode_size.dart';
 import '../../main.dart';
-import 'custom_notification.dart';
+import 'download_notifications.dart';
 import 'small_spinner.dart';
 
 class AvatarHistoryScreen extends StatefulWidget {
@@ -158,12 +158,7 @@ class _AvatarHistoryScreenState extends State<AvatarHistoryScreen> {
     final result = await saveImageFromUrl(_pages[_index]);
     if (!mounted) return;
     setState(() => _saving = false);
-    final message = result.ok
-        ? (result.toGallery
-              ? 'Сохранено в галерею'
-              : 'Сохранено: ${result.location}')
-        : 'Не удалось сохранить: ${result.error}';
-    showCustomNotification(context, message);
+    notifyMediaSave(context, result);
   }
 
   int get _count {

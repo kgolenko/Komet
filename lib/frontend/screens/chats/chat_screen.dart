@@ -122,6 +122,7 @@ import '../../widgets/photo_viewer.dart';
 import '../../widgets/message_actions_overlay.dart';
 import '../../widgets/lottie_image.dart';
 import '../../widgets/attachment_panel.dart';
+import '../../widgets/attachment/file_actions.dart';
 import '../../widgets/attachment/attachment_sheet.dart';
 import '../../widgets/sticker_pack_sheet.dart';
 import '../../widgets/small_spinner.dart';
@@ -6297,6 +6298,7 @@ class _ChatScreenState extends State<ChatScreen>
 
                               final pressable = _SelectableMessageRow(
                                 message: message,
+                                sourceName: widget.name,
                                 isMe: isMe,
                                 selectedIds: _selectedIds,
                                 textSelection: _textSelection,
@@ -7990,8 +7992,10 @@ class _SelectableMessageRow extends StatefulWidget {
   final void Function(String emoji)? onReact;
   final ChatReactionSettings reactionSettings;
   final ValueListenable<Map<String, dynamic>?>? reactions;
+  final String sourceName;
 
   const _SelectableMessageRow({
+    required this.sourceName,
     required this.child,
     required this.message,
     required this.isMe,
@@ -8077,8 +8081,21 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
     final available = onReact == null
         ? const <ReactionEmoji>[]
         : _reactionEmojis(settings, selectedReaction);
+    final message = widget.message;
+    final attachments =
+        message.forwardedAttachment?.originalAttachments ?? message.attachments;
+    final file = isDesktopPlatform && widget.allowCopy
+        ? attachments?.whereType<FileAttachment>().firstOrNull
+        : null;
     showMessageActions(
       context: ctx,
+      onFileAction: file == null || file.fileId == null
+          ? null
+          : (action) {
+              if (!mounted) return;
+              final actions = MessageFileActions(message, file, widget.sourceName);
+              actions.run(context, action);
+            },
       snapshot: snapshot,
       originRect: rect,
       tapPoint: tapPoint ?? rect.center,

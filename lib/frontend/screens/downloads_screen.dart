@@ -3,12 +3,13 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/utils/download_history.dart';
 import '../../core/utils/format.dart';
-import '../../core/utils/save_file_as.dart';
+import '../../core/utils/file_download.dart';
+import '../../core/utils/media_saver.dart';
+import '../widgets/download_notifications.dart';
 import '../../l10n/app_localizations.dart';
 import '../widgets/chat_menu_overlay.dart';
 import '../widgets/overlay_coordinates.dart';
@@ -56,12 +57,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
       return;
     }
-    final result = await OpenFilex.open(file.path);
-    if (!mounted || result.type == ResultType.done) return;
-    showCustomNotification(
-      context,
-      AppLocalizations.of(context)!.downloadsOpenFailed,
-    );
+    final result = await openDownloadedFile(file.path);
+    if (mounted) notifyFileOpen(context, result);
   }
 
   Future<void> _saveAs(DownloadRecord record) async {
@@ -77,16 +74,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
       return;
     }
-    final result = await saveFileAs(
-      source: file,
-      fileName: _saveName(record),
+    final result = await saveLocalMedia(
+      file,
+      saveName: _saveName(record),
+      kind: SaveMediaKind.file,
+      download: record.metadata,
+      saveAs: true,
       dialogTitle: AppLocalizations.of(context)!.photoViewerSaveAs,
     );
-    if (!mounted || result.cancelled) return;
-    showCustomNotification(
-      context,
-      result.saved ? 'Файл сохранён' : 'Не удалось сохранить файл',
-    );
+    if (mounted) notifyMediaSave(context, result);
   }
 
   void _goToMessage(DownloadRecord record) {
@@ -97,6 +93,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   String _saveName(DownloadRecord record) {
     final name = record.name.trim();
     if (name.isNotEmpty) return p.basename(name);
+    final original = DownloadHistory.originalFileName(record.cacheName);
+    if (original != record.cacheName) return original;
     final extension = p.extension(record.cacheName);
     final stamp = record.downloadedAt > 0
         ? record.downloadedAt
@@ -361,7 +359,8 @@ class _DownloadPreviewState extends State<_DownloadPreview> {
   @override
   void didUpdateWidget(_DownloadPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.record.cacheName != widget.record.cacheName) {
+    if (oldWidget.record.cacheName != widget.record.cacheName ||
+        oldWidget.record.savedPath != widget.record.savedPath) {
       _file = DownloadHistory.fileFor(widget.record, touch: false);
     }
   }

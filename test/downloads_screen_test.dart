@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komet/core/utils/download_history.dart';
+import 'package:komet/core/utils/file_download.dart';
 import 'package:komet/core/utils/media_cache.dart';
 import 'package:komet/frontend/screens/downloads_screen.dart';
 import 'package:komet/l10n/app_localizations.dart';
@@ -30,6 +31,29 @@ void main() {
     expect(downloadKindForName('picture.png'), DownloadKind.photo);
     expect(downloadKindForName('package.zip'), DownloadKind.file);
   });
+
+  test(
+    'missing download URL stops progress and reports a download failure',
+    () async {
+      final root = await Directory.systemTemp.createTemp('synthetic_missing');
+      final original = PathProviderPlatform.instance;
+      addTearDown(() async {
+        PathProviderPlatform.instance = original;
+        MediaCache.resetForTesting();
+        await root.delete(recursive: true);
+      });
+      PathProviderPlatform.instance = _SyntheticPathProvider(root.path);
+      var ready = 0;
+      var requests = 0;
+      final result = await openCachedFile('123_missing.report', () async {
+        requests++;
+        return null;
+      }, onReady: () => ready++);
+      expect(requests, 1);
+      expect(ready, 1);
+      expect(result, FileDownloadResult.downloadFailed);
+    },
+  );
 
   testWidgets('recent downloads show persisted metadata', (tester) async {
     final directory = Directory.systemTemp.createTempSync(

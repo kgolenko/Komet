@@ -13,6 +13,7 @@ import '../../core/utils/haptics.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/animoji.dart';
 import '../../models/chat_reaction_settings.dart';
+import 'attachment/file_actions.dart';
 import 'custom_notification.dart';
 import 'desktop_shortcuts.dart';
 import 'komet_avatar.dart';
@@ -149,6 +150,7 @@ void showMessageActions({
   VoidCallback? onDelete,
   bool allowDelete = true,
   bool allowCopy = true,
+  ValueChanged<MessageFileAction>? onFileAction,
   VoidCallback? onSelectAllText,
   VoidCallback? onSelectMessage,
   Object? tapRegionGroup,
@@ -199,6 +201,7 @@ void showMessageActions({
         onDelete: onDelete,
         allowDelete: allowDelete,
         allowCopy: allowCopy,
+        onFileAction: onFileAction,
         onSelectAllText: onSelectAllText,
         onSelectMessage: onSelectMessage,
         onEdit: onEdit,
@@ -241,6 +244,7 @@ class _MessageActionsLayer extends StatefulWidget {
   final VoidCallback? onDelete;
   final bool allowDelete;
   final bool allowCopy;
+  final ValueChanged<MessageFileAction>? onFileAction;
   final VoidCallback? onSelectAllText;
   final VoidCallback? onSelectMessage;
   final VoidCallback? onEdit;
@@ -274,6 +278,7 @@ class _MessageActionsLayer extends StatefulWidget {
     this.onDelete,
     this.allowDelete = true,
     this.allowCopy = true,
+    this.onFileAction,
     this.onSelectAllText,
     this.onSelectMessage,
     this.onEdit,
@@ -579,6 +584,23 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
       if (widget.onForward != null)
         _Action(Symbols.forward, l10n.msgActionsForward, _forward),
       if (canCopy) _Action(Symbols.content_copy, l10n.msgActionsCopy, _copy),
+      if (widget.onFileAction != null) ...[
+        _Action(
+          Symbols.download,
+          l10n.sharedDownload,
+          () => _fileAction(MessageFileAction.save),
+        ),
+        _Action(
+          Symbols.save_as,
+          l10n.photoViewerSaveAs,
+          () => _fileAction(MessageFileAction.saveAs),
+        ),
+        _Action(
+          Symbols.folder_open,
+          l10n.downloadShowInFolder,
+          () => _fileAction(MessageFileAction.reveal),
+        ),
+      ],
       if (widget.onSelectAllText != null)
         _Action(Symbols.select_all, l10n.msgActionsSelectAll, _selectAllText),
       if (widget.onSelectMessage != null)
@@ -734,6 +756,12 @@ class _MessageActionsLayerState extends State<_MessageActionsLayer>
       );
     }
     await _close();
+  }
+
+  Future<void> _fileAction(MessageFileAction action) async {
+    final callback = widget.onFileAction;
+    await _close();
+    callback?.call(action);
   }
 
   Future<void> _selectAllText() async {

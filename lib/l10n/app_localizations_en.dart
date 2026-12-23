@@ -3101,6 +3101,49 @@ class AppLocalizationsEn extends AppLocalizations {
   String get downloadsFile => 'File';
 
   @override
+  String get downloadFolder => 'Download folder';
+
+  @override
+  String get downloadFolderChange => 'Change';
+
+  @override
+  String get downloadFolderReset => 'Reset';
+
+  @override
+  String get downloadFolderUnavailable => 'Download folder unavailable';
+
+  @override
+  String get downloadAskEachTime => 'Ask where to save each file';
+
+  @override
+  String get downloadShowInFolder => 'Show in folder';
+
+  @override
+  String get downloadRevealFailed => 'Couldn’t show the file in its folder';
+
+  @override
+  String get downloadFileFailed => 'Couldn’t download the file';
+
+  @override
+  String get downloadSaveFailed => 'Couldn’t save the file';
+
+  @override
+  String get downloadSaved => 'File saved';
+
+  @override
+  String get downloadGallerySaved => 'Saved to gallery';
+
+  @override
+  String downloadSavedTo(String path) {
+    return 'Saved to $path';
+  }
+
+  @override
+  String downloadSavedFallback(String path) {
+    return 'Selected folder unavailable. Saved to $path';
+  }
+
+  @override
   String get downloadsOpenFailed => 'Couldn\'t open the file';
 
   @override
